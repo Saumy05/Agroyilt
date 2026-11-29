@@ -107,6 +107,38 @@ const giveNotice = async ({ leaseId, ownerId }) => {
   return { ok: true, ended: false, endsAt, lease: noticed };
 };
 
+/**
+ * Clears an open termination notice when no overdue installments remain, and notifies both parties.
+ * Atomic: only clears when the lease is still `leased`, notice is `open`, and no unpaid installment is due <= now.
+ * @returns {Promise<boolean>} true if an open notice was cleared now
+ */
+const clearNoticeIfSettled = async (leaseOrId, now = new Date()) => {
+  const lease = typeof leaseOrId === 'object' && leaseOrId !== null && Array.isArray(leaseOrId.installments)
+    ? leaseOrId
+    : await LandLease.findById(leaseOrId).select('status title ownerId currentTenantId installments terminationNotice').lean();
+  if (!lease || lease.status !== 'leased' || lease.terminationNotice?.status !== 'open') return false;
+  if (overdueInstallments(lease, now).length > 0) return false;
+
+  const res = await LandLease.updateOne(
+    {
+      _id: lease._id,
+      status: 'leased',
+      'terminationNotice.status': 'open',
+      installments: { $not: { $elemMatch: { status: { $ne: 'paid' }, dueDate: { $lte: now } } } }
+    },
+    { $set: { 'terminationNotice.status': 'cleared' } }
+  );
+  if (res.modifiedCount !== 1) return false;
+
+  const ownerId = lease.ownerId?._id || lease.ownerId;
+  const tenantId = lease.currentTenantId?._id || lease.currentTenantId;
+  notifyLease(ownerId, 'land_lease_notice', 'बकाया चुका दिया (Overdue rent paid)',
+    `"${lease.title}" का बकाया किराया चुका दिया गया, नोटिस समाप्त। पट्टा जारी रहेगा।`, lease._id, payLink(lease._id));
+  notifyLease(tenantId, 'land_lease_notice', 'नोटिस समाप्त (Notice cleared)',
+    `"${lease.title}" का बकाया किराया चुका दिया गया, पट्टा समाप्ति का नोटिस हटा दिया गया है।`, lease._id, payLink(lease._id));
+  return true;
+};
+
 /** Reminders, and finishing notices that ran out (or that the tenant answered by paying). */
 const runPeriodic = async () => {
   const now = new Date();
@@ -146,15 +178,11 @@ const runPeriodic = async () => {
       }
     }
 
-    const noticed = await LandLease.find({ status: 'leased', 'terminationNotice.status': 'open' }).select('title ownerId currentTenantId installments terminationNotice').lean();
+    const noticed = await LandLease.find({ status: 'leased', 'terminationNotice.status': 'open' }).select('status title ownerId currentTenantId installments terminationNotice').lean();
     for (const lease of noticed) {
-      if (overdueInstallments(lease, now).length === 0) {
-        const res = await LandLease.updateOne({ _id: lease._id, 'terminationNotice.status': 'open' }, { $set: { 'terminationNotice.status': 'cleared' } });
-        if (res.modifiedCount === 1) {
-          cleared++;
-          notifyLease(lease.ownerId, 'land_lease_notice', 'बकाया चुका दिया (Overdue rent paid)', `"${lease.title}" का बकाया किराया चुका दिया गया, नोटिस समाप्त।`, lease._id);
-        }
-      } else if (new Date(lease.terminationNotice.endsAt) <= now) {
+      if (await clearNoticeIfSettled(lease, now)) {
+        cleared++;
+      } else if (overdueInstallments(lease, now).length > 0 && new Date(lease.terminationNotice.endsAt) <= now) {
         if (await endLease(lease._id)) ended++;
       }
     }
@@ -164,4 +192,4 @@ const runPeriodic = async () => {
   return { due, late, ended, cleared };
 };
 
-module.exports = { endEligibility, giveNotice, endLease, runPeriodic, overdueInstallments, NOTICE_DAYS };
+module.exports = { endEligibility, giveNotice, endLease, clearNoticeIfSettled, runPeriodic, overdueInstallments, NOTICE_DAYS };

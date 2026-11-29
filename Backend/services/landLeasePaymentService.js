@@ -19,6 +19,7 @@ const LandLease = require('../models/LandLease');
 const Admin = require('../models/Admin');
 const ledger = require('./ledgerService');
 const { notifyLease } = require('./landLeaseNotifyService');
+const { clearNoticeIfSettled } = require('./landLeaseDuesService');
 const razorpayService = require('./razorpayService');
 
 const ONLINE_PREFIX = 'rzp_';
@@ -53,11 +54,13 @@ const finish = async ({ lease, kind, item, tenantId, paymentKey, method = 'walle
   const ref = `${lease._id}:${item._id}`;
   const title = lease.title;
 
-  const credit = await ledger.applyOnce({
-    ownerId: lease.ownerId, ownerModel: 'User', amount: item.ownerAmount, key: `lease_credit_${paymentKey}`,
-    reason: 'lease_receipt', referenceId: ref
-  });
-  if (!credit.applied && !credit.duplicate) throw new Error('owner credit failed');
+  if (item.ownerAmount > 0) {
+    const credit = await ledger.applyOnce({
+      ownerId: lease.ownerId, ownerModel: 'User', amount: item.ownerAmount, key: `lease_credit_${paymentKey}`,
+      reason: 'lease_receipt', referenceId: ref
+    });
+    if (!credit.applied && !credit.duplicate) throw new Error('owner credit failed');
+  }
 
   await ledger.recordPassbookOnce(`lease_tenant_${paymentKey}`, {
     userId: tenantId, type: 'payment', amount: item.amount, status: 'completed', paymentMethod: method,
@@ -150,6 +153,14 @@ const complete = async (ctx) => {
     } catch (err2) {
       console.error('[landLeasePayment] retry failed:', err2.message);
       return { ok: false, code: 500, reason: 'Your payment is safe. Finishing it failed; please tap pay again in a minute.' };
+    }
+  }
+
+  if (kind === 'installment') {
+    try {
+      await clearNoticeIfSettled(lease._id);
+    } catch (err) {
+      console.warn('[landLeasePayment] clearing termination notice warning:', err && err.message);
     }
   }
 

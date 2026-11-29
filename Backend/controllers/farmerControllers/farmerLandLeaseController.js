@@ -1035,6 +1035,11 @@ const farmerLandLeaseController = {
       const sum = (arr, status) => arr.filter(i => i.status === status).reduce((t, i) => t + i.amount, 0);
       const now = new Date();
       const overdueIds = new Set(duesSvc.overdueInstallments(lease, now).map(i => String(i._id)));
+      if (lease.status === 'leased' && lease.terminationNotice?.status === 'open' && overdueIds.size === 0) {
+        if (await duesSvc.clearNoticeIfSettled(lease, now)) {
+          lease.terminationNotice.status = 'cleared';
+        }
+      }
       lease.installments = lease.installments.map(i => ({ ...i, overdue: overdueIds.has(String(i._id)) }));
       res.status(200).json({
         success: true,

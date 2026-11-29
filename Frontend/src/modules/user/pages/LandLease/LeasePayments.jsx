@@ -248,6 +248,9 @@ const LeasePaymentsPage = () => {
   const firstInstallment = data?.installments?.[0];
   const firstPending = agreement.advanceFirstInstallment && firstInstallment && firstInstallment.status !== 'paid';
   const overdueAmount = (data?.installments || []).filter((i) => i.overdue).reduce((t, i) => t + i.amount, 0);
+  const paidItems = [...(data?.installments || []), ...(data?.settlements || [])].filter((i) => i.status === 'paid');
+  const paidCommission = Math.round(paidItems.reduce((t, i) => t + (Number(i.commission) || 0), 0) * 100) / 100;
+  const paidOwnerAmount = Math.round(paidItems.reduce((t, i) => t + (Number(i.ownerAmount ?? i.amount) || 0), 0) * 100) / 100;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-10">
@@ -327,6 +330,9 @@ const LeasePaymentsPage = () => {
               <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-100">
                 <span className="text-emerald-700 block text-[10px]">Paid so far</span>
                 <span className="font-extrabold text-emerald-900">{inr(data.totals?.paid)}</span>
+                {isOwner && paidCommission > 0 && (
+                  <span className="block text-[10px] text-emerald-700">You received {inr(paidOwnerAmount)} · fee {inr(paidCommission)}</span>
+                )}
               </div>
               {data.leaseType === 'fixed-rent' && (
                 <div className={`p-3 rounded-xl border ${overdueAmount > 0 ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-100'}`}>
@@ -350,6 +356,16 @@ const LeasePaymentsPage = () => {
                     <button onClick={() => navigate('/user/wallet')} className="text-emerald-700 underline font-black">Add money</button>
                   </p>
                 )}
+              </div>
+            )}
+
+            {isOwner && (
+              <div className="bg-white border border-gray-200 rounded-xl p-3">
+                <p className="text-[11px] text-gray-600">
+                  {data.leaseType === 'crop-share'
+                    ? `A platform fee of ${agreement.commissionPercentage || 0}% of the total crop value is deducted from your share when the tenant pays.`
+                    : `A platform fee of ${agreement.commissionPercentage || 0}% is deducted from your payout on each rent installment.`}
+                </p>
               </div>
             )}
 
@@ -380,7 +396,10 @@ const LeasePaymentsPage = () => {
                         <div className="text-[11px] text-gray-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
                           <FiClock className="w-3 h-3" /> Due {fmtDate(item.dueDate)}
                           {item.status === 'paid' && item.paidAt && <span>· paid {fmtDate(item.paidAt)}</span>}
-                          {isOwner && item.status === 'paid' && <span>· you received {inr(item.ownerAmount)}</span>}
+                          {isOwner && Number(item.commission) > 0 && <span>· platform fee {inr(item.commission)}</span>}
+                          {isOwner && (
+                            <span>· {item.status === 'paid' ? 'you received' : 'you receive'} {inr(item.ownerAmount ?? item.amount)}</span>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">
@@ -415,7 +434,10 @@ const LeasePaymentsPage = () => {
                           {item.cropName || 'Crop'} • Total value {inr(item.harvestValue)}
                         </div>
                         <div className="text-[11px] text-gray-500">
-                          Owner's share ({item.sharePercentage}%): <b>{inr(item.amount)}</b> • {fmtDate(item.createdAt)}
+                          Owner's share ({item.sharePercentage}%): <b>{inr(item.amount)}</b>
+                          {isOwner && Number(item.commission) > 0 && <> · platform fee <b>{inr(item.commission)}</b></>}
+                          {isOwner && <> · {item.status === 'paid' ? 'you received' : 'you receive'} <b>{inr(item.ownerAmount ?? item.amount)}</b></>}
+                          {' '}• {fmtDate(item.createdAt)}
                         </div>
                         {item.note && <div className="text-[11px] text-gray-500 italic">"{item.note}"</div>}
                       </div>
