@@ -12,6 +12,10 @@ import { planLabel } from './paymentPlan';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(getAppLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '-');
+// Legacy records hydrated with schema defaults (commission=0, ownerAmount=0) owe the full amount to the owner.
+const netOwnerAmount = (item) => (!Number(item?.commission) && !Number(item?.ownerAmount)
+  ? Number(item?.amount) || 0
+  : Number(item?.ownerAmount ?? item?.amount) || 0);
 
 const STATUS_STYLE = {
   paid: 'bg-emerald-100 text-emerald-800',
@@ -43,11 +47,14 @@ const loadRazorpay = () => new Promise((resolve) => {
 // An online payment already took the money but finishing failed: the server resumes it, no new charge
 const isOnlineResume = (item) => item.status === 'processing' && String(item.paymentKey || '').startsWith('rzp_');
 
-const StatusChip = ({ status }) => (
-  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${STATUS_STYLE[status] || 'bg-gray-100 text-gray-700'}`}>
-    {STATUS_LABEL[status] || status}
-  </span>
-);
+const StatusChip = ({ status, isOwner = false }) => {
+  const label = status === 'paid' && isOwner ? 'Received' : (STATUS_LABEL[status] || status);
+  return (
+    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${STATUS_STYLE[status] || 'bg-gray-100 text-gray-700'}`}>
+      {label}
+    </span>
+  );
+};
 
 const LeasePaymentsPage = () => {
   const { landId } = useParams();
@@ -250,7 +257,7 @@ const LeasePaymentsPage = () => {
   const overdueAmount = (data?.installments || []).filter((i) => i.overdue).reduce((t, i) => t + i.amount, 0);
   const paidItems = [...(data?.installments || []), ...(data?.settlements || [])].filter((i) => i.status === 'paid');
   const paidCommission = Math.round(paidItems.reduce((t, i) => t + (Number(i.commission) || 0), 0) * 100) / 100;
-  const paidOwnerAmount = Math.round(paidItems.reduce((t, i) => t + (Number(i.ownerAmount ?? i.amount) || 0), 0) * 100) / 100;
+  const paidOwnerAmount = Math.round(paidItems.reduce((t, i) => t + netOwnerAmount(i), 0) * 100) / 100;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-10">
@@ -328,17 +335,23 @@ const LeasePaymentsPage = () => {
                 {data.leaseType === 'fixed-rent' && <span className="block text-[10px] text-gray-500">{inr(agreement.agreedPrice)}/acre/year × {data.sizeInAcres} acres · {planLabel({ schedule: agreement.paymentSchedule || 'monthly', advancePercent: agreement.advancePercent })} · {data.installments?.length === 1 ? 'one payment' : `${data.installments?.length || 0} installments`}</span>}
               </div>
               <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-100">
-                <span className="text-emerald-700 block text-[10px]">Paid so far</span>
-                <span className="font-extrabold text-emerald-900">{inr(data.totals?.paid)}</span>
+                <span className="text-emerald-700 block text-[10px]">{isOwner ? 'Received so far' : 'Paid so far'}</span>
+                <span className="font-extrabold text-emerald-900">{inr(isOwner ? paidOwnerAmount : data.totals?.paid)}</span>
                 {isOwner && paidCommission > 0 && (
-                  <span className="block text-[10px] text-emerald-700">You received {inr(paidOwnerAmount)} · fee {inr(paidCommission)}</span>
+                  <span className="block text-[10px] text-emerald-700">
+                    {data.leaseType === 'crop-share' ? 'Total share' : 'Total rent'} {inr(data.totals?.paid)} · fee {inr(paidCommission)}
+                  </span>
                 )}
               </div>
               {data.leaseType === 'fixed-rent' && (
                 <div className={`p-3 rounded-xl border ${overdueAmount > 0 ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-100'}`}>
                   <span className={`block text-[10px] ${overdueAmount > 0 ? 'text-red-700' : 'text-amber-700'}`}>{overdueAmount > 0 ? 'Overdue' : 'Rent due'}</span>
                   <span className={`font-extrabold ${overdueAmount > 0 ? 'text-red-900' : 'text-amber-900'}`}>{inr(overdueAmount > 0 ? overdueAmount : data.totals?.pendingRent)}</span>
-                  {overdueAmount > 0 && <span className="block text-[10px] text-red-700">of {inr(data.totals?.pendingRent)} still to pay</span>}
+                  {overdueAmount > 0 && (
+                    <span className="block text-[10px] text-red-700">
+                      of {inr(data.totals?.pendingRent)} {isOwner ? 'still to receive' : 'still to pay'}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -395,15 +408,15 @@ const LeasePaymentsPage = () => {
                         <div className="font-bold text-gray-900 text-sm">Installment {item.number} · {inr(item.amount)}</div>
                         <div className="text-[11px] text-gray-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
                           <FiClock className="w-3 h-3" /> Due {fmtDate(item.dueDate)}
-                          {item.status === 'paid' && item.paidAt && <span>· paid {fmtDate(item.paidAt)}</span>}
+                          {item.status === 'paid' && item.paidAt && <span>· {isOwner ? 'received' : 'paid'} {fmtDate(item.paidAt)}</span>}
                           {isOwner && Number(item.commission) > 0 && <span>· platform fee {inr(item.commission)}</span>}
                           {isOwner && (
-                            <span>· {item.status === 'paid' ? 'you received' : 'you receive'} {inr(item.ownerAmount ?? item.amount)}</span>
+                            <span>· {item.status === 'paid' ? 'you received' : 'you receive'} {inr(netOwnerAmount(item))}</span>
                           )}
                         </div>
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">
-                        <StatusChip status={item.status} />
+                        <StatusChip status={item.status} isOwner={isOwner} />
                         {item.overdue && <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-100 text-red-700">Overdue</span>}
                       </div>
                     </div>
@@ -436,12 +449,12 @@ const LeasePaymentsPage = () => {
                         <div className="text-[11px] text-gray-500">
                           Owner's share ({item.sharePercentage}%): <b>{inr(item.amount)}</b>
                           {isOwner && Number(item.commission) > 0 && <> · platform fee <b>{inr(item.commission)}</b></>}
-                          {isOwner && <> · {item.status === 'paid' ? 'you received' : 'you receive'} <b>{inr(item.ownerAmount ?? item.amount)}</b></>}
+                          {isOwner && <> · {item.status === 'paid' ? 'you received' : 'you receive'} <b>{inr(netOwnerAmount(item))}</b></>}
                           {' '}• {fmtDate(item.createdAt)}
                         </div>
                         {item.note && <div className="text-[11px] text-gray-500 italic">"{item.note}"</div>}
                       </div>
-                      <StatusChip status={item.status} />
+                      <StatusChip status={item.status} isOwner={isOwner} />
                     </div>
 
                     {isOwner && item.status === 'submitted' && (

@@ -376,9 +376,21 @@ const LandLeasePage = () => {
     }
   };
 
+  const canDeleteListing = (item) => (
+    ['active', 'pending_verification', 'agreement_pending'].includes(item?.status)
+    && !item?.endedReason
+    && item?.agreementSummary?.status !== 'FULLY_EXECUTED'
+    && item?.agreementSummary?.status !== 'DISPUTED'
+  );
+
   // Delete listing
-  const handleDeleteLand = async (landId) => {
-    if (!(await confirmAction('Do you want to remove this land listing?', { type: 'danger' }))) {
+  const handleDeleteLand = async (land) => {
+    const landId = typeof land === 'object' ? land._id : land;
+    if (typeof land === 'object' && !canDeleteListing(land)) return;
+    const promptMsg = typeof land === 'object' && land.status === 'agreement_pending'
+      ? 'An unsigned agreement is pending on this land. Removing this listing will cancel that agreement and notify the farmer. Continue?'
+      : 'Do you want to remove this land listing?';
+    if (!(await confirmAction(promptMsg, { type: 'danger' }))) {
       return;
     }
     try {
@@ -390,6 +402,9 @@ const LandLeasePage = () => {
       }
     } catch (err) {
       toastManager.error(err.response?.data?.message || 'Failed to delete listing');
+      if (err.response?.status === 400 || err.response?.status === 409) {
+        fetchMyLeases();
+      }
     }
   };
 
@@ -1768,14 +1783,16 @@ const LandLeasePage = () => {
                           <div className="flex items-center gap-2">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                item.status === 'leased'
+                                item.endedReason === 'non_payment' || item.status === 'inactive'
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : item.status === 'leased'
                                   ? 'bg-blue-100 text-blue-800'
                                   : item.status === 'agreement_pending'
                                   ? 'bg-amber-100 text-amber-800'
                                   : 'bg-emerald-100 text-emerald-800'
                               }`}
                             >
-                              {item.endedReason === 'non_payment' ? 'Ended' : item.status === 'leased' ? 'Leased' : item.status === 'agreement_pending' ? 'Signing' : 'Active'}
+                              {item.endedReason === 'non_payment' || item.status === 'inactive' ? 'Ended' : item.status === 'leased' ? 'Leased' : item.status === 'agreement_pending' ? 'Signing' : 'Active'}
                             </span>
                             <span className="text-xs text-gray-400 font-medium">Khasra: {item.khasraNumber}</span>
                           </div>
@@ -1824,14 +1841,16 @@ const LandLeasePage = () => {
                               <span>Payments</span>
                             </button>
                           )}
-                          <button
-                            onClick={() => handleDeleteLand(item._id)}
-                            className="p-2 rounded-xl text-red-600 hover:bg-red-50 border border-red-100 text-xs flex items-center gap-1 font-bold"
-                            title="Delete listing"
-                          >
-                            <FiTrash2 className="w-3.5 h-3.5" />
-                            <span>Remove</span>
-                          </button>
+                          {canDeleteListing(item) && (
+                            <button
+                              onClick={() => handleDeleteLand(item)}
+                              className="p-2 rounded-xl text-red-600 hover:bg-red-50 border border-red-100 text-xs flex items-center gap-1 font-bold"
+                              title="Delete listing"
+                            >
+                              <FiTrash2 className="w-3.5 h-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 

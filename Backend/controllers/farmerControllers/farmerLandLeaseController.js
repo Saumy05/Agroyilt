@@ -1260,14 +1260,59 @@ const farmerLandLeaseController = {
         return res.status(404).json({ success: false, message: 'Land not found or unauthorized' });
       }
 
-      if (lease.status === 'leased' || lease.currentTenantId) {
+      const hasPaidOrActiveItems = (lease.installments || []).some((i) => i.status !== 'pending')
+        || (lease.settlements || []).length > 0;
+      if (['leased', 'inactive'].includes(lease.status) || lease.endedReason || hasPaidOrActiveItems) {
+        return res.status(400).json({
+          success: false,
+          message: 'सक्रिय या पूर्ण पट्टे वाली भूमि को हटाया नहीं जा सकता (Cannot delete a leased or completed land listing)'
+        });
+      }
+
+      if (lease.agreementId) {
+        const ag = await LeaseAgreement.findById(lease.agreementId);
+        if (ag) {
+          const bothSigned = !!(ag.signatures?.landowner?.signed && ag.signatures?.farmer?.signed);
+          if (['FULLY_EXECUTED', 'DISPUTED'].includes(ag.status) || bothSigned) {
+            return res.status(400).json({
+              success: false,
+              message: 'दोनों पक्षों के हस्ताक्षर हो चुके हैं, अब इस पट्टे को हटाया नहीं जा सकता (Cannot delete after both parties have signed)'
+            });
+          }
+          if (['DRAFT', 'PARTIALLY_SIGNED'].includes(ag.status)) {
+            const cancelled = await agreementSvc.cancel(ag, {
+              by: 'landowner',
+              userId: req.user.id,
+              reason: 'Listing removed by landowner before both parties signed'
+            });
+            if (!cancelled.ok) {
+              return res.status(409).json({
+                success: false,
+                message: 'अनुबंध की स्थिति अभी बदली है। कृपया रीफ्रेश करें (Agreement status just changed; please refresh)'
+              });
+            }
+          }
+        }
+      } else if (lease.currentTenantId) {
         return res.status(400).json({
           success: false,
           message: 'सक्रिय पट्टे वाली भूमि को हटाया नहीं जा सकता (Cannot delete currently leased land)'
         });
       }
 
-      await LandLease.findByIdAndDelete(id);
+      const deleted = await LandLease.findOneAndDelete({
+        _id: lease._id,
+        ownerId: req.user.id,
+        status: { $in: ['active', 'pending_verification', 'agreement_pending'] },
+        endedReason: null,
+        currentTenantId: null
+      });
+      if (!deleted) {
+        return res.status(409).json({
+          success: false,
+          message: 'पट्टे की स्थिति अभी बदली है, इसे हटाया नहीं जा सकता (Lease status just changed and cannot be deleted)'
+        });
+      }
 
       res.status(200).json({
         success: true,
