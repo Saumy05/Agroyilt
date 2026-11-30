@@ -10,10 +10,16 @@ import { toastManager } from '../../utils/toastManager';
  */
 const NotificationPermissionBanner = ({ role = 'worker' }) => {
   const [state, setState] = useState(() => getNotificationSupportState());
+  const [pushError, setPushError] = useState(null);
   const [enabling, setEnabling] = useState(false);
 
   useEffect(() => {
-    const sync = () => setState(getNotificationSupportState());
+    const sync = (e) => {
+      setState(getNotificationSupportState());
+      if (e?.detail && 'error' in e.detail) {
+        setPushError(e.detail.error || null);
+      }
+    };
     const onVisibility = () => {
       if (!document.hidden) sync();
     };
@@ -25,7 +31,7 @@ const NotificationPermissionBanner = ({ role = 'worker' }) => {
     };
   }, []);
 
-  if (!state.supported || state.isFlutter || state.permission === 'granted') {
+  if (!state.supported || state.isFlutter || (state.permission === 'granted' && !pushError)) {
     return null;
   }
 
@@ -46,6 +52,23 @@ const NotificationPermissionBanner = ({ role = 'worker' }) => {
       setEnabling(false);
     }
   };
+
+  if (state.permission === 'granted' && pushError) {
+    return (
+      <div className="px-4 pt-2.5">
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <FiBellOff size={16} />
+          </div>
+          <p className="text-[11px] text-amber-900 font-medium leading-snug">
+            {pushError === 'push_service_unavailable'
+              ? 'Browser push service is unavailable (if using Brave, enable "Use Google Services for Push Messaging" in privacy settings).'
+              : `Could not register browser push notifications (${pushError}).`}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (state.permission === 'denied') {
     return (

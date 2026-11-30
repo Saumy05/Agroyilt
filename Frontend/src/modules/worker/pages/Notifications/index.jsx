@@ -7,6 +7,7 @@ import Header from '../../components/layout/Header';
 import BottomNav from '../../components/layout/BottomNav';
 import workerService from '../../../../services/workerService';
 import { toastManager } from '../../../../utils/toastManager';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 
 const Notifications = () => {
   const navigate = useNavigate();
@@ -216,6 +217,7 @@ const Notifications = () => {
       <Header title="Notifications" />
 
       <main className="px-3.5 py-4 max-w-2xl mx-auto space-y-3">
+        <NotificationPermissionBanner role="worker" />
         {/* Filter Buttons */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
           {[

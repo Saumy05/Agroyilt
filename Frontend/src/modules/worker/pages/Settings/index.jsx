@@ -11,6 +11,7 @@ import workerService from '../../../../services/workerService';
 import { enablePushNotifications, removeFCMToken } from '../../../../services/pushNotificationService';
 import BankDetailsSection from '../../../../components/common/BankDetailsSection';
 import { LogoutModal, LanguageModal, LanguageSettingRow } from '../../../../components/common';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 import { useLanguage } from '../../../../context/LanguageContext';
 
 const Settings = () => {
@@ -152,6 +153,9 @@ const Settings = () => {
       <Header title="Settings" />
 
       <main className="px-4 py-6">
+        <div className="mb-4 -mx-4">
+          <NotificationPermissionBanner role="worker" />
+        </div>
         {/* Notification Settings */}
         <div
           className="bg-white rounded-xl p-4 mb-6 shadow-md"

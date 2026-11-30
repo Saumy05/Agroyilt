@@ -14,10 +14,10 @@ import flutterBridge from '../utils/flutterBridge';
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
 const pendingRegistrations = new Map();
 
-function emitPermissionState(permission, userType = null) {
+function emitPermissionState(permission, userType = null, error = null) {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent('fcmPermissionState', {
-    detail: { permission, userType }
+    detail: { permission, userType, error }
   }));
 }
 
@@ -109,6 +109,58 @@ async function requestNotificationPermission() {
   return false;
 }
 
+async function ensureCleanMessagingIndexedDb() {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    if (typeof indexedDB.databases === 'function') {
+      const dbs = await indexedDB.databases();
+      const existing = dbs.find((d) => d.name === 'firebase-messaging-database');
+      if (existing && existing.version > 1) {
+        console.warn(`[FCM] Stale firebase-messaging-database v${existing.version} detected; resetting...`);
+        await new Promise((resolve) => {
+          const req = indexedDB.deleteDatabase('firebase-messaging-database');
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+        });
+      }
+    }
+  } catch {
+    // ignore IndexedDB inspection errors
+  }
+}
+
+function arrayBufferToBase64Url(buffer) {
+  if (!buffer) return '';
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function ensureMatchingVapidSubscription(registration, vapidKey) {
+  try {
+    const existingSub = await registration?.pushManager?.getSubscription();
+    if (!existingSub) return;
+    const existingKey = arrayBufferToBase64Url(existingSub.options?.applicationServerKey);
+    const normalizedVapid = String(vapidKey || '').replace(/=+$/, '');
+    if (existingKey && normalizedVapid && existingKey !== normalizedVapid) {
+      console.warn('[FCM] Existing PushSubscription uses a different VAPID key; unsubscribing stale subscription...');
+      await existingSub.unsubscribe().catch(() => {});
+      await new Promise((resolve) => {
+        const req = indexedDB.deleteDatabase('firebase-messaging-database');
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    }
+  } catch {
+    // ignore pushManager inspection errors
+  }
+}
+
 async function getFCMToken() {
   try {
     // 1. Verify browser support (prevents errors on Safari, Incognito, etc.)
@@ -128,7 +180,11 @@ async function getFCMToken() {
       return null;
     }
 
+    // Remove any v2+ IndexedDB left behind by older Firebase SDKs before @firebase/messaging caches dbPromise(v1)
+    await ensureCleanMessagingIndexedDb();
+
     const registration = await registerServiceWorker();
+    await ensureMatchingVapidSubscription(registration, VAPID_KEY);
 
     let token = null;
     try {
@@ -138,6 +194,15 @@ async function getFCMToken() {
       });
     } catch (tokenErr) {
       const errStr = (tokenErr.message || tokenErr.code || '').toLowerCase();
+      if (tokenErr.name === 'VersionError' || errStr.includes('less than the existing version')) {
+        console.warn('[FCM] IndexedDB VersionError detected; deleting stale firebase-messaging-database...');
+        await new Promise((resolve) => {
+          const req = indexedDB.deleteDatabase('firebase-messaging-database');
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+        });
+      }
       // Auto-heal: If an existing push subscription has a mismatched key, reset it and retry once
       if (errStr.includes('applicationserverkey') || errStr.includes('subscription') || tokenErr.code === 'messaging/token-subscribe-failed') {
         console.warn('[FCM] Stale push subscription detected. Cleaning up and retrying...');
@@ -163,8 +228,10 @@ async function getFCMToken() {
   } catch (error) {
     if (error.name === 'AbortError' || error.message?.includes('push service error')) {
       console.warn('[FCM] ⚠️ Push service unavailable. If using Brave Browser, please enable "Use Google Services for Push Messaging" in brave://settings/privacy.');
+      emitPermissionState(Notification?.permission || 'granted', null, 'push_service_unavailable');
     } else {
       console.error('[FCM] ❌ Error in getFCMToken:', error.name, error.message || error.code || error);
+      emitPermissionState(Notification?.permission || 'granted', null, error.message || error.code || 'token_error');
     }
     return null;
   }
