@@ -28,6 +28,7 @@ import { playAlertRing, stopAlertRing } from '../../../../utils/notificationSoun
 import workerService from '../../../../services/workerService';
 import workerRequestService from '../../../../services/workerRequestService';
 import api from '../../../../services/api';
+import { computeWorkerGross } from '../../../../utils/workerPayment';
 import { toastManager } from '../../../../utils/toastManager';
 import { to12HourText } from '../../../../utils/bookingDisplay';
 
@@ -139,7 +140,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
 
     if (isTheka) {
       return {
-        amount: Math.round(rate),
+        amount: computeWorkerGross({ rate, bookingType: 'THEKA' }),
         duration: 'Contract Task',
         isDaily: false,
         isTheka: true
@@ -149,7 +150,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
     if (isDaily) {
       const days = Number(requestData.numberOfDays) || 1;
       return {
-        amount: Math.round(rate * days),
+        amount: computeWorkerGross({ rate, bookingType: 'DAILY', numberOfDays: days }),
         duration: `${days} ${days === 1 ? 'Day' : 'Days'}`,
         isDaily: true
       };
@@ -162,10 +163,11 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
         let sMins = parseInt(sMatch[1], 10) * 60 + parseInt(sMatch[2], 10);
         let eMins = parseInt(eMatch[1], 10) * 60 + parseInt(eMatch[2], 10);
         if (eMins < sMins) eMins += 24 * 60; // Overnight
-        const hours = (eMins - sMins) / 60;
+        const mins = eMins - sMins;
+        const hours = mins / 60;
         if (hours > 0) {
           return {
-            amount: Math.round(rate * hours),
+            amount: computeWorkerGross({ rate, bookingType: 'HOURLY', durationMinutes: mins }),
             duration: `${hours % 1 === 0 ? hours : hours.toFixed(1)} Hrs`,
             isDaily: false
           };

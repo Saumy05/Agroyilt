@@ -11,6 +11,7 @@ import authStorage from '../../../../utils/authStorage';
 import Header from '../../components/layout/Header';
 import BottomNav from '../../components/layout/BottomNav';
 import BankDetailsSection from '../../../../components/common/BankDetailsSection';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 import { LogoutModal, LanguageModal, LanguageSettingRow } from '../../../../components/common';
 
 const Settings = () => {
@@ -177,6 +178,9 @@ const Settings = () => {
       <Header title="Settings" />
 
       <main className="px-4 py-6">
+        <div className="mb-4">
+          <NotificationPermissionBanner role="vendor" />
+        </div>
         {/* Notification Settings */}
         <div
           className="bg-white rounded-xl p-4 mb-6 shadow-md"

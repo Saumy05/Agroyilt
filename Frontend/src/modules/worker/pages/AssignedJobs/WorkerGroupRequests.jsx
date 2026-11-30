@@ -11,6 +11,7 @@ import workerRequestService from '../../../../services/workerRequestService';
 import api from '../../../../services/api';
 import Header from '../../components/layout/Header';
 import { to12HourText } from '../../../../utils/bookingDisplay';
+import { computeWorkerReserve, formatINR } from '../../../../utils/workerPayment';
 
 const STATUS_BADGES = {
   pending: 'bg-amber-100 text-amber-800 border-amber-200',
@@ -189,7 +190,14 @@ const WorkerGroupRequests = () => {
     const lastNeg = req.negotiation?.[req.negotiation.length - 1];
     const isMyTurn = req.status === 'pending' && lastNeg && lastNeg.by === 'farmer';
     const ratePerWorker = lastNeg?.rate || req.farmerOfferedRatePerWorker || 0;
-    const estTotal = ratePerWorker * (req.requiredWorkers || 1);
+    const workersCount = req.requiredWorkers || 1;
+    const estTotal = computeWorkerReserve({
+      rate: ratePerWorker,
+      workerCount: workersCount,
+      bookingType: req.bookingType || 'HOURLY',
+      durationMinutes: Number(req.durationMinutes) || 60,
+      numberOfDays: Number(req.numberOfDays) || 1
+    });
 
     const selectedDispatchList = dispatchMemberIds[req._id] || teamMembers.map(m => m._id);
 
@@ -511,7 +519,7 @@ const WorkerGroupRequests = () => {
           {(req.status === 'awaiting_payment' || req.status === 'payment_pending') && (
             <div className="mt-4 p-4 bg-orange-50 border border-orange-200 rounded-xl text-center">
               <p className="text-xs font-black text-orange-800">Team Finalized! Awaiting Farmer Payment</p>
-              <p className="text-[11px] text-orange-600 mt-1">The farmer has been notified to complete the escrow payment for ₹{estTotal.toLocaleString()}.</p>
+              <p className="text-[11px] text-orange-600 mt-1">The farmer has been notified to complete the escrow payment for ₹{formatINR(req.financialSnapshot?.totalPayable ?? estTotal)}.</p>
             </div>
           )}
 

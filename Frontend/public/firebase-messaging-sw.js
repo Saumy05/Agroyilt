@@ -25,10 +25,10 @@ firebase.initializeApp(firebaseConfig);
 // Get messaging instance
 const messaging = firebase.messaging();
 
-// Broadcast incoming booking alert to all active tabs/windows
-function broadcastIncomingAlert(data, notificationType) {
-  const alertData = {
-    type: 'AGROYILT_INCOMING_ALERT',
+// Broadcast booking alert or cancellation to all active tabs/windows
+function broadcastToOpenClients(eventType, data, notificationType) {
+  const payload = {
+    type: eventType,
     notificationType: notificationType,
     data: data,
     requestId: data.requestId || data.bookingId,
@@ -39,25 +39,27 @@ function broadcastIncomingAlert(data, notificationType) {
     timestamp: Date.now()
   };
 
-  // 1. Post message to all window clients
   if (self.clients && self.clients.matchAll) {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       clients.forEach((client) => {
         try {
-          client.postMessage(alertData);
+          client.postMessage(payload);
         } catch (e) {}
       });
     }).catch(() => {});
   }
 
-  // 2. BroadcastChannel (works cross-tab and into Web Workers / SPAs)
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       const bc = new BroadcastChannel('agroyilt_booking_alert_channel');
-      bc.postMessage(alertData);
+      bc.postMessage(payload);
       setTimeout(() => { try { bc.close(); } catch (_) {} }, 1000);
     }
   } catch (e) {}
+}
+
+function broadcastIncomingAlert(data, notificationType) {
+  broadcastToOpenClients('AGROYILT_INCOMING_ALERT', data, notificationType);
 }
 
 // Notification sounds based on type
@@ -84,7 +86,25 @@ messaging.onBackgroundMessage((payload) => {
   const notification = payload.notification || {};
   const notificationType = (data.type || data.notificationType || 'default').toLowerCase();
 
-  // Respect explicit silent data-only pushes (e.g. held-payment state)
+  const isCancellationAlert = [
+    'worker_booking_cancelled',
+    'worker_request_cancelled',
+    'booking_cancelled',
+    'job_cancelled',
+    'vendor_booking_cancelled'
+  ].includes(notificationType);
+
+  if (isCancellationAlert) {
+    broadcastToOpenClients('AGROYILT_BOOKING_CANCELLED', data, notificationType);
+    const notifTag = data.tag || data.bookingId || data.requestId;
+    if (notifTag && self.registration && self.registration.getNotifications) {
+      self.registration.getNotifications({ tag: String(notifTag) })
+        .then((list) => list.forEach((n) => n.close()))
+        .catch(() => {});
+    }
+  }
+
+  // Respect explicit silent data-only pushes (e.g. held-payment state or background ring stop)
   if (data.silent === 'true') {
     return;
   }
@@ -139,8 +159,8 @@ messaging.onBackgroundMessage((payload) => {
     'job_request'
   ].includes(notificationType) || (data.isUrgentBooking === 'true' && !notificationType.startsWith('booking_requested'));
 
-  // Broadcast to any background open tab to start ringing immediately
-  if (isUrgentBookingAlert) {
+  // Broadcast to any background open tab to start ringing immediately (cancellation already handled above)
+  if (!isCancellationAlert && isUrgentBookingAlert) {
     broadcastIncomingAlert(data, notificationType);
   }
 

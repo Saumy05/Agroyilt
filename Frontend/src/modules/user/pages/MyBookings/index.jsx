@@ -311,7 +311,7 @@ const MyBookings = () => {
             <div>
               {amountVal > 0 ? (
                 <div className={`text-sm font-black leading-none ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                  ₹{Number(amountVal).toLocaleString('en-IN')}
+                  ₹{Number(amountVal).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                 </div>
               ) : (
                 <div className="text-sm font-bold text-slate-400 leading-none">
@@ -451,7 +451,7 @@ const MyBookings = () => {
             <div>
               {amountVal > 0 ? (
                 <div className={`text-sm font-black leading-none ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                  ₹{Number(amountVal).toLocaleString('en-IN')}
+                  ₹{Number(amountVal).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                 </div>
               ) : (
                 <div className="text-sm font-bold text-slate-400 leading-none">

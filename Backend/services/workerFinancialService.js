@@ -78,29 +78,49 @@ exports.buildFarmerPaymentSummary = (request, assignments = [], booking = null, 
     booking?.maxRate || booking?.agreedRate || booking?.totalAmount || 0
   );
 
+  const { bookedMinutes, workerGrossPaise, platformFeePaise } = require('../utils/workerBookingMath');
+
   // Exact booked time (the same minutes the quote and the assignment use), not rounded to whole hours
   let durationHours = 1;
   let diffMinutes = 60;
   if (!isDaily && !isTheka) {
-    diffMinutes = require('../utils/workerBookingMath').bookedMinutes(request);
+    diffMinutes = bookedMinutes(request);
     durationHours = diffMinutes / 60;
   }
   const days = isDaily ? (Number(request?.numberOfDays) || 1) : 1;
 
-  const defaultReserve = isTheka
-    ? Math.round(maxRatePerWorker * selectedWorkerCount)
+  const defaultReservePaise = isTheka
+    ? toP(maxRatePerWorker) * selectedWorkerCount
     : (isDaily
-      ? Math.round(maxRatePerWorker * selectedWorkerCount * days)
-      : Math.round(maxRatePerWorker * selectedWorkerCount * durationHours));
+      ? toP(maxRatePerWorker) * selectedWorkerCount * days
+      : Math.round(toP(maxRatePerWorker) * selectedWorkerCount * durationHours));
 
-  const workerReserveAmount = Math.round(Number(snap.maximumWorkerAmount || defaultReserve));
-  const platformChargeRate = Number(snap.platformChargeRate ?? 10);
-  const platformFeeAmount = Number(
-    snap.platformChargeAmount !== undefined && snap.platformChargeAmount !== null && snap.platformChargeAmount > 0
-      ? snap.platformChargeAmount
-      : Math.round((workerReserveAmount * platformChargeRate) / 100)
-  );
-  const totalPaidAmount = Math.round(Number(snap.totalPayable || (workerReserveAmount + platformFeeAmount) || booking?.farmerPaidAmount || booking?.totalAmount || 0));
+  // If frozen workerRates exist without maximumWorkerAmount, sum them in paise; otherwise prefer frozen maximumWorkerAmount
+  const hasSnapReserve = snap.maximumWorkerAmount !== undefined && snap.maximumWorkerAmount !== null && Number(snap.maximumWorkerAmount) > 0;
+  const workerReservePaise = hasSnapReserve
+    ? toP(snap.maximumWorkerAmount)
+    : (Array.isArray(snap.workerRates) && snap.workerRates.length > 0
+      ? snap.workerRates.reduce((sum, r) => sum + (Number(r.grossAmount) > 0 ? toP(r.grossAmount) : workerGrossPaise({
+          rate: r.offeredRate, bookingType: request?.bookingType || 'HOURLY', durationMinutes: diffMinutes, numberOfDays: days
+        })), 0)
+      : defaultReservePaise);
+  const workerReserveAmount = toINR(workerReservePaise);
+
+  const platformChargeRate = Number(snap.platformChargeRate ?? 1);
+  const hasSnapFee = snap.platformChargeAmount !== undefined && snap.platformChargeAmount !== null && (hasSnapReserve || Number(snap.platformChargeAmount) > 0);
+  const platformFeePaiseVal = hasSnapFee
+    ? toP(snap.platformChargeAmount)
+    : platformFeePaise(workerReservePaise, platformChargeRate);
+  const platformFeeAmount = toINR(platformFeePaiseVal);
+
+  const travelChargePaise = toP(snap.travelChargeTotal || 0);
+  const travelChargeAmount = toINR(travelChargePaise);
+
+  const hasSnapTotal = snap.totalPayable !== undefined && snap.totalPayable !== null && Number(snap.totalPayable) > 0;
+  const totalPaidPaise = hasSnapTotal
+    ? toP(snap.totalPayable)
+    : ((workerReservePaise + platformFeePaiseVal + travelChargePaise) || toP(booking?.farmerPaidAmount || booking?.totalAmount || 0));
+  const totalPaidAmount = toINR(totalPaidPaise);
 
   const validAssignments = (assignments && assignments.length > 0)
     ? assignments.filter(a => a && a.assignmentStatus !== 'CANCELLED')
@@ -127,10 +147,10 @@ exports.buildFarmerPaymentSummary = (request, assignments = [], booking = null, 
   });
 
   const totalGrossAmount = validAssignments.length > 0
-    ? validAssignments.reduce((sum, a) => sum + (Number(a.grossAmount) || Number(a.agreedRate) || 0), 0)
-    : (booking?.workerGrossEarning || booking?.agreedRate || 0);
+    ? toINR(validAssignments.reduce((sum, a) => sum + toP(Number(a.grossAmount) || Number(a.agreedRate) || 0), 0))
+    : toINR(toP(booking?.workerGrossEarning || booking?.agreedRate || 0));
 
-  const baseActualWorkerAmount = Math.max(0, Math.round((totalGrossAmount - totalExtensionGrossAmount) * 100) / 100);
+  const baseActualWorkerAmount = Math.max(0, toINR(toP(totalGrossAmount) - toP(totalExtensionGrossAmount)));
 
   const extensionsSummary = {
     hasExtension,
@@ -177,13 +197,13 @@ exports.buildFarmerPaymentSummary = (request, assignments = [], booking = null, 
     refundStatus = 'NOT_ELIGIBLE';
   } else if (request?.refundCredited) {
     actualWorkerAmount = totalGrossAmount;
-    unusedWorkerReserve = Math.max(0, workerReserveAmount - actualWorkerAmount);
-    refundAmount = request.refundAmount != null ? request.refundAmount : unusedWorkerReserve;
+    unusedWorkerReserve = toINR(Math.max(0, workerReservePaise - toP(actualWorkerAmount)));
+    refundAmount = request.refundAmount != null ? toINR(toP(request.refundAmount)) : unusedWorkerReserve;
     refundStatus = refundAmount > 0 ? 'REFUNDED' : 'NOT_ELIGIBLE';
   } else if (isCompleted) {
     actualWorkerAmount = totalGrossAmount;
-    unusedWorkerReserve = Math.max(0, workerReserveAmount - actualWorkerAmount);
-    refundAmount = request?.refundAmount != null ? request.refundAmount : unusedWorkerReserve;
+    unusedWorkerReserve = toINR(Math.max(0, workerReservePaise - toP(actualWorkerAmount)));
+    refundAmount = request?.refundAmount != null ? toINR(toP(request.refundAmount)) : unusedWorkerReserve;
     refundStatus = refundAmount > 0 ? (request?.refundCredited ? 'REFUNDED' : 'PENDING') : 'NOT_ELIGIBLE';
   } else {
     // In progress / pending completion: actual amounts are not finalized yet
@@ -202,8 +222,9 @@ exports.buildFarmerPaymentSummary = (request, assignments = [], booking = null, 
     durationMinutes: (!isDaily && !isTheka) ? diffMinutes : null,
     numberOfDays: isDaily ? days : null,
     workerReserveAmount,
+    platformChargeRate,
     platformFeeAmount,
-    travelChargeAmount: Number(snap.travelChargeTotal) || 0,
+    travelChargeAmount,
     totalPaidAmount,
     actualWorkerAmount,
     unusedWorkerReserve,
@@ -229,9 +250,9 @@ exports.buildWorkerPaymentSummary = (assignment, booking = null, confirmedExtens
   const agreedRate = Number(assignment?.agreedRate ?? (booking?.agreedRate || booking?.workerOfferedRate || booking?.workerGrossEarning || booking?.totalAmount || 0));
   const rateUnit = assignment?.rateUnit || booking?.rateUnit || 'daily';
   const grossAmount = Number(assignment?.grossAmount ?? (booking?.workerGrossEarning || booking?.agreedRate || agreedRate));
-  const commissionRate = Number(assignment?.commissionRate ?? (booking?.commissionRate || 10));
-  const commissionAmount = Number(assignment?.commissionAmount ?? (booking?.commissionAmount || Math.round((grossAmount * commissionRate) / 100)));
-  const netEarning = Number(assignment?.netEarning ?? (booking?.workerNetEarning || (grossAmount - commissionAmount)));
+  const commissionRate = Number(assignment?.commissionRate ?? (booking?.commissionRate ?? 10));
+  const commissionAmount = Number(assignment?.commissionAmount ?? (booking?.commissionAmount ?? toINR(Math.floor((toP(grossAmount) * commissionRate) / 100))));
+  const netEarning = Number(assignment?.netEarning ?? (booking?.workerNetEarning ?? toINR(toP(grossAmount) - toP(commissionAmount))));
 
   let rawSettlementStatus = assignment?.settlementStatus || (booking?.settlementStatus === 'completed' ? 'SETTLED' : (booking?.status === 'work_done' || booking?.status === 'completed' ? 'SETTLED' : 'PENDING'));
   let settlementStatus = rawSettlementStatus ? rawSettlementStatus.toUpperCase() : 'PENDING';
@@ -641,7 +662,7 @@ exports.buildFarmerBill = (request, assignments = [], extensions = [], { isPaid 
     })(), rateUnit,
     workerAmount: Number(snap.maximumWorkerAmount) || 0, platformFee: Number(snap.platformChargeAmount) || 0,
     // the booking line excludes travel (shown as its own line below) so the lines still add up to totalPayable
-    total: (Number(snap.totalPayable) || toINR(toP(snap.maximumWorkerAmount || 0) + toP(snap.platformChargeAmount || 0))) - (Number(snap.travelChargeTotal) || 0),
+    total: toINR(toP(snap.totalPayable ?? toINR(toP(snap.maximumWorkerAmount || 0) + toP(snap.platformChargeAmount || 0))) - toP(snap.travelChargeTotal || 0)),
     payment: isCash ? 'cash' : 'online', status: !isCash && isPaid ? 'paid' : 'due'
   }];
   if (Number(snap.travelChargeTotal) > 0) {

@@ -14,6 +14,7 @@ import LocationPicker from '../Checkout/components/LocationPicker';
 import SavedAddressChooser from '../../components/common/SavedAddressChooser';
 import { MAX_SAVED_ADDRESSES, usableAddresses, pickDefaultAddress, addressKey, addressText, withNewDefault } from '../../../../utils/savedAddresses';
 import { useWorkCategoryTemplates } from '../../../../hooks/useWorkCategories';
+import { computeWorkerReserve } from '../../../../utils/workerPayment';
 
 // Built-in categories, used until the admin's list loads (the admin manages the real list: Workers > Work Categories)
 const STATIC_WORK_CATEGORY_DATA = {
@@ -238,11 +239,14 @@ const getShiftSummary = (startTime, endTime, hourlyRate, workersCount, durationH
     isOvernight = true;
   }
 
-  const hours = Number(durationHours) || Math.max(1, Math.round(diff / 60));
-  const durationText = `${hours} hr${hours > 1 ? 's' : ''}`;
+  const exactHours = diff / 60;
+  const hours = Number(durationHours) || Number(exactHours.toFixed(2));
+  const durationText = `${hours} hr${hours !== 1 ? 's' : ''}`;
   const rate = Number(hourlyRate) || 0;
   const workers = parseInt(workersCount, 10) || 1;
-  const estimatedCost = rate > 0 ? Math.round(hours * rate * workers) : null;
+  const estimatedCost = rate > 0
+    ? computeWorkerReserve({ rate, workerCount: workers, bookingType: 'HOURLY', durationMinutes: diff })
+    : null;
 
   return {
     diff,

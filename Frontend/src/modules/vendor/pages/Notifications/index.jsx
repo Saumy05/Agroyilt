@@ -17,6 +17,7 @@ import { toastManager } from '../../../../utils/toastManager';
 import { vendorTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
 import BottomNav from '../../components/layout/BottomNav';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 import {
   getNotifications,
   markAsRead,
@@ -228,6 +229,7 @@ const Notifications = () => {
       <Header title="Notifications" />
 
       <main className="px-3.5 py-4 max-w-2xl mx-auto space-y-3">
+        <NotificationPermissionBanner role="vendor" />
         {/* Filter Buttons */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
           {[

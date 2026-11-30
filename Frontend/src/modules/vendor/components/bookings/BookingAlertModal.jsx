@@ -5,7 +5,7 @@ import { FiX, FiMapPin, FiClock, FiDollarSign, FiArrowRight, FiBell, FiAlertCirc
 import { FaRupeeSign } from 'react-icons/fa';
 import { motion, AnimatePresence } from 'framer-motion';
 import { vendorTheme as themeColors } from '../../../../theme';
-import { playAlertRing, stopAlertRing } from '../../../../utils/notificationSound';
+import { playAlertRing, stopAlertRing, isSoundEnabled } from '../../../../utils/notificationSound';
 import authStorage from '../../../../utils/authStorage';
 import { formatFullAddress } from '../../../../utils/formatAddress';
 import { formatRentalReturn } from '../../../../utils/rentalReturn';
@@ -454,7 +454,7 @@ const BookingAlertModal = ({ isOpen, booking, bookings, onAccept, onReject, onAs
 
   useEffect(() => {
     if (hasLiveAlert) {
-      playAlertRing(true);
+      if (isSoundEnabled('vendor')) playAlertRing(true);
     } else {
       stopAlertRing();
     }

@@ -11,10 +11,22 @@ const IndWorkerAssignment = require('../models/IndWorkerAssignment');
 const IndWorkerExtension = require('../models/IndWorkerExtension');
 const WorkerBookingRequest = require('../models/WorkerBookingRequest');
 const { buildFarmerBill } = require('./workerFinancialService');
+const { toP, toINR, bookedMinutes, platformFeePaise } = require('../utils/workerBookingMath');
 
 const BOOKED = ['confirmed', 'in_progress', 'partially_completed', 'completed'];
 const PAID = ['success', 'paid', 'PAID', 'SUCCESS'];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const estimateRequestTotal = (r, required, snap) => {
+  const isDaily = r.bookingType === 'DAILY';
+  const isTheka = r.bookingType === 'THEKA';
+  const rate = Number(isDaily ? (r.maxDailyRate || r.maxRate) : r.maxRate) || 0;
+  if (!(rate > 0)) return 0;
+  const units = isDaily ? (Number(r.numberOfDays) || 1) : (isTheka ? 1 : (bookedMinutes(r) / 60));
+  const workerP = Math.round(toP(rate) * required * units);
+  const feeP = snap?.platformChargeRate != null ? platformFeePaise(workerP, snap.platformChargeRate) : 0;
+  return toINR(workerP + feeP);
+};
 
 const buildCard = (r, assignments, extensions) => {
   const required = Number(r.requiredWorkers) || 1;
@@ -69,11 +81,8 @@ const buildCard = (r, assignments, extensions) => {
   } else if (r.status === 'awaiting_farmer_confirmation' && Number(snap.totalPayable) > 0) {
     amount = { label: 'To confirm', value: Number(snap.totalPayable) };
   } else if (['pending', 'matching', 'awaiting_farmer_confirmation'].includes(r.status)) {
-    const isDaily = r.bookingType === 'DAILY';
-    const isTheka = r.bookingType === 'THEKA';
-    const rate = Number(isDaily ? (r.maxDailyRate || r.maxRate) : r.maxRate) || 0;
-    const units = isDaily ? (Number(r.numberOfDays) || 1) : (isTheka ? 1 : ((Number(r.durationMinutes) || 60) / 60));
-    if (rate > 0) amount = { label: 'Budget up to', value: Math.round(rate * required * units) };
+    const est = estimateRequestTotal(r, required, snap);
+    if (est > 0) amount = { label: 'Budget up to', value: est };
   } else if (Number(r.refundAmount) > 0) {
     amount = { label: 'Refunded', value: Number(r.refundAmount) };
   } else if (['expired', 'cancelled', 'rejected'].includes(r.status) || card.group === 'cancelled') {
@@ -81,12 +90,9 @@ const buildCard = (r, assignments, extensions) => {
     if (estVal > 0) {
       amount = { label: r.status === 'expired' ? 'Expired' : 'Cancelled', value: estVal };
     } else {
-      const isDaily = r.bookingType === 'DAILY';
-      const isTheka = r.bookingType === 'THEKA';
-      const rate = Number(isDaily ? (r.maxDailyRate || r.maxRate) : r.maxRate) || 0;
-      const units = isDaily ? (Number(r.numberOfDays) || 1) : (isTheka ? 1 : ((Number(r.durationMinutes) || 60) / 60));
-      if (rate > 0) {
-        amount = { label: r.status === 'expired' ? 'Expired' : 'Cancelled', value: Math.round(rate * required * units) };
+      const est = estimateRequestTotal(r, required, snap);
+      if (est > 0) {
+        amount = { label: r.status === 'expired' ? 'Expired' : 'Cancelled', value: est };
       }
     }
   }

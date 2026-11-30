@@ -12,7 +12,7 @@ import GlobalConfirmHost from './components/common/GlobalConfirmHost';
 import NotificationPermissionChecker from './components/common/NotificationPermissionChecker';
 import { translateText } from './services/translationService';
 import { initializePushNotifications, setupForegroundNotificationHandler } from './services/pushNotificationService';
-import { playAlertRing, isSoundEnabled } from './utils/notificationSound';
+import { playAlertRing, stopAlertRing, isSoundEnabled, dispatchVendorBookingAlert } from './utils/notificationSound';
 
 const URGENT_ALERT_TYPES = new Set([
   'worker_booking_request',
@@ -24,6 +24,14 @@ const URGENT_ALERT_TYPES = new Set([
   'job_assigned',
   'new_job',
   'job_request'
+]);
+
+const CANCELLATION_ALERT_TYPES = new Set([
+  'worker_booking_cancelled',
+  'worker_request_cancelled',
+  'booking_cancelled',
+  'job_cancelled',
+  'vendor_booking_cancelled'
 ]);
 // Global common imports removed here as they are now handled in AppRoutes.jsx for conditional rendering
 
@@ -64,17 +72,32 @@ function App() {
     try {
       setupForegroundNotificationHandler((payload) => {
         console.log(' [App.jsx] Foreground notification received in callback:', payload);
+        const type = String(payload?.data?.type || payload?.data?.notificationType || '').toLowerCase();
+        const currentPath = window.location.pathname;
+
+        // Always stop urgent alert ring & dismiss open booking modals on cancellation, even when silent: true
+        if (CANCELLATION_ALERT_TYPES.has(type)) {
+          stopAlertRing();
+          const cancelId = payload?.data?.requestId || payload?.data?.bookingId || payload?.data?.relatedId || '';
+          if (currentPath.startsWith('/worker')) {
+            const detail = { ...(payload.data || {}), requestId: cancelId };
+            window.dispatchEvent(new CustomEvent('workerBookingCancelled', { detail }));
+            window.dispatchEvent(new CustomEvent('workerRequestCancelled', { detail }));
+          } else if (currentPath.startsWith('/vendor') && cancelId) {
+            window.dispatchEvent(new CustomEvent('removeVendorBooking', { detail: { id: String(cancelId) } }));
+            window.dispatchEvent(new CustomEvent('vendorBookingCancelled', { detail: { ...(payload.data || {}), bookingId: String(cancelId) } }));
+          }
+        }
+
         if (payload?.data?.silent === 'true') {
           return;
         }
         const title = payload.notification?.title || payload.data?.title || 'New Notification';
         const body = payload.notification?.body || payload.data?.body || '';
-        const type = String(payload.data?.type || payload.data?.notificationType || '').toLowerCase();
         const isUrgent = URGENT_ALERT_TYPES.has(type) || (payload.data?.isUrgentBooking === 'true' && type !== 'booking_requested');
 
         // Role & Route Filtering:
         // When on /admin portal, suppress personal worker/vendor/user account notifications (e.g. "Worker Account Approved, You can now login")
-        const currentPath = window.location.pathname;
         if (currentPath.startsWith('/admin')) {
           const isWorkerPersonalMessage = payload.data?.workerId || type.startsWith('worker_') || title.includes('[Pro]') || title.toLowerCase().includes('worker account');
           const isVendorPersonalMessage = payload.data?.vendorId || type.startsWith('vendor_') || title.toLowerCase().includes('vendor account');
@@ -89,17 +112,14 @@ function App() {
           }
         }
 
-        if (isUrgent && (currentPath.startsWith('/worker') || currentPath.startsWith('/vendor'))) {
+        if (!CANCELLATION_ALERT_TYPES.has(type) && isUrgent && (currentPath.startsWith('/worker') || currentPath.startsWith('/vendor'))) {
           const isVendorUrgent = (type === 'new_booking' || type === 'new_booking_request');
           const isWorkerTab = currentPath.startsWith('/worker');
           const isVendorTab = currentPath.startsWith('/vendor');
           const targetId = payload.data?.requestId || payload.data?.bookingId || '';
 
           if (isVendorTab && isVendorUrgent) {
-            if (isSoundEnabled('vendor')) playAlertRing(true);
-            window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
-              detail: { source: 'push', data: payload.data, relatedId: targetId }
-            }));
+            dispatchVendorBookingAlert({ ...(payload.data || {}), bookingId: targetId }, 'push');
           } else if (isWorkerTab && !isVendorUrgent) {
             if (isSoundEnabled('worker')) playAlertRing(true);
             window.dispatchEvent(new CustomEvent('workerIncomingBooking', {

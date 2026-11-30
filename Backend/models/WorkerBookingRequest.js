@@ -295,6 +295,9 @@ const workerBookingRequestSchema = new mongoose.Schema({
     totalPayable:         { type: Number, default: null },
     commissionRate:       { type: Number, default: null },
     currency:             { type: String, default: 'INR' },
+    bookingType:          { type: String, default: null },
+    numberOfDays:         { type: Number, default: null },
+    durationMinutes:      { type: Number, default: null },
     createdAt:            { type: Date, default: null },
     // Travel charge the farmer pays for the worker(s) to come (admin: Settings > Travel Charges). Included in totalPayable.
     // Paid to the worker in full, outside platform fee, commission and the unused-reserve refund.

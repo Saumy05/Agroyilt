@@ -14,6 +14,7 @@ import WorkerPaymentBill from '../../components/booking/WorkerPaymentBill';
 import BookedRequestView from './components/BookedRequestView';
 import AddOnLinks from './components/AddOnLinks';
 import { requestRef } from '../../../../utils/bookingRef';
+import { toP, toINR, round2, formatINR, computeWorkerGross, computeWorkerReserve, computePlatformFee } from '../../../../utils/workerPayment';
 
 const STATUS_CONFIG = {
   pending:                    { color: 'bg-amber-100 text-amber-700 border-amber-200',    label: 'Waiting for Responses' },
@@ -772,15 +773,17 @@ const FarmerRequestDetail = () => {
               const offerOf = (wId) => (request.workerOffers || []).find(o => String(o.workerId?._id || o.workerId) === String(wId));
               const workerNameOf = (wId) => offerOf(wId)?.workerId?.name || 'Worker';
               const snapRates = request.financialSnapshot?.workerRates || [];
+              const isLivePreview = !isPaid && !isConfirmed && selectedWorkerIds.length > 0;
+              const effectiveBookingType = isTheka ? 'THEKA' : (isDaily ? 'DAILY' : 'HOURLY');
               let agreedRows = null;
-              if (!isPaid && !isConfirmed && selectedWorkerIds.length > 0) {
+              if (isLivePreview) {
                 agreedRows = selectedWorkerIds.map((wId) => {
                   const rate = Number(offerOf(wId)?.offeredRate) || ratePerWorker;
                   return {
                     id: wId,
                     name: workerNameOf(wId),
                     rate,
-                    gross: isTheka ? Math.round(rate) : (isDaily ? Math.round(rate * numberOfDays) : Math.round(rate * durationHours))
+                    gross: computeWorkerGross({ rate, bookingType: effectiveBookingType, durationMinutes: diffMinutes, numberOfDays })
                   };
                 });
               } else if (snapRates.length > 0) {
@@ -789,28 +792,37 @@ const FarmerRequestDetail = () => {
 
               // Worker payment: what the selected workers quoted (or, for older bookings, the farmer's maximum × workers × time)
               const calculatedReserve = agreedRows
-                ? agreedRows.reduce((sum, r) => sum + r.gross, 0)
-                : (isTheka
-                  ? Math.round(ratePerWorker * effectiveWorkerCount)
-                  : (isDaily
-                    ? Math.round(ratePerWorker * effectiveWorkerCount * numberOfDays)
-                    : Math.round(ratePerWorker * effectiveWorkerCount * durationHours)));
+                ? toINR(agreedRows.reduce((sum, r) => sum + toP(r.gross), 0))
+                : computeWorkerReserve({
+                    rate: ratePerWorker,
+                    workerCount: effectiveWorkerCount,
+                    bookingType: effectiveBookingType,
+                    durationMinutes: diffMinutes,
+                    numberOfDays
+                  });
 
-              const reserveAmount = isPaid
-                ? Number(request.paymentSummary?.workerReserveAmount || calculatedReserve)
-                : calculatedReserve;
+              const reserveAmount = isLivePreview
+                ? calculatedReserve
+                : round2(request.paymentSummary?.workerReserveAmount ?? request.financialSnapshot?.maximumWorkerAmount ?? calculatedReserve);
 
-              const platformRate = Number(request.financialSnapshot?.platformChargeRate ?? request.paymentSummary?.platformChargeRate ?? 1);
-              const platformFee = isPaid
-                ? Number(request.paymentSummary?.platformFeeAmount || request.financialSnapshot?.platformChargeAmount || Math.round((reserveAmount * platformRate) / 100))
-                : Math.round((reserveAmount * platformRate) / 100);
+              const platformRate = Number(request.financialSnapshot?.platformChargeRate ?? request.paymentSummary?.platformChargeRate ?? request.platformChargeRate ?? 1);
+              const platformFee = isLivePreview
+                ? computePlatformFee(reserveAmount, platformRate)
+                : round2(
+                    request.paymentSummary?.platformFeeAmount
+                    ?? request.financialSnapshot?.platformChargeAmount
+                    ?? computePlatformFee(reserveAmount, platformRate)
+                  );
 
               // travel charge is only known once workers are selected (it is fixed per worker at that point)
-              const travelAmount = Number(request.paymentSummary?.travelChargeAmount ?? request.financialSnapshot?.travelChargeTotal ?? 0) || 0;
+              const travelAmount = isLivePreview
+                ? toINR(selectedWorkerIds.reduce((sum, wId) => sum + toP(offerOf(wId)?.travelEstimate?.amount || 0), 0))
+                : round2(request.paymentSummary?.travelChargeAmount ?? request.financialSnapshot?.travelChargeTotal ?? 0);
 
-              const totalAmount = isPaid
-                ? Number(request.paymentSummary?.totalPaidAmount || request.financialSnapshot?.totalPayable || (reserveAmount + platformFee + travelAmount))
-                : (reserveAmount + platformFee + travelAmount);
+              const computedTotal = toINR(toP(reserveAmount) + toP(platformFee) + toP(travelAmount));
+              const totalAmount = isLivePreview
+                ? computedTotal
+                : round2(request.paymentSummary?.totalPaidAmount ?? request.financialSnapshot?.totalPayable ?? computedTotal);
 
               const rateUnitDisplay = isTheka ? '/theka' : (isDaily ? '/day' : '/hr');
 
@@ -830,10 +842,10 @@ const FarmerRequestDetail = () => {
               const cleanDurationHours = Number(durationHours.toFixed(2));
 
               const calculationFormulaText = isTheka
-                ? `₹${ratePerWorker.toLocaleString('en-IN')} × ${effectiveWorkerCount} worker${effectiveWorkerCount !== 1 ? 's' : ''} (Theka Contract)`
+                ? `₹${formatINR(ratePerWorker)} × ${effectiveWorkerCount} worker${effectiveWorkerCount !== 1 ? 's' : ''} (Theka Contract)`
                 : (isDaily
-                  ? `₹${ratePerWorker.toLocaleString('en-IN')} × ${effectiveWorkerCount} worker${effectiveWorkerCount !== 1 ? 's' : ''} × ${numberOfDays} day${numberOfDays !== 1 ? 's' : ''}`
-                  : `₹${ratePerWorker.toLocaleString('en-IN')} × ${effectiveWorkerCount} worker${effectiveWorkerCount !== 1 ? 's' : ''} × ${cleanDurationHours} hr${cleanDurationHours !== 1 ? 's' : ''}`);
+                  ? `₹${formatINR(ratePerWorker)} × ${effectiveWorkerCount} worker${effectiveWorkerCount !== 1 ? 's' : ''} × ${numberOfDays} day${numberOfDays !== 1 ? 's' : ''}`
+                  : `₹${formatINR(ratePerWorker)} × ${effectiveWorkerCount} worker${effectiveWorkerCount !== 1 ? 's' : ''} × ${cleanDurationHours} hr${cleanDurationHours !== 1 ? 's' : ''}`);
 
               return (
                 <div className="space-y-3 text-sm">
@@ -848,7 +860,7 @@ const FarmerRequestDetail = () => {
                     <div className="flex justify-between items-center text-slate-600">
                       <span className="font-medium">Maximum Rate / Worker</span>
                       <span className="font-bold text-slate-900">
-                        ₹{ratePerWorker.toLocaleString('en-IN')}
+                        ₹{formatINR(ratePerWorker)}
                         <span className="text-xs text-slate-400 font-normal ml-1">{rateUnitDisplay}</span>
                       </span>
                     </div>
@@ -885,15 +897,15 @@ const FarmerRequestDetail = () => {
                       {agreedRows.map((r) => (
                         <div key={String(r.id)} className="flex justify-between items-center">
                           <span className="text-[11px] text-slate-400 font-mono">
-                            {r.name}: ₹{r.rate.toLocaleString('en-IN')}{isTheka ? '/theka (Contract)' : isDaily ? `/day × ${numberOfDays} day${numberOfDays !== 1 ? 's' : ''}` : `/hr × ${cleanDurationHours} hr${cleanDurationHours !== 1 ? 's' : ''}`}
+                            {r.name}: ₹{formatINR(r.rate)}{isTheka ? '/theka (Contract)' : isDaily ? `/day × ${numberOfDays} day${numberOfDays !== 1 ? 's' : ''}` : `/hr × ${cleanDurationHours} hr${cleanDurationHours !== 1 ? 's' : ''}`}
                           </span>
-                          <span className="font-bold text-slate-900">₹{r.gross.toLocaleString('en-IN')}</span>
+                          <span className="font-bold text-slate-900">₹{formatINR(r.gross)}</span>
                         </div>
                       ))}
                       {agreedRows.length > 1 && (
                         <div className="flex justify-between items-center border-t border-dashed border-slate-200 pt-1.5">
                           <span className="font-medium">Workers subtotal</span>
-                          <span className="font-bold text-slate-900">₹{reserveAmount.toLocaleString('en-IN')}</span>
+                          <span className="font-bold text-slate-900">₹{formatINR(reserveAmount)}</span>
                         </div>
                       )}
                     </div>
@@ -906,7 +918,7 @@ const FarmerRequestDetail = () => {
                         </span>
                       </div>
                       <span className="font-bold text-slate-900">
-                        ₹{reserveAmount.toLocaleString('en-IN')}
+                        ₹{formatINR(reserveAmount)}
                       </span>
                     </div>
                   )}
@@ -914,7 +926,7 @@ const FarmerRequestDetail = () => {
                   <div className="flex justify-between items-center text-slate-600">
                     <span className="font-medium">Platform Fee ({platformRate}%)</span>
                     <span className="font-bold text-slate-900">
-                      +₹{platformFee.toLocaleString('en-IN')}
+                      +₹{formatINR(platformFee)}
                     </span>
                   </div>
 
@@ -925,7 +937,7 @@ const FarmerRequestDetail = () => {
                         <span className="block text-[11px] text-slate-400">Paid to the worker in full</span>
                       </div>
                       <span className="font-bold text-slate-900">
-                        +₹{travelAmount.toLocaleString('en-IN')}
+                        +₹{formatINR(travelAmount)}
                       </span>
                     </div>
                   )}
@@ -973,7 +985,7 @@ const FarmerRequestDetail = () => {
                         ? (request.status === 'completed' ? 'text-emerald-800' : 'text-amber-700')
                         : 'text-teal-700'
                     }`}>
-                      ₹{totalAmount.toLocaleString('en-IN')}
+                      ₹{formatINR(totalAmount)}
                     </span>
                   </div>
                 </div>

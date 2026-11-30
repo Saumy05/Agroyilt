@@ -4045,22 +4045,23 @@ exports.farmerSelectWorkers = async (req, res) => {
         ? (request.maxDailyRate || request.minDailyRate || request.maxRate || request.minRate || 0)
         : (request.maxRate || request.minRate || 0)
     );
-    const bookedHours = workerBookingMath.bookedMinutes(request) / 60;
+    const durationMinutes = (!isDaily && !isTheka) ? workerBookingMath.bookedMinutes(request) : null;
     const bookedDays = Number(request.numberOfDays) || 1;
     const workerRates = selectedWorkerIds.map((wId) => {
       const offeredRate = workerBookingMath.rateFor(request, wId, { ignoreFrozen: true });
-      const grossPaise = isDaily
-        ? rupeesToPaise(offeredRate) * bookedDays
-        : (isTheka
-          ? rupeesToPaise(offeredRate)
-          : Math.round(rupeesToPaise(offeredRate) * bookedHours));
+      const grossPaise = workerBookingMath.workerGrossPaise({
+        rate: offeredRate,
+        bookingType: request.bookingType || 'HOURLY',
+        durationMinutes,
+        numberOfDays: bookedDays
+      });
       return { workerId: wId, offeredRate, grossAmount: paiseToRupees(grossPaise), _paise: grossPaise };
     });
     const maxWorkerPaise = workerRates.reduce((sum, r) => sum + r._paise, 0);
     workerRates.forEach((r) => { delete r._paise; });
 
     const platformRate = Number(settings.workerPlatformChargePercentage) || 0;
-    const platformPaise = Math.round((maxWorkerPaise * platformRate) / 100);
+    const platformPaise = workerBookingMath.platformFeePaise(maxWorkerPaise, platformRate);
 
     // Travel charge (admin: Settings > Travel Charges): road distance from each worker to the farm, fixed now so the
     // farmer pays exactly what is shown. A team booking is one trip: charged once, to the Team Leader.
@@ -4102,7 +4103,7 @@ exports.farmerSelectWorkers = async (req, res) => {
       currency: 'INR',
       bookingType: request.bookingType || 'HOURLY',
       numberOfDays: isDaily ? (Number(request.numberOfDays) || 1) : null,
-      durationMinutes: (!isDaily && !isTheka) ? (Number(request.durationMinutes) || 60) : null,
+      durationMinutes,
       createdAt: new Date()
     };
 

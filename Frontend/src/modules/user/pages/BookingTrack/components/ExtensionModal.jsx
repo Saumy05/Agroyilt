@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FiX, FiClock, FiCalendar, FiCheck, FiUsers, FiDollarSign, FiInfo } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import api from '../../../../../services/api';
+import { toP, toINR, formatINR, computeWorkerGross, computePlatformFee } from '../../../../../utils/workerPayment';
 
 /**
  * ExtensionModal
@@ -38,20 +39,23 @@ const ExtensionModal = ({ isOpen, onClose, requestId, bookingType = 'HOURLY', wo
     setSelectedWorkerIds(activeEligibleWorkers.map(w => w.workerId));
   };
 
-  // Calculate estimated service cost based on worker's original agreed rate
+  // Calculate estimated service cost based on worker's original agreed rate (paise-precision matching backend)
   const selectedWorkersList = activeEligibleWorkers.filter(w => selectedWorkerIds.includes(w.workerId));
-  const estimatedCost = selectedWorkersList.reduce((sum, w) => {
-    const rate = Number(w.agreedRate) || 0;
-    if (isDaily) {
-      return sum + rate * Number(additionalDays);
-    } else {
-      return sum + Math.round(rate * (Number(extensionMinutes) / 60));
-    }
+  const estimatedCostPaise = selectedWorkersList.reduce((sum, w) => {
+    const gross = computeWorkerGross({
+      rate: w.agreedRate,
+      bookingType: isDaily ? 'DAILY' : 'HOURLY',
+      durationMinutes: Number(extensionMinutes) || 60,
+      numberOfDays: Number(additionalDays) || 1
+    });
+    return sum + toP(gross);
   }, 0);
+  const estimatedCost = toINR(estimatedCostPaise);
 
   // the platform fee the farmer pays on top of the workers' pay: the same % as the bill (admin: worker platform charge)
   const feeRate = Number.isFinite(Number(platformRate)) && platformRate !== null ? Number(platformRate) : null;
-  const platformFee = feeRate === null ? null : Math.round((estimatedCost * feeRate) / 100);
+  const platformFee = feeRate === null ? null : computePlatformFee(estimatedCost, feeRate);
+  const estimatedTotal = toINR(estimatedCostPaise + toP(platformFee || 0));
 
   const handleRequestExtension = async () => {
     if (selectedWorkerIds.length === 0) {
@@ -197,9 +201,12 @@ const ExtensionModal = ({ isOpen, onClose, requestId, bookingType = 'HOURLY', wo
               activeEligibleWorkers.map(w => {
                 const isSelected = selectedWorkerIds.includes(w.workerId);
                 const rate = Number(w.agreedRate) || 0;
-                const cost = isDaily
-                  ? rate * Number(additionalDays)
-                  : Math.round(rate * (Number(extensionMinutes) / 60));
+                const cost = computeWorkerGross({
+                  rate,
+                  bookingType: isDaily ? 'DAILY' : 'HOURLY',
+                  durationMinutes: Number(extensionMinutes) || 60,
+                  numberOfDays: Number(additionalDays) || 1
+                });
 
                 return (
                   <div
@@ -223,7 +230,7 @@ const ExtensionModal = ({ isOpen, onClose, requestId, bookingType = 'HOURLY', wo
                       </div>
                     </div>
                     <span className="text-xs font-black text-slate-700">
-                      +₹{cost}
+                      +₹{formatINR(cost)}
                     </span>
                   </div>
                 );
@@ -247,12 +254,12 @@ const ExtensionModal = ({ isOpen, onClose, requestId, bookingType = 'HOURLY', wo
           {platformFee !== null && (
             <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
               <span>Platform fee ({feeRate}%):</span>
-              <span className="font-bold text-slate-800">₹{platformFee}</span>
+              <span className="font-bold text-slate-800">₹{formatINR(platformFee)}</span>
             </div>
           )}
           <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
             <span className="font-black text-sm text-slate-800">{platformFee !== null ? 'Estimated Total to Pay:' : 'Estimated Total Service:'}</span>
-            <span className="font-black text-base text-emerald-600">₹{estimatedCost + (platformFee || 0)}</span>
+            <span className="font-black text-base text-emerald-600">₹{formatINR(estimatedTotal)}</span>
           </div>
           <p className="text-[10px] text-slate-400 mt-1">
             * Plus platform fee as configured by Admin. Billed upon worker acceptance.

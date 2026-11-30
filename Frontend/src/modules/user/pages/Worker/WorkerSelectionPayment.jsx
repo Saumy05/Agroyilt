@@ -9,6 +9,7 @@ import { walletService } from '../../../../services/walletService';
 import authStorage from '../../../../utils/authStorage';
 import usePaymentMethods from '../../../../hooks/usePaymentMethods';
 import { waitForServerPayment } from '../../../../utils/paymentRecovery';
+import { toP, toINR, formatINR } from '../../../../utils/workerPayment';
 
 const WorkerSelectionPayment = () => {
   const { id } = useParams();
@@ -224,13 +225,16 @@ const WorkerSelectionPayment = () => {
   // New quotes hold each selected worker's own agreed rate: the farmer pays exactly that. Older snapshots only knew the farmer's maximum.
   const workerRates = Array.isArray(financials.workerRates) ? financials.workerRates : [];
   const hasAgreedRates = workerRates.length > 0;
-  const isDailyQuote = financials.bookingType === 'DAILY';
-  const isThekaQuote = financials.bookingType === 'THEKA';
+  const effectiveBookingType = financials.bookingType || request.bookingType || 'HOURLY';
+  const effectiveDays = financials.numberOfDays ?? request.numberOfDays ?? 1;
+  const effectiveDurationMinutes = financials.durationMinutes ?? request.durationMinutes ?? 60;
+  const isDailyQuote = effectiveBookingType === 'DAILY';
+  const isThekaQuote = effectiveBookingType === 'THEKA';
   const timeLabel = isDailyQuote
-    ? `${financials.numberOfDays || 1} day${(financials.numberOfDays || 1) > 1 ? 's' : ''}`
+    ? `${effectiveDays} day${effectiveDays > 1 ? 's' : ''}`
     : isThekaQuote
       ? 'Contract'
-      : `${Number(((financials.durationMinutes || 60) / 60).toFixed(2))} hr${Number(((financials.durationMinutes || 60) / 60).toFixed(2)) !== 1 ? 's' : ''}`;
+      : `${Number((effectiveDurationMinutes / 60).toFixed(2))} hr${Number((effectiveDurationMinutes / 60).toFixed(2)) !== 1 ? 's' : ''}`;
   const workerNameOf = (wId) => {
     const o = (request.workerOffers || []).find(x => String(x.workerId?._id || x.workerId) === String(wId));
     return o?.workerId?.name || 'Worker';
@@ -277,9 +281,9 @@ const WorkerSelectionPayment = () => {
               <div className="flex justify-between items-center">
                 <span className="text-sm font-medium text-slate-600">Max Rate per Worker</span>
                 <span className="text-sm font-black text-slate-800">
-                  ₹{financials.maximumBudget}
+                  ₹{formatINR(financials.maximumBudget)}
                   <span className="text-xs text-slate-400 font-normal ml-1">
-                    {financials.bookingType === 'DAILY' ? '/day' : (financials.bookingType === 'THEKA' ? '/theka' : '/hr')}
+                    {isDailyQuote ? '/day' : (isThekaQuote ? '/theka' : '/hr')}
                   </span>
                 </span>
               </div>
@@ -293,12 +297,12 @@ const WorkerSelectionPayment = () => {
                   {request?.startTime && <span className="text-xs text-slate-400 font-normal ml-1">(Report by {request.startTime})</span>}
                 </span>
               </div>
-            ) : financials.durationMinutes ? (
+            ) : !isDailyQuote && effectiveDurationMinutes ? (
               <div className="flex justify-between items-center">
                 <span className="text-sm font-medium text-slate-600">Booking Duration</span>
                 <span className="text-sm font-black text-slate-800">
                   {(() => {
-                    const totalMins = Number(financials.durationMinutes);
+                    const totalMins = Number(effectiveDurationMinutes);
                     const h = Math.floor(totalMins / 60);
                     const m = Math.round(totalMins % 60);
                     if (h > 0 && m > 0) return `${h} hr ${m} min`;
@@ -307,10 +311,10 @@ const WorkerSelectionPayment = () => {
                   })()}
                 </span>
               </div>
-            ) : financials.numberOfDays ? (
+            ) : isDailyQuote && effectiveDays ? (
               <div className="flex justify-between items-center">
                 <span className="text-sm font-medium text-slate-600">Working Days</span>
-                <span className="text-sm font-black text-slate-800">{financials.numberOfDays} day(s)</span>
+                <span className="text-sm font-black text-slate-800">{effectiveDays} day(s)</span>
               </div>
             ) : null}
 
@@ -320,15 +324,15 @@ const WorkerSelectionPayment = () => {
                 {workerRates.map((r) => (
                   <div key={String(r.workerId)} className="flex justify-between items-center">
                     <span className="text-[11px] text-slate-500 font-mono">
-                      {workerNameOf(r.workerId)}: ₹{r.offeredRate}/{isDailyQuote ? 'day' : (isThekaQuote ? 'theka' : 'hr')} {isThekaQuote ? '' : `× ${timeLabel}`}
+                      {workerNameOf(r.workerId)}: ₹{formatINR(r.offeredRate)}/{isDailyQuote ? 'day' : (isThekaQuote ? 'theka' : 'hr')} {isThekaQuote ? '' : `× ${timeLabel}`}
                     </span>
-                    <span className="text-sm font-black text-slate-800">₹{r.grossAmount}</span>
+                    <span className="text-sm font-black text-slate-800">₹{formatINR(r.grossAmount)}</span>
                   </div>
                 ))}
                 {workerRates.length > 1 && (
                   <div className="flex justify-between items-center border-t border-dashed border-slate-200 pt-2">
                     <span className="text-sm font-medium text-slate-600">Workers subtotal</span>
-                    <span className="text-sm font-black text-slate-800">₹{financials.maximumWorkerAmount}</span>
+                    <span className="text-sm font-black text-slate-800">₹{formatINR(financials.maximumWorkerAmount)}</span>
                   </div>
                 )}
               </div>
@@ -337,21 +341,21 @@ const WorkerSelectionPayment = () => {
                 <div>
                   <span className="text-sm font-medium text-slate-600 block">Worker Payment Reserve</span>
                   <span className="text-[11px] text-slate-400 font-mono">
-                    {financials.bookingType === 'DAILY'
-                      ? `₹${financials.maximumBudget} × ${financials.selectedWorkerCount} × ${financials.numberOfDays || 1} day(s)`
-                      : financials.bookingType === 'THEKA'
-                      ? `₹${financials.maximumBudget} × ${financials.selectedWorkerCount} (Theka Contract)`
-                      : `₹${financials.maximumBudget} × ${financials.selectedWorkerCount} × ${Number(((financials.durationMinutes || 60) / 60).toFixed(2))} hr(s)`}
+                    {isDailyQuote
+                      ? `₹${formatINR(financials.maximumBudget)} × ${financials.selectedWorkerCount} × ${effectiveDays} day(s)`
+                      : isThekaQuote
+                      ? `₹${formatINR(financials.maximumBudget)} × ${financials.selectedWorkerCount} (Theka Contract)`
+                      : `₹${formatINR(financials.maximumBudget)} × ${financials.selectedWorkerCount} × ${Number((effectiveDurationMinutes / 60).toFixed(2))} hr(s)`}
                   </span>
                 </div>
-                <span className="text-sm font-black text-slate-800">₹{financials.maximumWorkerAmount}</span>
+                <span className="text-sm font-black text-slate-800">₹{formatINR(financials.maximumWorkerAmount)}</span>
               </div>
             )}
 
             {financials.platformChargeAmount > 0 && (
               <div className="flex justify-between items-center text-amber-600">
                 <span className="text-sm font-medium">Platform Fee ({financials.platformChargeRate}%)</span>
-                <span className="text-sm font-black">₹{financials.platformChargeAmount}</span>
+                <span className="text-sm font-black">₹{formatINR(financials.platformChargeAmount)}</span>
               </div>
             )}
 
@@ -366,7 +370,7 @@ const WorkerSelectionPayment = () => {
                     paid to the worker in full
                   </span>
                 </div>
-                <span className="text-sm font-black">₹{financials.travelChargeTotal}</span>
+                <span className="text-sm font-black">₹{formatINR(financials.travelChargeTotal)}</span>
               </div>
             )}
           </div>
@@ -374,7 +378,7 @@ const WorkerSelectionPayment = () => {
           <div className="mt-6 pt-6 border-t border-slate-100 flex items-end justify-between">
             <div>
               <p className="text-xs uppercase tracking-wider font-bold text-slate-400 mb-1">Total Payable</p>
-              <p className="text-3xl font-black text-emerald-600">₹{financials.totalPayable}</p>
+              <p className="text-3xl font-black text-emerald-600">₹{formatINR(financials.totalPayable)}</p>
             </div>
           </div>
         </div>
@@ -406,8 +410,8 @@ const WorkerSelectionPayment = () => {
                   {walletBalance === null
                     ? 'Wallet balance unavailable'
                     : canPayWallet
-                      ? `Balance ₹${walletBalance.toLocaleString('en-IN')}`
-                      : `Balance ₹${walletBalance.toLocaleString('en-IN')} · ₹${(Number(financials.totalPayable) - walletBalance).toLocaleString('en-IN')} more needed`}
+                      ? `Balance ₹${formatINR(walletBalance)}`
+                      : `Balance ₹${formatINR(walletBalance)} · ₹${formatINR(toINR(Math.max(0, toP(financials.totalPayable) - toP(walletBalance))))} more needed`}
                 </p>
               </div>
             </div>

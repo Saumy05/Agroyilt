@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import WorkerPaymentBill from '../../components/booking/WorkerPaymentBill';
+import { formatINR } from '../../../../utils/workerPayment';
 import WorkerWorkTime from '../../components/booking/WorkerWorkTime';
 import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
 import { toastManager } from '../../../../utils/toastManager';
@@ -2387,7 +2388,7 @@ const BookingDetails = () => {
                     <div className="flex justify-between items-center text-gray-700">
                       <span className="font-medium text-sm">Maximum Rate / Worker</span>
                       <span className="font-bold text-gray-900">
-                        ₹{(booking.paymentSummary?.maxRatePerWorker || booking.maxRate || booking.agreedRate || booking.finalAmount || 0).toLocaleString('en-IN')}
+                        ₹{formatINR(booking.paymentSummary?.maxRatePerWorker ?? booking.maxRate ?? booking.agreedRate ?? booking.finalAmount ?? 0)}
                         <span className="text-xs text-gray-400 font-normal ml-1">/{booking.rateUnit || 'day'}</span>
                       </span>
                     </div>
@@ -2397,19 +2398,24 @@ const BookingDetails = () => {
                       <div>
                         <span className="font-medium text-sm">Worker Payment Reserve</span>
                         <span className="block text-[11px] text-gray-400">
-                          ₹{(booking.paymentSummary?.maxRatePerWorker || booking.maxRate || 0).toLocaleString('en-IN')} × {booking.paymentSummary?.selectedWorkerCount || 1}
+                          ₹{formatINR(booking.paymentSummary?.maxRatePerWorker ?? booking.maxRate ?? 0)} × {booking.paymentSummary?.selectedWorkerCount || 1}
+                          {booking.paymentSummary?.bookingType === 'DAILY' && booking.paymentSummary?.numberOfDays
+                            ? ` × ${booking.paymentSummary.numberOfDays} day${booking.paymentSummary.numberOfDays > 1 ? 's' : ''}`
+                            : (booking.paymentSummary?.durationHours ? ` × ${booking.paymentSummary.durationHours} hr${booking.paymentSummary.durationHours !== 1 ? 's' : ''}` : '')}
                         </span>
                       </div>
                       <span className="font-bold text-gray-900">
-                        ₹{(booking.paymentSummary?.workerReserveAmount || (booking.paymentSummary?.maxRatePerWorker || 0) * (booking.paymentSummary?.selectedWorkerCount || 1)).toLocaleString('en-IN')}
+                        ₹{formatINR(booking.paymentSummary?.workerReserveAmount ?? ((booking.paymentSummary?.maxRatePerWorker || 0) * (booking.paymentSummary?.selectedWorkerCount || 1)))}
                       </span>
                     </div>
 
                     {/* Platform Fee */}
                     <div className="flex justify-between items-center text-gray-600">
-                      <span className="text-sm">Platform Fee</span>
+                      <span className="text-sm">
+                        Platform Fee{booking.paymentSummary?.platformChargeRate != null ? ` (${booking.paymentSummary.platformChargeRate}%)` : ''}
+                      </span>
                       <span className="font-medium text-gray-900">
-                        +₹{(booking.paymentSummary?.platformFeeAmount || booking.platformFeeAmount || 0).toLocaleString('en-IN')}
+                        +₹{formatINR(booking.paymentSummary?.platformFeeAmount ?? booking.platformFeeAmount ?? 0)}
                       </span>
                     </div>
 
@@ -2423,7 +2429,7 @@ const BookingDetails = () => {
                         <span className="text-[10px] text-teal-700 font-medium">Reserve + Platform Fee</span>
                       </div>
                       <span className="text-xl font-black text-teal-700">
-                        ₹{(booking.paymentSummary?.totalPaidAmount || booking.farmerPaidAmount || booking.totalAmount || 0).toLocaleString('en-IN')}
+                        ₹{formatINR(booking.paymentSummary?.totalPaidAmount ?? booking.farmerPaidAmount ?? booking.totalAmount ?? 0)}
                       </span>
                     </div>
 

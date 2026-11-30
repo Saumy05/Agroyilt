@@ -1779,6 +1779,25 @@ const cancelBooking = async (req, res) => {
       if (ioC) alerted.forEach(v => ioC.to(`vendor_${v}`).emit('booking_cancelled', { bookingId: booking._id.toString(), message: `Booking ${booking.bookingNumber} has been cancelled by the customer.` }));
     } catch (e) { /* non-fatal */ }
 
+    // Silent data-only push to alerted vendors who had not accepted yet so background tabs/apps stop ringing
+    const assignedVendorStr = booking.vendorId ? booking.vendorId.toString() : '';
+    const unacceptedAlerted = alerted.filter(v => v && v !== assignedVendorStr);
+    if (unacceptedAlerted.length > 0) {
+      Promise.allSettled(unacceptedAlerted.map(v =>
+        sendNotificationToVendor(v, {
+          title: 'Booking Cancelled',
+          body: `Booking ${booking.bookingNumber} has been cancelled by the customer.`,
+          dataOnly: true,
+          data: {
+            type: 'booking_cancelled',
+            notificationType: 'booking_cancelled',
+            bookingId: booking._id.toString(),
+            silent: 'true'
+          }
+        })
+      )).catch(() => {});
+    }
+
     // Send notification to user
     await createNotification({
       userId,

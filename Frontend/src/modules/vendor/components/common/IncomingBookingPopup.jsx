@@ -50,6 +50,22 @@ const IncomingBookingPopup = () => {
     setIncomingData(null);
   };
 
+  useEffect(() => {
+    const handleDismiss = (e) => {
+      const targetId = e?.detail?.id || e?.detail?.bookingId;
+      if (!incomingData) return;
+      if (!targetId || String(targetId) === String(incomingData.relatedId)) {
+        stopSoundAndClose();
+      }
+    };
+    window.addEventListener('removeVendorBooking', handleDismiss);
+    window.addEventListener('vendorBookingCancelled', handleDismiss);
+    return () => {
+      window.removeEventListener('removeVendorBooking', handleDismiss);
+      window.removeEventListener('vendorBookingCancelled', handleDismiss);
+    };
+  }, [incomingData]);
+
   const handleAction = async (action) => {
     if (!incomingData?.relatedId) return;
     setIsProcessing(true);

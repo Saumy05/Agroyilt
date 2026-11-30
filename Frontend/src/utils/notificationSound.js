@@ -380,6 +380,56 @@ export const isSoundEnabled = (userType = 'admin') => {
   return true;
 };
 
+export const dispatchVendorBookingAlert = (rawData = {}, source = 'push') => {
+  if (typeof window === 'undefined') return null;
+  const targetId = String(rawData.bookingId || rawData.id || rawData._id || rawData.relatedId || '');
+
+  if (isSoundEnabled('vendor')) {
+    playAlertRing(true);
+  }
+
+  const normalizedJob = targetId ? {
+    ...rawData,
+    id: targetId,
+    _id: rawData._id || targetId,
+    serviceType: rawData.serviceType || rawData.serviceName || 'Equipment Service',
+    serviceName: rawData.serviceName || rawData.serviceType || 'Equipment Service',
+    categoryName: rawData.categoryName || rawData.serviceCategory || '',
+    customerName: rawData.customerName || 'Customer',
+    location: rawData.location || {
+      address: rawData.address?.addressLine1 || (typeof rawData.address === 'string' ? rawData.address : '') || 'Location shared',
+      distance: rawData.distance || 'Near you'
+    },
+    timeSlot: rawData.timeSlot || {
+      date: rawData.date || rawData.scheduledDate || '',
+      time: rawData.startTime || rawData.scheduledTime || ''
+    },
+    status: rawData.status || 'requested',
+    createdAt: rawData.createdAt || new Date().toISOString()
+  } : null;
+
+  if (normalizedJob) {
+    try {
+      const pendingJobs = JSON.parse(localStorage.getItem('vendorPendingJobs') || '[]');
+      if (!pendingJobs.find(job => String(job.id || job._id) === targetId)) {
+        pendingJobs.unshift(normalizedJob);
+        localStorage.setItem('vendorPendingJobs', JSON.stringify(pendingJobs));
+      }
+    } catch { /* ignore storage quota errors */ }
+
+    window.dispatchEvent(new CustomEvent('showDashboardBookingAlert', {
+      detail: normalizedJob
+    }));
+  }
+
+  window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
+    detail: { source, data: normalizedJob || rawData, relatedId: targetId }
+  }));
+  window.dispatchEvent(new Event('vendorJobsUpdated'));
+  window.dispatchEvent(new Event('vendorStatsUpdated'));
+  return normalizedJob;
+};
+
 // Register cross-tab & service worker listeners for background alerts
 if (typeof window !== 'undefined') {
   let lastSwAlertKey = '';
@@ -407,12 +457,7 @@ if (typeof window !== 'undefined') {
     const isVendorAlert = (notifType === 'new_booking' || notifType === 'new_booking_request');
 
     if (isVendorTab && isVendorAlert) {
-      if (isSoundEnabled('vendor')) playAlertRing(true);
-      window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
-        detail: { source: 'push', data: rawData, relatedId: targetId }
-      }));
-      window.dispatchEvent(new Event('vendorJobsUpdated'));
-      window.dispatchEvent(new Event('vendorStatsUpdated'));
+      dispatchVendorBookingAlert({ ...rawData, bookingId: rawData.bookingId || targetId }, 'push');
     } else if (isWorkerTab && !isVendorAlert) {
       if (isSoundEnabled('worker')) playAlertRing(true);
       window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
@@ -422,12 +467,32 @@ if (typeof window !== 'undefined') {
     }
   };
 
+  const handleSwMessage = (payload) => {
+    if (!payload) return;
+    if (payload.type === 'AGROYILT_BOOKING_CANCELLED') {
+      const currentPath = window.location.pathname || '';
+      const rawData = payload.data || payload;
+      const targetId = rawData.requestId || rawData.bookingId || payload.requestId || payload.bookingId || '';
+      stopAlertRing();
+      if (currentPath.startsWith('/worker')) {
+        const detail = { ...rawData, requestId: targetId };
+        window.dispatchEvent(new CustomEvent('workerBookingCancelled', { detail }));
+        window.dispatchEvent(new CustomEvent('workerRequestCancelled', { detail }));
+      } else if (currentPath.startsWith('/vendor') && targetId) {
+        window.dispatchEvent(new CustomEvent('removeVendorBooking', { detail: { id: String(targetId) } }));
+        window.dispatchEvent(new CustomEvent('vendorBookingCancelled', { detail: { ...rawData, bookingId: String(targetId) } }));
+      }
+      return;
+    }
+    handleIncomingSwAlert(payload);
+  };
+
   // 1. Service Worker PostMessage
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (event) => {
-      if (event.data?.type === 'AGROYILT_INCOMING_ALERT') {
-        console.log('[NotificationSound] Background push alert received from SW:', event.data);
-        handleIncomingSwAlert(event.data);
+      if (event.data?.type === 'AGROYILT_INCOMING_ALERT' || event.data?.type === 'AGROYILT_BOOKING_CANCELLED') {
+        console.log('[NotificationSound] Background push message received from SW:', event.data);
+        handleSwMessage(event.data);
       }
     });
   }
@@ -437,9 +502,9 @@ if (typeof window !== 'undefined') {
     try {
       const alertChannel = new BroadcastChannel('agroyilt_booking_alert_channel');
       alertChannel.onmessage = (event) => {
-        if (event.data?.type === 'AGROYILT_INCOMING_ALERT') {
-          console.log('[NotificationSound] Background push alert received via BroadcastChannel:', event.data);
-          handleIncomingSwAlert(event.data);
+        if (event.data?.type === 'AGROYILT_INCOMING_ALERT' || event.data?.type === 'AGROYILT_BOOKING_CANCELLED') {
+          console.log('[NotificationSound] Background push message received via BroadcastChannel:', event.data);
+          handleSwMessage(event.data);
         }
       };
     } catch (e) {}

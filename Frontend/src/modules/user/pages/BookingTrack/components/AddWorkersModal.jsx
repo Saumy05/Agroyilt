@@ -5,6 +5,7 @@ import {
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import api from '../../../../../services/api';
+import { toP, toINR, formatINR, computePlatformFee } from '../../../../../utils/workerPayment';
 
 /**
  * AddWorkersModal
@@ -32,11 +33,11 @@ const AddWorkersModal = ({
   if (!isOpen) return null;
 
   const rate = Number(defaultRate) || 500;
-  const subtotal = isDaily ? rate * daysCount * workersCount : rate * workersCount;
+  const subtotal = isDaily ? toINR(toP(rate) * daysCount * workersCount) : toINR(toP(rate) * workersCount);
   // the real platform fee % (admin setting); 10% only while it is not known
   const feeRate = Number.isFinite(Number(platformRate)) && platformRate !== null ? Number(platformRate) : 10;
-  const platformFee = Math.round((subtotal * feeRate) / 100);
-  const totalPayable = subtotal + platformFee;
+  const platformFee = computePlatformFee(subtotal, feeRate);
+  const totalPayable = toINR(toP(subtotal) + toP(platformFee));
 
   const handleConfirm = async () => {
     try {
@@ -202,7 +203,7 @@ const AddWorkersModal = ({
           <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4 space-y-2">
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>Rate per Worker</span>
-              <span className="font-bold text-slate-800">₹{rate} / {isDaily ? 'day' : 'hour'}</span>
+              <span className="font-bold text-slate-800">₹{formatINR(rate)} / {isDaily ? 'day' : 'hour'}</span>
             </div>
             {!isDaily && (
               <p className="text-[11px] text-slate-500">The price is the hourly rate × the time left in the booked slot. You see the exact amount before paying.</p>
@@ -210,15 +211,15 @@ const AddWorkersModal = ({
             {isDaily && (<>
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>Manpower Subtotal ({workersCount} {workersCount === 1 ? 'worker' : 'workers'} × {isDaily ? `${daysCount}d` : '1 shift'})</span>
-              <span className="font-bold text-slate-800">₹{subtotal}</span>
+              <span className="font-bold text-slate-800">₹{formatINR(subtotal)}</span>
             </div>
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>Platform Service Fee ({feeRate}%)</span>
-              <span className="font-bold text-slate-800">₹{platformFee}</span>
+              <span className="font-bold text-slate-800">₹{formatINR(platformFee)}</span>
             </div>
             <div className="border-t border-amber-200 pt-2 flex items-center justify-between">
               <span className="text-xs font-black text-slate-900">Total Additional Cost</span>
-              <span className="text-base font-black text-amber-950">₹{totalPayable}</span>
+              <span className="text-base font-black text-amber-950">₹{formatINR(totalPayable)}</span>
             </div>
             </>)}
             <p className="text-[11px] text-slate-600 font-medium pt-1">

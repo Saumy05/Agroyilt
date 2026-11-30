@@ -7,7 +7,7 @@ import { motion, useMotionValue, useTransform } from 'framer-motion'; // eslint-
 import { toast } from 'react-hot-toast';
 import { FiBell, FiClock, FiCheckCircle, FiAlertCircle, FiX, FiTruck, FiUsers } from 'react-icons/fi';
 import { toastManager } from '../utils/toastManager';
-import { playNotificationSound, isSoundEnabled, playAlertRing, playCancellationAlert, stopAlertRing } from '../utils/notificationSound';
+import { playNotificationSound, isSoundEnabled, playAlertRing, playCancellationAlert, stopAlertRing, dispatchVendorBookingAlert } from '../utils/notificationSound';
 import { registerFCMToken } from '../services/pushNotificationService';
 import authStorage from '../utils/authStorage';
 import { handleLogout } from '../services/api';
@@ -362,15 +362,12 @@ export const SocketProvider = ({ children }) => {
         window.dispatchEvent(new Event('vendorNotificationsUpdated'));
         window.dispatchEvent(new Event('vendorStatsUpdated'));
 
-        // Fallback: Dispatch specific event for Incoming Booking Popup from notification
-        if (data.type === 'booking_request' || data.type === 'new_booking') {
-          // ensure we pass it in the shape IncomingBookingPopup expects
-          window.dispatchEvent(new CustomEvent('vendorIncomingBooking', { 
-            detail: {
-              data: data.data || data,
-              relatedId: data.relatedId || (data.data && data.data.bookingId)
-            }
-          }));
+        // Fallback: Dispatch dashboard + popup alert for new booking notification
+        if (data.type === 'booking_request' || data.type === 'new_booking' || data.type === 'new_booking_request') {
+          dispatchVendorBookingAlert({
+            ...(data.data || data),
+            bookingId: data.relatedId || data.data?.bookingId || data.bookingId
+          }, 'socket');
         }
       }
       if (userType === 'user') {
@@ -532,9 +529,11 @@ export const SocketProvider = ({ children }) => {
     if (userType === 'vendor') {
       newSocket.on('new_booking_request', (data) => {
         try {
-          // Play alert ringtone
+          // Play alert ringtone if vendor sound alerts are enabled
           try {
-            playAlertRing(true);
+            if (isSoundEnabled('vendor')) {
+              playAlertRing(true);
+            }
           } catch (soundErr) {
             console.warn('[SOCKET] Could not play alert ringtone:', soundErr);
           }
@@ -607,35 +606,47 @@ export const SocketProvider = ({ children }) => {
         window.dispatchEvent(new Event('vendorNotificationsUpdated'));
       });
 
-      // Listen for booking_taken - when another vendor accepts a job
-      newSocket.on('booking_taken', (data) => {
-        const takenBookingId = String(data.bookingId);
-
-        // Remove from localStorage
+      const clearVendorPendingBooking = (targetId) => {
+        if (!targetId) return;
         const pendingJobs = JSON.parse(localStorage.getItem('vendorPendingJobs') || '[]');
-        const updatedPending = pendingJobs.filter(job => {
-          const jobId = String(job.id || job._id);
-          return jobId !== takenBookingId;
-        });
+        const updatedPending = pendingJobs.filter(job => String(job.id || job._id) !== targetId);
         localStorage.setItem('vendorPendingJobs', JSON.stringify(updatedPending));
 
-        // Update stats
         const stats = JSON.parse(localStorage.getItem('vendorStats') || '{}');
         if (stats.pendingAlerts > 0) {
           stats.pendingAlerts = Math.max(0, (stats.pendingAlerts || 0) - 1);
           localStorage.setItem('vendorStats', JSON.stringify(stats));
         }
 
-        // Show toast notification
-        toastManager.error(data.message || 'Job taken by another vendor');
-
-        // Dispatch specific remove event for instant UI update
-        window.dispatchEvent(new CustomEvent('removeVendorBooking', { detail: { id: takenBookingId } }));
-
-        // Notify app components to refresh
+        window.dispatchEvent(new CustomEvent('removeVendorBooking', { detail: { id: targetId } }));
         window.dispatchEvent(new Event('vendorJobsUpdated'));
         window.dispatchEvent(new Event('vendorStatsUpdated'));
+      };
+
+      // Listen for booking_taken - when another vendor accepts a job
+      newSocket.on('booking_taken', (data) => {
+        const takenBookingId = String(data?.bookingId || '');
+        try { stopAlertRing(); } catch { /* ignore */ }
+        clearVendorPendingBooking(takenBookingId);
+        toastManager.error(data?.message || 'Job taken by another vendor');
       });
+
+      // Listen for booking cancellation by customer/admin
+      const handleVendorCancellation = (data) => {
+        const cancelledId = String(data?.bookingId || data?.id || data?._id || '');
+        try {
+          stopAlertRing();
+          playCancellationAlert();
+        } catch { /* ignore */ }
+        clearVendorPendingBooking(cancelledId);
+        window.dispatchEvent(new CustomEvent('vendorBookingCancelled', {
+          detail: { ...(data || {}), bookingId: cancelledId }
+        }));
+        toastManager.error(data?.message || 'Booking was cancelled by the customer.');
+      };
+
+      newSocket.on('booking_cancelled', handleVendorCancellation);
+      newSocket.on('vendor_booking_cancelled', handleVendorCancellation);
     }
 
     // Immediate reconnect and job refresh when returning from another app or unlocking phone

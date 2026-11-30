@@ -3,7 +3,7 @@ import { vendorDashboardService } from '../modules/vendor/services/dashboardServ
 import maintenanceService from '../modules/vendor/services/maintenanceService';
 import { isWithinInterval, parseISO } from 'date-fns';
 import { registerFCMToken } from '../services/pushNotificationService';
-import { playAlertRing } from '../utils/notificationSound';
+import { playAlertRing, stopAlertRing, isSoundEnabled } from '../utils/notificationSound';
 import authStorage from '../utils/authStorage';
 import { formatRentalReturn } from '../utils/rentalReturn';
 
@@ -225,8 +225,8 @@ export const VendorDashboardProvider = ({ children }) => {
           const existingIds = new Set(prev.map(b => String(b.id || b._id)));
           const newOnes = freshPending.filter(b => !existingIds.has(String(b.id || b._id)));
           if (newOnes.length === 0) return prev;
-          // Play alarm ring for missed bookings on app reopen
-          try { playAlertRing(); } catch (e) { /* Browser may block audio before user interaction */ }
+          // Play alarm ring for missed bookings on app reopen if sound alerts are enabled
+          try { if (isSoundEnabled('vendor')) playAlertRing(true); } catch (e) { /* Browser may block audio before user interaction */ }
           return [...newOnes, ...prev];
         });
       }
@@ -410,7 +410,11 @@ export const VendorDashboardProvider = ({ children }) => {
         } catch (e) { /* ignore */ }
 
         setPendingBookings(prev => prev.filter(b => String(b.id || b._id) !== idToRemove));
-        setActiveAlertBookings(prev => prev.filter(b => String(b.id || b._id) !== idToRemove));
+        setActiveAlertBookings(prev => {
+          const next = prev.filter(b => String(b.id || b._id) !== idToRemove);
+          if (next.length === 0) stopAlertRing();
+          return next;
+        });
         setRecentJobs(prev => prev.filter(b => String(b.id || b._id) !== idToRemove));
 
         // Also remove from localStorage so it doesn't reappear on next app open
