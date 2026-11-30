@@ -590,6 +590,26 @@ const JobDetails = () => {
 
   const statusLower = job?.status?.toLowerCase() || '';
 
+  // The worker backs out of a job they accepted, before starting the journey; the server refunds the farmer
+  // (whole booking if they were the only worker) and applies the admin's cancellation penalty, if any
+  const withdrawSelf = async () => {
+    if (!(await confirmAction('Withdraw from this job? The farmer will be refunded, and a cancellation penalty may be charged to you.', { type: 'danger' }))) return;
+    try {
+      setActionLoading(true);
+      const res = await workerService.withdrawFromAssignment(job.assignmentId, 'Worker withdrew');
+      if (res?.success) {
+        toastManager.success(res.message || 'You have withdrawn from this job');
+        navigate('/worker/jobs', { replace: true });
+      } else {
+        toastManager.error(res?.message || 'Could not withdraw');
+      }
+    } catch (error) {
+      toastManager.error(error.response?.data?.message || 'Could not withdraw');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   // Leader withdraws an offline member before the work starts; the penalty (if the admin set one) falls on the leader
   const withdrawOfflineMember = async () => {
     const name = job?.offlineMember?.name || 'this member';
@@ -1234,6 +1254,13 @@ const JobDetails = () => {
                 <button type="button" disabled={actionLoading} onClick={withdrawOfflineMember}
                   className="mt-2 block text-xs font-bold text-rose-600 underline disabled:opacity-50">
                   Withdraw {job.offlineMember.name} from this job
+                </button>
+              )}
+              {isAssignmentJob && !job.offlineMember && statusLower === 'confirmed'
+                && (!job.journeyStatus || job.journeyStatus === 'NOT_STARTED') && !(Number(job.workedDays) > 0) && (
+                <button type="button" disabled={actionLoading} onClick={withdrawSelf}
+                  className="mt-2 block text-xs font-bold text-rose-600 underline disabled:opacity-50">
+                  Withdraw from this job
                 </button>
               )}
             </div>
