@@ -320,6 +320,18 @@ const WorkerRoutes = () => {
     };
   }, [incomingRequestData]);
 
+  // Check once on cold launch when opening an authenticated worker route (e.g. from a notification click)
+  useEffect(() => {
+    const isAuthRoute =
+      location.pathname === '/worker/login' ||
+      location.pathname === '/worker/signup' ||
+      location.pathname === '/worker/forgot-mpin';
+    if (!isAuthRoute && !incomingRequestData) {
+      fetchAndShowPending();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Check if current route should hide bottom nav
   const shouldHideBottomNav =
     location.pathname === '/worker/login' ||

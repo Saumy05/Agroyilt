@@ -382,18 +382,49 @@ export const isSoundEnabled = (userType = 'admin') => {
 
 // Register cross-tab & service worker listeners for background alerts
 if (typeof window !== 'undefined') {
+  let lastSwAlertKey = '';
+  let lastSwAlertAt = 0;
+
+  const handleIncomingSwAlert = (payload) => {
+    if (!payload || payload.type !== 'AGROYILT_INCOMING_ALERT') return;
+    const rawData = payload.data || payload;
+    const notifType = String(payload.notificationType || rawData.notificationType || rawData.type || '').toLowerCase();
+    const targetId = rawData.requestId || rawData.bookingId || payload.requestId || payload.bookingId || '';
+    const dedupKey = `${notifType}:${targetId}`;
+    const now = Date.now();
+    if (dedupKey && dedupKey === lastSwAlertKey && now - lastSwAlertAt < 2000) {
+      return;
+    }
+    lastSwAlertKey = dedupKey;
+    lastSwAlertAt = now;
+
+    const isVendorAlert = (notifType === 'new_booking' || notifType === 'new_booking_request') &&
+      !window.location.pathname.startsWith('/worker');
+
+    if (isSoundEnabled(isVendorAlert ? 'vendor' : 'worker')) {
+      playAlertRing(true);
+    }
+
+    if (isVendorAlert) {
+      window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
+        detail: { source: 'push', data: rawData, relatedId: targetId }
+      }));
+      window.dispatchEvent(new Event('vendorJobsUpdated'));
+      window.dispatchEvent(new Event('vendorStatsUpdated'));
+    } else {
+      window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
+        detail: { source: 'push', data: rawData, relatedId: targetId }
+      }));
+      window.dispatchEvent(new Event('workerJobsUpdated'));
+    }
+  };
+
   // 1. Service Worker PostMessage
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'AGROYILT_INCOMING_ALERT') {
         console.log('[NotificationSound] Background push alert received from SW:', event.data);
-        playAlertRing(true);
-        window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
-          detail: {
-            source: 'push',
-            data: event.data.data || event.data
-          }
-        }));
+        handleIncomingSwAlert(event.data);
       }
     });
   }
@@ -405,13 +436,7 @@ if (typeof window !== 'undefined') {
       alertChannel.onmessage = (event) => {
         if (event.data?.type === 'AGROYILT_INCOMING_ALERT') {
           console.log('[NotificationSound] Background push alert received via BroadcastChannel:', event.data);
-          playAlertRing(true);
-          window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
-            detail: {
-              source: 'push',
-              data: event.data.data || event.data
-            }
-          }));
+          handleIncomingSwAlert(event.data);
         }
       };
     } catch (e) {}

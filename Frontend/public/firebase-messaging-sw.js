@@ -67,6 +67,8 @@ const NOTIFICATION_SOUNDS = {
   worker_booking_request: '/booking-alert.mp3',
   group_booking_request: '/booking-alert.mp3',
   team_member_invitation: '/booking-alert.mp3',
+  new_job: '/booking-alert.mp3',
+  job_request: '/booking-alert.mp3',
   booking_accepted: '/success.mp3',
   worker_assigned: '/notification.mp3',
   job_assigned: '/booking-alert.mp3',
@@ -81,6 +83,11 @@ messaging.onBackgroundMessage((payload) => {
   const data = payload.data || {};
   const notification = payload.notification || {};
   const notificationType = (data.type || data.notificationType || 'default').toLowerCase();
+
+  // Respect explicit silent data-only pushes (e.g. held-payment state)
+  if (data.silent === 'true') {
+    return;
+  }
 
   // Determine notification style based on type
   // Prioritize data properties for data-only notifications
@@ -128,6 +135,8 @@ messaging.onBackgroundMessage((payload) => {
     'new_booking',
     'new_booking_request',
     'job_assigned',
+    'new_job',
+    'job_request',
     'booking_requested'
   ].includes(notificationType) || data.isUrgentBooking === 'true' || data.channelId === 'booking_alerts';
 
@@ -151,6 +160,8 @@ messaging.onBackgroundMessage((payload) => {
     case 'group_booking_request':
     case 'team_member_invitation':
     case 'group_member_request':
+    case 'new_job':
+    case 'job_request':
       // High priority worker booking request alert - ring & loud vibration like Ola/Uber/Rapido
       notificationTitle = data.title || notification.title || swL.appNotif;
       notificationBody = data.body || notification.body || swL.newUpdate;
@@ -289,7 +300,7 @@ self.addEventListener('notificationclick', (event) => {
   switch (action) {
     case 'accept':
       if (targetId) {
-        if (notifType === 'job_assigned') {
+        if (notifType === 'job_assigned' || notifType === 'new_job' || notifType === 'job_request') {
           urlToOpen = `/worker/job/${targetId}`;
         } else if (notifType.includes('team_member') || notifType.includes('group_member')) {
           urlToOpen = `/worker/group-requests`;
@@ -326,6 +337,8 @@ self.addEventListener('notificationclick', (event) => {
     default:
       if (targetId && (notifType === 'worker_booking_request' || notifType === 'group_booking_request')) {
         urlToOpen = `/worker/booking-requests`;
+      } else if (targetId && (notifType === 'new_job' || notifType === 'job_request' || notifType === 'job_assigned')) {
+        urlToOpen = `/worker/job/${targetId}`;
       } else if (targetId && (notifType === 'team_member_invitation' || notifType === 'group_member_request')) {
         urlToOpen = `/worker/group-requests`;
       } else if (targetId && (notifType === 'new_booking' || notifType === 'new_booking_request')) {
@@ -354,7 +367,7 @@ self.addEventListener('notificationclick', (event) => {
             data: data,
             action: action
           });
-          if (urlToOpen) {
+          if (urlToOpen && !client.url.startsWith(urlToOpen)) {
             return client.navigate(urlToOpen);
           }
           return;
@@ -373,31 +386,30 @@ self.addEventListener('notificationclose', (event) => {
   console.log('[SW] ❌ Notification closed:', event.notification.data);
 });
 
-// Handle push events for additional processing and instant client ringing
+// Handle push events: only broadcast here when payload includes `notification`
+// (for data-only messages, messaging.onBackgroundMessage already broadcasts and displays).
 self.addEventListener('push', (event) => {
-  console.log('[SW] 📨 Push event received:', event);
-  if (event.data) {
-    try {
-      const data = event.data.json();
-      console.log('[SW] 📨 Push event data (JSON):', JSON.stringify(data, null, 2));
-      const payloadData = data.data || data;
-      const type = (payloadData.type || payloadData.notificationType || '').toLowerCase();
-      if (
-        type === 'worker_booking_request' ||
-        type === 'group_booking_request' ||
-        type === 'team_member_invitation' ||
-        type === 'group_member_request' ||
-        type === 'new_booking' ||
-        type === 'new_booking_request' ||
-        type === 'job_assigned'
-      ) {
-        broadcastIncomingAlert(payloadData, type);
-      }
-    } catch (e) {
-      console.log('[SW] 📨 Push event data (Text):', event.data.text());
+  if (!event.data) return;
+  try {
+    const data = event.data.json();
+    if (!data.notification) return;
+    const payloadData = data.data || data;
+    const type = (payloadData.type || payloadData.notificationType || '').toLowerCase();
+    if (
+      type === 'worker_booking_request' ||
+      type === 'group_booking_request' ||
+      type === 'team_member_invitation' ||
+      type === 'group_member_request' ||
+      type === 'new_booking' ||
+      type === 'new_booking_request' ||
+      type === 'job_assigned' ||
+      type === 'new_job' ||
+      type === 'job_request'
+    ) {
+      broadcastIncomingAlert(payloadData, type);
     }
-  } else {
-    console.log('[SW] 📨 Push event has no data');
+  } catch (e) {
+    // Non-JSON push payload ignored
   }
 });
 

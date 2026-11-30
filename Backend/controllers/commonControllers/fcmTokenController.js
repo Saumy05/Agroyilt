@@ -10,7 +10,7 @@ const User = require('../../models/User');
 const Vendor = require('../../models/Vendor');
 const Worker = require('../../models/Worker');
 const Admin = require('../../models/Admin');
-const { sendPushNotification } = require('../../services/firebaseAdmin');
+const { sendPushToTokenEntries } = require('../../services/firebaseAdmin');
 
 const MAX_TOKENS_PER_USER = 10;
 const VALID_PLATFORMS = ['android', 'ios', 'web', 'mobile'];
@@ -317,19 +317,18 @@ const sendTestNotification = async (req, res) => {
       });
     }
 
-    const tokens = (entity.fcmTokens || []).map(t => t.token);
-    const uniqueTokens = [...new Set(tokens)];
-
-    if (uniqueTokens.length === 0) {
+    const fcmEntries = entity.fcmTokens || [];
+    if (fcmEntries.length === 0) {
       return res.status(400).json({
         success: false,
         message: 'No registered FCM tokens found for this account. Call /save first.'
       });
     }
 
-    const response = await sendPushNotification(uniqueTokens, {
+    const response = await sendPushToTokenEntries(fcmEntries, {
       title: '🌾 AgroYilt Test Notification',
       body: `Hello ${entity.name || role}! Push notifications are working perfectly on AgroYilt.`,
+      highPriority: true,
       data: {
         type: 'test_notification',
         role,
@@ -342,7 +341,7 @@ const sendTestNotification = async (req, res) => {
       message: 'Test notification sent successfully',
       data: {
         role,
-        tokensSent: uniqueTokens.length,
+        tokensSent: fcmEntries.length,
         successCount: response.successCount || 0,
         failureCount: response.failureCount || 0
       }

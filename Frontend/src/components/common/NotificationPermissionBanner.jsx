@@ -1,0 +1,92 @@
+import React, { useEffect, useState } from 'react';
+import { FiBell, FiBellOff } from 'react-icons/fi';
+import { getNotificationSupportState, registerFCMToken } from '../../services/pushNotificationService';
+import { prewarmAudio } from '../../utils/notificationSound';
+import { toastManager } from '../../utils/toastManager';
+
+/**
+ * Prompts web/PWA workers and vendors to grant notification permission with a real user tap
+ * so background and lock-screen order alerts can be delivered reliably.
+ */
+const NotificationPermissionBanner = ({ role = 'worker' }) => {
+  const [state, setState] = useState(() => getNotificationSupportState());
+  const [enabling, setEnabling] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setState(getNotificationSupportState());
+    const onVisibility = () => {
+      if (!document.hidden) sync();
+    };
+    window.addEventListener('fcmPermissionState', sync);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('fcmPermissionState', sync);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  if (!state.supported || state.isFlutter || state.permission === 'granted') {
+    return null;
+  }
+
+  const handleEnable = async () => {
+    if (enabling) return;
+    setEnabling(true);
+    try {
+      prewarmAudio();
+      const token = await registerFCMToken(role, true);
+      const next = getNotificationSupportState();
+      setState(next);
+      if (token || next.permission === 'granted') {
+        toastManager.success('Order alerts enabled! You will now be notified even when outside the app.');
+      } else if (next.permission === 'denied') {
+        toastManager.error('Notifications are blocked in your browser settings. Please allow them for this site.');
+      }
+    } finally {
+      setEnabling(false);
+    }
+  };
+
+  if (state.permission === 'denied') {
+    return (
+      <div className="px-4 pt-2.5">
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+            <FiBellOff size={16} />
+          </div>
+          <p className="text-[11px] text-rose-800 font-medium leading-snug">
+            Order alerts are blocked in browser settings. Allow notifications for AgroYilt in site settings to get alerts when outside the app.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-4 pt-2.5">
+      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+            <FiBell size={16} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-amber-950 truncate">Turn on Order Alerts</p>
+            <p className="text-[11px] text-amber-800 leading-snug">
+              Get notified for new orders even when outside the app or screen is off.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleEnable}
+          disabled={enabling}
+          className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 active:scale-95 transition-all disabled:opacity-60"
+        >
+          {enabling ? 'Enabling...' : 'Enable'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default NotificationPermissionBanner;

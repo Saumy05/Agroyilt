@@ -189,12 +189,23 @@ const WorkerBookingRequests = () => {
           <div className="grid grid-cols-2 gap-3 mb-4 text-xs bg-slate-50 p-4 rounded-2xl border border-slate-100">
             <div>
               <p className="text-[10px] text-slate-400 font-bold uppercase mb-1 flex items-center gap-1"><FiCalendar /> Date</p>
-              <p className="font-black text-slate-700">{new Date(req.scheduledDate).toDateString()}</p>
+              <p className="font-black text-slate-700">
+                {(() => {
+                  const dateSrc = req.bookingType === 'DAILY' ? (req.startDate || req.scheduledDate) : (req.scheduledDate || req.startDate);
+                  if (!dateSrc) return 'Flexible Date';
+                  const formatted = new Date(dateSrc).toDateString();
+                  return req.bookingType === 'DAILY' && req.numberOfDays
+                    ? `${formatted} (${req.numberOfDays}d)`
+                    : formatted;
+                })()}
+              </p>
             </div>
             <div>
               <p className="text-[10px] text-slate-400 font-bold uppercase mb-1 flex items-center gap-1"><FiClock /> Time</p>
               <p className="font-black text-slate-700">
-                {req.bookingType === 'THEKA'
+                {req.bookingType === 'DAILY'
+                  ? `Report by ${to12HourText(req.reportingTime || req.startTime) || '09:00 AM'}`
+                  : req.bookingType === 'THEKA'
                   ? `Report by ${to12HourText(req.startTime) || '08:00 AM'}`
                   : `${to12HourText(req.startTime)} - ${to12HourText(req.endTime)}`}
               </p>

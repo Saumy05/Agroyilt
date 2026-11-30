@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import { createPortal } from 'react-dom';
 import {
@@ -98,6 +98,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
   const [alertTimeout, setAlertTimeout] = useState(60); // admin-configurable timeout in seconds
   const [loadingAction, setLoadingAction] = useState(null);
   const [showRateInput, setShowRateInput] = useState(false);
+  const configDrawerRef = useRef(null);
   const [offeredRate, setOfferedRate] = useState(0);
   const [teamMembers, setTeamMembers] = useState([]);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
@@ -294,6 +295,15 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
   useEffect(() => {
     if (!isOpen) setIsMuted(false);
   }, [isOpen]);
+
+  // Auto-scroll configuration & crew selection drawer into view on mobile viewports
+  useEffect(() => {
+    if (!showRateInput) return;
+    const t = setTimeout(() => {
+      configDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [showRateInput]);
 
   // Lock background scroll when modal is open
   const isAlertActive = isOpen && !!requestData;
@@ -950,6 +960,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                 {/* 3. CONFIGURATION DRAWER (Rate negotiation & Team Selection) */}
                 {showRateInput && (
                   <motion.div
+                    ref={configDrawerRef}
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
@@ -1157,26 +1168,29 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
             ) : showRateInput ? (
               <>
                 <button
+                  key="alert-reject-step2"
                   type="button"
                   onClick={handleReject}
                   disabled={loadingAction !== null}
-                  className={`px-4 py-3.5 bg-rose-50 text-rose-600 rounded-2xl font-extrabold text-xs active:scale-98 transition-all border border-rose-200 hover:bg-rose-100 ${loadingAction === 'reject' ? 'opacity-50' : ''}`}
+                  className={`px-3.5 py-3.5 bg-rose-50 text-rose-600 rounded-2xl font-extrabold text-xs whitespace-nowrap active:scale-98 border border-rose-200 hover:bg-rose-100 ${loadingAction === 'reject' ? 'opacity-50' : ''}`}
                 >
                   {loadingAction === 'reject' ? 'Declining...' : 'Decline'}
                 </button>
                 <button
+                  key="alert-back-step2"
                   type="button"
                   onClick={() => setShowRateInput(false)}
                   disabled={loadingAction !== null}
-                  className="px-4 py-3.5 bg-slate-100 text-slate-700 rounded-2xl font-extrabold text-xs active:scale-98 transition-all border border-slate-200 hover:bg-slate-200"
+                  className="px-3.5 py-3.5 bg-slate-100 text-slate-700 rounded-2xl font-extrabold text-xs whitespace-nowrap active:scale-98 border border-slate-200 hover:bg-slate-200"
                 >
                   Back
                 </button>
                 <button
+                  key="alert-submit-step2"
                   type="button"
                   onClick={handleAccept}
                   disabled={loadingAction !== null}
-                  className={`flex-1 py-3.5 text-white rounded-2xl font-black text-xs sm:text-sm active:scale-98 transition-all shadow-lg bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-500 shadow-emerald-500/25 flex items-center justify-center gap-1.5 ${loadingAction === 'accept' ? 'opacity-50' : ''}`}
+                  className={`flex-1 px-3 py-3.5 text-white rounded-2xl font-black text-xs sm:text-sm whitespace-nowrap active:scale-98 shadow-lg bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-500 shadow-emerald-500/25 flex items-center justify-center gap-1.5 ${loadingAction === 'accept' ? 'opacity-50' : ''}`}
                 >
                   {loadingAction === 'accept' ? (
                     <>
@@ -1196,6 +1210,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
             ) : (
               <>
                 <button
+                  key="alert-reject-step1"
                   type="button"
                   onClick={handleReject}
                   disabled={loadingAction !== null}
@@ -1205,6 +1220,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                   <span>{loadingAction === 'reject' ? 'Declining...' : 'Decline'}</span>
                 </button>
                 <button
+                  key="alert-accept-step1"
                   type="button"
                   onClick={handleAccept}
                   disabled={loadingAction !== null}

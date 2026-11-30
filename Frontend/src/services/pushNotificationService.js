@@ -8,9 +8,18 @@
  */
 
 import { messaging, getToken, onMessage, isSupported } from '../firebase';
-import authStorage from '../utils/authStorage';
+import authStorage, { getCurrentPortalRole } from '../utils/authStorage';
+import flutterBridge from '../utils/flutterBridge';
 
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+const pendingRegistrations = new Map();
+
+function emitPermissionState(permission, userType = null) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('fcmPermissionState', {
+    detail: { permission, userType }
+  }));
+}
 
 /**
  * Check if running on iOS (iPhone, iPad, iPod)
@@ -26,7 +35,27 @@ function isIOS() {
  * @returns {boolean}
  */
 function isFlutterWebView() {
-  return !!(window.flutter_inappwebview && window.flutter_inappwebview.callHandler);
+  return flutterBridge.isFlutter;
+}
+
+/**
+ * Get current notification permission/support status for UI banners.
+ */
+function getNotificationSupportState() {
+  if (typeof window === 'undefined') {
+    return { supported: false, permission: 'unsupported', isFlutter: false };
+  }
+  if (flutterBridge.isFlutter) {
+    return { supported: true, permission: 'granted', isFlutter: true };
+  }
+  if (isIOS() || !('Notification' in window) || !('serviceWorker' in navigator)) {
+    return { supported: false, permission: 'unsupported', isFlutter: false };
+  }
+  return {
+    supported: true,
+    permission: Notification.permission || 'default',
+    isFlutter: false
+  };
 }
 
 /**
@@ -53,16 +82,11 @@ async function registerServiceWorker() {
   }
 
   try {
-    let registration = await navigator.serviceWorker.getRegistration();
-    if (!registration) {
-      registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
-      console.log('✅ Service Worker registered with scope:', registration.scope);
-    } else {
-      // If a new worker is waiting, signal it to activate
-      if (registration.waiting) {
-        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
+    const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
+    if (registration.waiting) {
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
     }
+    registration.update().catch(() => {});
 
     const readyRegistration = await navigator.serviceWorker.ready;
     return readyRegistration || registration;
@@ -79,11 +103,8 @@ async function registerServiceWorker() {
 async function requestNotificationPermission() {
   if ('Notification' in window) {
     const permission = await Notification.requestPermission();
-    if (permission === 'granted') {
-      return true;
-    } else {
-      return false;
-    }
+    emitPermissionState(permission);
+    return permission === 'granted';
   }
   return false;
 }
@@ -156,42 +177,89 @@ async function getFCMToken() {
  * @returns {Promise<string|null>}
  */
 async function registerFCMToken(userType = 'user', forceUpdate = false) {
-  try {
-    const platform = getPlatformType();
-
-    // Check if running in Flutter WebView
-    if (isFlutterWebView()) {
-      try {
-        const result = await window.flutter_inappwebview.callHandler('getFCMToken');
-        if (result && result.success && result.token) {
-          return await saveTokenToBackend(result.token, userType, 'mobile');
-        }
-      } catch (err) {
-        // Flutter bridge not available, continue silently
-      }
-      return null;
-    }
-
-    // Check if already registered
-    const storageKey = `fcm_token_${userType}_web`;
-    const savedToken = localStorage.getItem(storageKey);
-    if (savedToken && !forceUpdate) {
-      return savedToken;
-    }
-
-    // Request permission
-    const hasPermission = await requestNotificationPermission();
-    if (!hasPermission) return null;
-
-    // Get token
-    const token = await getFCMToken();
-    if (!token) return null;
-
-    return await saveTokenToBackend(token, userType, 'web');
-  } catch (error) {
-    console.error('[FCM] ❌ Error registering FCM token:', error);
-    return null;
+  if (pendingRegistrations.has(userType)) {
+    return pendingRegistrations.get(userType);
   }
+
+  const run = (async () => {
+    try {
+      // Wait briefly for Flutter InAppWebView bridge to attach on cold launch
+      await flutterBridge.waitForFlutter();
+
+      // Check if running in Flutter WebView
+      if (isFlutterWebView()) {
+        const storageKey = `fcm_token_${userType}_mobile`;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const result = await flutterBridge.callHandler('getFCMToken');
+            if (result && result.success && result.token) {
+              const savedMobile = localStorage.getItem(storageKey);
+              if (savedMobile === result.token && !forceUpdate) {
+                return savedMobile;
+              }
+              return await saveTokenToBackend(result.token, userType, 'mobile');
+            }
+          } catch {
+            // Retry once in case native FCM initializes slightly after WebView mount
+          }
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+        return null;
+      }
+
+      if (!('Notification' in window) || isIOS()) {
+        emitPermissionState('unsupported', userType);
+        return null;
+      }
+
+      // Check if already registered and permission granted
+      const storageKey = `fcm_token_${userType}_web`;
+      const savedToken = localStorage.getItem(storageKey);
+      if (savedToken && !forceUpdate && Notification.permission === 'granted') {
+        emitPermissionState('granted', userType);
+        return savedToken;
+      }
+
+      if (Notification.permission === 'denied') {
+        emitPermissionState('denied', userType);
+        return null;
+      }
+
+      // Request permission if not already granted
+      const hasPermission = Notification.permission === 'granted' || (await requestNotificationPermission());
+      emitPermissionState(Notification.permission || (hasPermission ? 'granted' : 'default'), userType);
+      if (!hasPermission) return null;
+
+      // Get token
+      const token = await getFCMToken();
+      if (!token) return null;
+
+      return await saveTokenToBackend(token, userType, 'web');
+    } catch (error) {
+      console.error('[FCM] ❌ Error registering FCM token:', error);
+      return null;
+    } finally {
+      pendingRegistrations.delete(userType);
+    }
+  })();
+
+  pendingRegistrations.set(userType, run);
+  return run;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('flutterInAppWebViewPlatformReady', () => {
+    try {
+      const role = getCurrentPortalRole();
+      if (role && authStorage.getAccessToken(role)) {
+        registerFCMToken(role, true).catch(() => {});
+      }
+    } catch {
+      // ignore storage/role lookup errors
+    }
+  });
 }
 
 
@@ -345,5 +413,6 @@ export {
   setupForegroundNotificationHandler,
   requestNotificationPermission,
   getFCMToken,
-  isFlutterWebView
+  isFlutterWebView,
+  getNotificationSupportState
 };

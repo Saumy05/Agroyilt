@@ -12,6 +12,7 @@ import OptimizedImage from '../../../../components/common/OptimizedImage';
 import { useSocket } from '../../../../context/SocketContext';
 import WorkerJobAlertModal from '../../components/bookings/WorkerJobAlertModal';
 import ProfileIncompleteModal from '../../components/common/ProfileIncompleteModal';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 import { checkWorkerProfileCompleteness } from '../../utils/profileCompleteness';
 // WorkerBookingRequestAlertModal is handled globally in WorkerRoutes
 import LogoLoader from '../../../../components/common/LogoLoader';
@@ -207,6 +208,9 @@ const Dashboard = () => {
                 minRate:         reqDoc.minRate,
                 maxRate:         reqDoc.maxRate,
                 rateUnit:        reqDoc.rateUnit,
+                bookingMode:     reqDoc.bookingMode || null,
+                requestType:     reqDoc.requestType || null,
+                distanceKm:      reqDoc.distanceKm ?? null,
                 isFarmerBroadcast: true
               },
               relatedId: reqDoc._id
@@ -467,6 +471,8 @@ const Dashboard = () => {
             </div>
           </div>
         </div>
+
+        <NotificationPermissionBanner role="worker" />
 
         {/* Incomplete Profile Setup Card */}
         {!profileCompletion.isComplete && (

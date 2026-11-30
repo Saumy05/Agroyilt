@@ -431,13 +431,13 @@ const FarmerRequestDetail = () => {
                           </div>
 
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-bold text-slate-800 text-sm truncate">{worker.name}</span>
-                              <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md ${isLeader ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
+                              <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md shrink-0 ${isLeader ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
                                 {isLeader ? 'Team Leader' : 'Team Member'}
                               </span>
                               {!isLeader && (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
                                   ✓ Ready & Accepted
                                 </span>
                               )}

@@ -17,6 +17,7 @@ import StatsCards from './components/StatsCards';
 import { useVendorDashboard } from '../../../../context/VendorDashboardContext';
 import { useSocket } from '../../../../context/SocketContext';
 import api from '../../../../services/api';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 // PendingBookings import removed
 
 
@@ -308,6 +309,8 @@ const Dashboard = memo(() => {
             </div>
           </div>
         </div>
+
+        <NotificationPermissionBanner role="vendor" />
 
         {/* Incomplete Profile Prompt */}
         {(!vendorProfile.service || vendorProfile.service.length === 0) && (

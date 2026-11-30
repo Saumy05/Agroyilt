@@ -39,17 +39,49 @@ if (!admin.apps.length && serviceAccount) {
   console.log('✅ Firebase Admin SDK initialized');
 }
 
+const URGENT_NOTIFICATION_TYPES = new Set([
+  'worker_booking_request',
+  'new_booking_request',
+  'new_booking',
+  'group_booking_request',
+  'booking_request',
+  'job_assigned',
+  'new_job',
+  'job_request',
+  'team_member_invitation',
+  'group_member_request'
+]);
+
 /**
- * Send push notification to multiple tokens
- * @param {string[]} tokens - Array of FCM tokens
- * @param {Object} payload - Notification payload
- * @param {string} payload.title - Notification title
- * @param {string} payload.body - Notification body
- * @param {Object} payload.data - Additional data (optional)
- * @param {string} payload.icon - Notification icon (optional)
- * @param {boolean} payload.highPriority - Send as high priority (default: true)
- * @returns {Promise<Object>} - Response with success/failure counts
+ * Partition stored fcmTokens entries into web vs native (Android/iOS/mobile) token lists.
  */
+function partitionTokensByPlatform(fcmTokens = []) {
+  const webSet = new Set();
+  const nativeSet = new Set();
+
+  for (const entry of (Array.isArray(fcmTokens) ? fcmTokens : [])) {
+    if (!entry) continue;
+    if (typeof entry === 'string') {
+      const tok = entry.trim();
+      if (tok) nativeSet.add(tok);
+      continue;
+    }
+    const tok = typeof entry.token === 'string' ? entry.token.trim() : '';
+    if (!tok) continue;
+    const platform = String(entry.platform || 'web').toLowerCase();
+    if (platform === 'web') {
+      webSet.add(tok);
+    } else {
+      nativeSet.add(tok);
+    }
+  }
+
+  return {
+    webTokens: Array.from(webSet),
+    nativeTokens: Array.from(nativeSet)
+  };
+}
+
 /**
  * Send push notification to multiple tokens
  * @param {string[]} tokens - Array of FCM tokens
@@ -81,7 +113,7 @@ async function sendPushNotification(tokens, payload) {
 
     const notifType = (payload.data?.type || payload.data?.notificationType || payload.type || '').toLowerCase();
     const isUrgent = payload.highPriority === true ||
-      ['worker_booking_request', 'new_booking_request', 'new_booking', 'group_booking_request', 'booking_request', 'job_assigned', 'team_member_invitation', 'group_member_request'].includes(notifType) ||
+      URGENT_NOTIFICATION_TYPES.has(notifType) ||
       channelId === 'booking_alerts' ||
       payload.data?.isUrgentBooking === 'true' ||
       payload.isUrgentBooking === true;
@@ -96,6 +128,9 @@ async function sendPushNotification(tokens, payload) {
       isUrgentBooking: isUrgent ? 'true' : 'false',
       sound: isUrgent ? 'booking_alert' : (payload.sound || 'default')
     };
+    if (payload.silent === true) {
+      stringData.silent = 'true';
+    }
     if (payload.data) {
       Object.keys(payload.data).forEach(key => {
         stringData[key] = String(payload.data[key]);
@@ -309,47 +344,96 @@ async function localizePayloadForRecipient(recipient, payload) {
 }
 
 /**
+ * Send push notifications split by platform so Web tokens always receive data-only
+ * payloads (required for firebase-messaging-sw.js onBackgroundMessage to fire) while
+ * native mobile tokens receive OS notification + high-priority channel/sound payloads.
+ */
+async function sendPushToTokenEntries(fcmTokens, payload, { includeMobile = true } = {}) {
+  const { webTokens, nativeTokens } = partitionTokensByPlatform(fcmTokens);
+  const targetsNative = includeMobile ? nativeTokens : [];
+  const tasks = [];
+
+  if (targetsNative.length > 0) {
+    tasks.push(sendPushNotification(targetsNative, {
+      ...payload,
+      dataOnly: payload.dataOnly === true
+    }));
+  }
+
+  if (webTokens.length > 0) {
+    tasks.push(sendPushNotification(webTokens, {
+      ...payload,
+      // Web Push must be data-only so firebase-messaging-sw.js onBackgroundMessage handles
+      // showing the notification (requireInteraction, vibrate, actions, broadcast).
+      // Preserve explicit silent pushes (e.g. held-payment) via data.silent = 'true'.
+      dataOnly: true,
+      silent: payload.dataOnly === true || payload.silent === true
+    }));
+  }
+
+  if (tasks.length === 0) {
+    return { successCount: 0, failureCount: 0 };
+  }
+
+  const results = await Promise.all(tasks);
+  return results.reduce(
+    (acc, r) => ({
+      successCount: acc.successCount + (r?.successCount || 0),
+      failureCount: acc.failureCount + (r?.failureCount || 0)
+    }),
+    { successCount: 0, failureCount: 0 }
+  );
+}
+
+/**
+ * Shared helper to fetch, localize, and push a notification to a User, Vendor, or Worker.
+ */
+async function sendEntityNotification({ Model, roleLabel, entityId, payload, includeMobile = true, formatPayload }) {
+  try {
+    const entity = await Model.findById(entityId);
+    if (!entity) {
+      console.log(`[FCM] ❌ ${roleLabel} not found for notification: ${entityId}`);
+      return;
+    }
+
+    const { webTokens, nativeTokens } = partitionTokensByPlatform(entity.fcmTokens);
+    const totalCount = webTokens.length + (includeMobile ? nativeTokens.length : 0);
+    if (totalCount === 0) {
+      console.log(`[FCM] ⚠️ No FCM tokens found for ${roleLabel.toLowerCase()}: ${entityId}`);
+      return;
+    }
+
+    console.log(`[FCM] 📤 Sending notification to ${roleLabel.toLowerCase()} ${entity.businessName || entity.name} (${entityId}) on ${totalCount} devices`);
+
+    const { payload: localized } = await localizePayloadForRecipient(entity, payload);
+    const finalPayload = formatPayload ? formatPayload(localized) : localized;
+
+    return await sendPushToTokenEntries(entity.fcmTokens, finalPayload, { includeMobile });
+  } catch (error) {
+    console.error(`[FCM] ❌ Error sending notification to ${roleLabel.toLowerCase()} ${entityId}:`, error);
+  }
+}
+
+/**
  * Send notification to a specific user
  * @param {string} userId - User's MongoDB _id
  * @param {Object} payload - Notification payload
  * @param {boolean} includeMobile - Include mobile tokens (default: true)
  */
 async function sendNotificationToUser(userId, payload, includeMobile = true) {
-  try {
-    const User = require('../models/User');
-    const user = await User.findById(userId);
-
-    if (!user) {
-      console.log(`[FCM] ❌ User not found for notification: ${userId}`);
-      return;
-    }
-
-    let tokens = [];
-    if (user.fcmTokens && user.fcmTokens.length > 0) {
-      tokens = user.fcmTokens.map(t => t.token);
-    }
-
-    if (tokens.length === 0) {
-      console.log(`[FCM] ⚠️ No FCM tokens found for user: ${userId}`);
-      return;
-    }
-
-    console.log(`[FCM] 📤 Sending notification to user ${user.name} (${userId}) on ${tokens.length} devices`);
-
-    const { payload: localized } = await localizePayloadForRecipient(user, payload);
-
-    // Add priority and sound for user notifications too
-    const finalPayload = {
+  const User = require('../models/User');
+  return sendEntityNotification({
+    Model: User,
+    roleLabel: 'User',
+    entityId: userId,
+    payload,
+    includeMobile,
+    formatPayload: (localized) => ({
       ...localized,
-      highPriority: localized.priority === 'high' ||
-        ['booking_requested', 'new_booking', 'booking_accepted', 'worker_started', 'journey_started', 'work_done', 'work_completed', 'booking_completed', 'vendor_reached', 'visit_verified', 'payment_success', 'payment_received', 'work_started', 'in_progress', 'worker_accepted'].includes(localized.data?.type) || true,
-      dataOnly: localized.dataOnly === true ? true : false
-    };
-
-    await sendPushNotification(tokens, finalPayload);
-  } catch (error) {
-    console.error(`[FCM] ❌ Error sending notification to user ${userId}:`, error);
-  }
+      highPriority: true,
+      dataOnly: localized.dataOnly === true
+    })
+  });
 }
 
 /**
@@ -359,40 +443,20 @@ async function sendNotificationToUser(userId, payload, includeMobile = true) {
  * @param {boolean} includeMobile - Include mobile tokens (default: true)
  */
 async function sendNotificationToVendor(vendorId, payload, includeMobile = true) {
-  try {
-    const Vendor = require('../models/Vendor');
-    const vendor = await Vendor.findById(vendorId);
-
-    if (!vendor) {
-      console.log(`[FCM] ❌ Vendor not found for notification: ${vendorId}`);
-      return;
-    }
-
-    let tokens = [];
-    if (vendor.fcmTokens && vendor.fcmTokens.length > 0) {
-      tokens = vendor.fcmTokens.map(t => t.token);
-    }
-
-    if (tokens.length === 0) {
-      console.log(`[FCM] ⚠️ No FCM tokens found for vendor: ${vendorId}`);
-      return;
-    }
-
-    console.log(`[FCM] 📤 Sending notification to vendor ${vendor.businessName || vendor.name} (${vendorId}) on ${tokens.length} devices`);
-
-    const { payload: localized } = await localizePayloadForRecipient(vendor, payload);
-
-    const finalPayload = {
+  const Vendor = require('../models/Vendor');
+  return sendEntityNotification({
+    Model: Vendor,
+    roleLabel: 'Vendor',
+    entityId: vendorId,
+    payload,
+    includeMobile,
+    formatPayload: (localized) => ({
       ...localized,
-      title: `🏢 [Vendor] ${localized.title}`, // Add identification
+      title: `🏢 [Vendor] ${localized.title}`,
       highPriority: true,
-      dataOnly: localized.dataOnly === true ? true : false
-    };
-
-    await sendPushNotification(tokens, finalPayload);
-  } catch (error) {
-    console.error(`[FCM] ❌ Error sending notification to vendor ${vendorId}:`, error);
-  }
+      dataOnly: localized.dataOnly === true
+    })
+  });
 }
 
 /**
@@ -402,71 +466,42 @@ async function sendNotificationToVendor(vendorId, payload, includeMobile = true)
  * @param {boolean} includeMobile - Include mobile tokens (default: true)
  */
 async function sendNotificationToWorker(workerId, payload, includeMobile = true) {
-  try {
-    // Support both object payload and legacy (workerId, title, body, data) signature
-    if (typeof payload === 'string') {
-      payload = {
-        title: payload,
-        body: arguments[2] || '',
-        data: arguments[3] || {}
-      };
-    }
-    payload = payload || {};
+  // Support both object payload and legacy (workerId, title, body, data) signature
+  if (typeof payload === 'string') {
+    payload = {
+      title: payload,
+      body: arguments[2] || '',
+      data: arguments[3] || {}
+    };
+  }
+  payload = payload || {};
 
-    const Worker = require('../models/Worker');
-    const worker = await Worker.findById(workerId);
+  const Worker = require('../models/Worker');
+  const notifType = (payload.data?.type || payload.data?.notificationType || payload.type || '').toLowerCase();
+  const isUrgent = URGENT_NOTIFICATION_TYPES.has(notifType);
 
-    if (!worker) {
-      console.log(`[FCM] ❌ Worker not found for notification: ${workerId}`);
-      return;
-    }
-
-    let tokens = [];
-    if (worker.fcmTokens && worker.fcmTokens.length > 0) {
-      tokens = worker.fcmTokens.map(t => t.token);
-    }
-
-    if (tokens.length === 0) {
-      console.log(`[FCM] ⚠️ No FCM tokens found for worker: ${workerId}`);
-      return;
-    }
-
-    console.log(`[FCM] 📤 Sending notification to worker ${worker.name} (${workerId}) on ${tokens.length} devices`);
-
-    const notifType = (payload.data?.type || payload.data?.notificationType || payload.type || '').toLowerCase();
-    const isUrgent = [
-      'worker_booking_request',
-      'new_booking_request',
-      'new_booking',
-      'group_booking_request',
-      'booking_request',
-      'job_assigned',
-      'team_member_invitation',
-      'group_member_request'
-    ].includes(notifType);
-
-    const { payload: localized } = await localizePayloadForRecipient(worker, payload);
-
-    const finalPayload = {
+  return sendEntityNotification({
+    Model: Worker,
+    roleLabel: 'Worker',
+    entityId: workerId,
+    payload,
+    includeMobile,
+    formatPayload: (localized) => ({
       ...localized,
       title: `👷 [Pro] ${localized.title || 'New Work Alert'}`,
       channelId: isUrgent ? 'booking_alerts' : (localized.channelId || 'booking_alerts'),
       sound: isUrgent ? 'booking_alert' : (localized.sound || 'default'),
       highPriority: true,
-      dataOnly: localized.dataOnly === true ? true : false,
+      dataOnly: localized.dataOnly === true,
       data: {
         ...(localized.data || {}),
         notificationType: notifType || 'worker_booking_request',
         isUrgentBooking: isUrgent ? 'true' : 'false',
         sound: isUrgent ? 'booking_alert' : (localized.sound || 'default'),
-        channelId: isUrgent ? 'booking_alerts' : 'booking_alerts'
+        channelId: 'booking_alerts'
       }
-    };
-
-    await sendPushNotification(tokens, finalPayload);
-  } catch (error) {
-    console.error(`[FCM] ❌ Error sending notification to worker ${workerId}:`, error);
-  }
+    })
+  });
 }
 
 /**
@@ -477,15 +512,11 @@ async function sendNotificationToWorker(workerId, payload, includeMobile = true)
  */
 async function sendNotificationToAdmin(adminId, payload, includeMobile = true) {
   try {
-    const User = require('../models/User'); // Use User model for admin too as they share collection or separate Admin model?
-
     let adminUser = null;
     try {
       const Admin = require('../models/Admin');
       adminUser = await Admin.findById(adminId);
     } catch (e) {
-      // If Admin model doesn't exist, try User model with role check?
-      // Or maybe adminId refers to a User document.
       const User = require('../models/User');
       adminUser = await User.findById(adminId);
     }
@@ -495,22 +526,17 @@ async function sendNotificationToAdmin(adminId, payload, includeMobile = true) {
       return;
     }
 
-    let tokens = [];
-    if (adminUser.fcmTokens && adminUser.fcmTokens.length > 0) {
-      tokens = [...tokens, ...adminUser.fcmTokens];
-    }
-    if (includeMobile && adminUser.fcmTokenMobile && adminUser.fcmTokenMobile.length > 0) {
-      tokens = [...tokens, ...adminUser.fcmTokenMobile];
+    const tokenEntries = [...(adminUser.fcmTokens || [])];
+    if (includeMobile && Array.isArray(adminUser.fcmTokenMobile)) {
+      tokenEntries.push(...adminUser.fcmTokenMobile);
     }
 
-    console.log(`[FCM] 📤 Sending notification to admin (${adminId}) on ${tokens.length} devices`);
+    console.log(`[FCM] 📤 Sending notification to admin (${adminId}) on ${tokenEntries.length} devices`);
 
-    const finalPayload = {
+    await sendPushToTokenEntries(tokenEntries, {
       ...payload,
-      title: `🛡️ [Admin] ${payload.title}` // Add identification
-    };
-
-    await sendPushNotification(tokens, finalPayload);
+      title: `🛡️ [Admin] ${payload.title}`
+    }, { includeMobile });
   } catch (error) {
     console.error(`[FCM] ❌ Error sending notification to admin ${adminId}:`, error);
   }
@@ -518,6 +544,8 @@ async function sendNotificationToAdmin(adminId, payload, includeMobile = true) {
 
 module.exports = {
   sendPushNotification,
+  sendPushToTokenEntries,
+  partitionTokensByPlatform,
   sendNotificationToUser,
   sendNotificationToVendor,
   sendNotificationToWorker,

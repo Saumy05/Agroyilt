@@ -11,6 +11,19 @@ import NoInternetScreen from './components/common/NoInternetScreen';
 import GlobalConfirmHost from './components/common/GlobalConfirmHost';
 import { translateText } from './services/translationService';
 import { initializePushNotifications, setupForegroundNotificationHandler } from './services/pushNotificationService';
+import { playAlertRing, isSoundEnabled } from './utils/notificationSound';
+
+const URGENT_ALERT_TYPES = new Set([
+  'worker_booking_request',
+  'group_booking_request',
+  'team_member_invitation',
+  'group_member_request',
+  'new_booking',
+  'new_booking_request',
+  'job_assigned',
+  'new_job',
+  'job_request'
+]);
 // Global common imports removed here as they are now handled in AppRoutes.jsx for conditional rendering
 
 /**
@@ -50,9 +63,13 @@ function App() {
     try {
       setupForegroundNotificationHandler((payload) => {
         console.log(' [App.jsx] Foreground notification received in callback:', payload);
+        if (payload?.data?.silent === 'true') {
+          return;
+        }
         const title = payload.notification?.title || payload.data?.title || 'New Notification';
         const body = payload.notification?.body || payload.data?.body || '';
-        const type = payload.data?.type || '';
+        const type = String(payload.data?.type || payload.data?.notificationType || '').toLowerCase();
+        const isUrgent = URGENT_ALERT_TYPES.has(type) || payload.data?.isUrgentBooking === 'true';
 
         // Role & Route Filtering:
         // When on /admin portal, suppress personal worker/vendor/user account notifications (e.g. "Worker Account Approved, You can now login")
@@ -68,6 +85,24 @@ function App() {
           if ((isWorkerPersonalMessage || isVendorPersonalMessage || isFarmerPersonalMessage) && !isAdminAlert) {
             console.log(' [App.jsx] Suppressed recipient personal notification on Admin portal:', title);
             return;
+          }
+        }
+
+        if (isUrgent && !currentPath.startsWith('/admin')) {
+          const isVendorUrgent = (type === 'new_booking' || type === 'new_booking_request') && !currentPath.startsWith('/worker');
+          const roleForSound = isVendorUrgent ? 'vendor' : 'worker';
+          if (isSoundEnabled(roleForSound)) {
+            playAlertRing(true);
+          }
+          const targetId = payload.data?.requestId || payload.data?.bookingId || '';
+          if (isVendorUrgent) {
+            window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
+              detail: { source: 'push', data: payload.data, relatedId: targetId }
+            }));
+          } else {
+            window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
+              detail: { source: 'push', data: payload.data, relatedId: targetId }
+            }));
           }
         }
 
@@ -107,6 +142,11 @@ function App() {
                   reg.showNotification(tTitle, {
                     body: tBody,
                     icon: payload.notification?.icon || payload.data?.icon || '/AgroyiltLogo.png',
+                    badge: '/AgroyiltLogo.png',
+                    tag: payload.data?.bookingId || payload.data?.requestId || undefined,
+                    requireInteraction: isUrgent,
+                    renotify: isUrgent,
+                    vibrate: isUrgent ? [800, 300, 800, 300, 800] : [200, 100, 200],
                     data: payload.data
                   });
                 }).catch((swErr) => console.error('Error showing SW notification in foreground:', swErr));
