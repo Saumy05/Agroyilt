@@ -208,7 +208,11 @@ const WorkerGroupRequests = () => {
   const renderLeaderRequest = (req) => {
     const lastNeg = req.negotiation?.[req.negotiation.length - 1];
     const isMyTurn = req.status === 'pending' && lastNeg && lastNeg.by === 'farmer';
-    const ratePerWorker = lastNeg?.rate || req.farmerOfferedRatePerWorker || 0;
+    // farmer-request jobs (unified) have no negotiation: the rate is the leader's own quote for the crew
+    const myQuote = req._source === 'unified'
+      ? Number((req.workerOffers || []).find(o => String(o.workerId?._id || o.workerId) === String(req.teamLeaderId?._id || req.teamLeaderId))?.offeredRate) || 0
+      : 0;
+    const ratePerWorker = lastNeg?.rate || req.farmerOfferedRatePerWorker || myQuote || Number(req.maxRate || req.minRate) || 0;
     const workersCount = req.requiredWorkers || 1;
     const estTotal = computeWorkerReserve({
       rate: ratePerWorker,
@@ -660,7 +664,14 @@ const WorkerGroupRequests = () => {
   };
 
   // ── Render Member Group Invite Card ───────────────────────────────────────
-  const renderMemberInvite = (req) => {
+  const renderMemberInvite = (rawReq) => {
+    // invites from the farmer-request flow carry the job details under `job` (title, date, times)
+    const j = rawReq.job || {};
+    const req = {
+      workTitle: j.title, workCategory: j.category, scheduledDate: j.date, startDate: j.startDate,
+      startTime: j.startTime, endTime: j.endTime, bookingType: j.bookingType, numberOfDays: j.numberOfDays,
+      ...rawReq
+    };
     const myEntry = req.memberRequests?.find(m => (m.workerId?._id || m.workerId)?.toString() === profile?._id?.toString()) ||
                     req.memberInvitations?.find(m => (m.workerId?._id || m.workerId)?.toString() === profile?._id?.toString());
     const rawStatus = myEntry?.status || req.status || 'pending';

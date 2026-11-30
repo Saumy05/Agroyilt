@@ -213,6 +213,9 @@ const FarmerRequestDetail = () => {
   const closedNoWorkers = request.status === 'expired' && Number(request.acceptedWorkersCount || 0) === 0 &&
     !(request.workerOffers || []).some(o => ['accepted', 'selected'].includes(o.status));
   const statusConf = (closedNoWorkers ? STATUS_CONFIG.rejected : STATUS_CONFIG[request.status]) || { color: 'bg-slate-100', label: request.status };
+  // closed (expired / cancelled / no workers) and never paid: the payment card shows only the closing note
+  const closedUnpaid = ['expired', 'cancelled', 'rejected'].includes(request.status) &&
+    !['paid', 'success', 'PAID', 'SUCCESS'].includes(request.paymentStatus || request.paymentSummary?.paymentStatus || '');
   const canCancel = ['pending', 'matching', 'awaiting_farmer_confirmation'].includes(request.status);
   // Once booked, the payment card is the backend's line-by-line bill (same figures the workers see)
   const bill = ['confirmed', 'in_progress', 'partially_completed', 'completed'].includes(request.status)
@@ -717,6 +720,8 @@ const FarmerRequestDetail = () => {
         {/* Canonical Farmer Payment Summary */}
         {(request.paymentStatus === 'success' || request.paymentSummary) && (
           <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-5 space-y-3.5">
+            {/* a closed request that was never paid shows only its closing note (no estimate of a booking that won't happen) */}
+            {!closedUnpaid && (
             <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
               <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
                 ₹
@@ -728,8 +733,9 @@ const FarmerRequestDetail = () => {
                 </span>
               </div>
             </div>
+            )}
 
-            {bill ? <WorkerPaymentBill bill={bill} /> : (() => {
+            {bill ? <WorkerPaymentBill bill={bill} /> : closedUnpaid ? null : (() => {
               const isCash = request.paymentMethod === 'cash';
               const isConfirmed = ['confirmed', 'in_progress', 'partially_completed', 'completed'].includes(request.status);
               const isPaid = request.paymentStatus === 'success' || (isCash && isConfirmed);
