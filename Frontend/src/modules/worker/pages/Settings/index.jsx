@@ -8,7 +8,7 @@ import { workerAuthService } from '../../../../services/authService';
 import Header from '../../components/layout/Header';
 import BottomNav from '../../components/layout/BottomNav';
 import workerService from '../../../../services/workerService';
-import { registerFCMToken, removeFCMToken } from '../../../../services/pushNotificationService';
+import { enablePushNotifications, removeFCMToken } from '../../../../services/pushNotificationService';
 import BankDetailsSection from '../../../../components/common/BankDetailsSection';
 import { LogoutModal, LanguageModal, LanguageSettingRow } from '../../../../components/common';
 import { useLanguage } from '../../../../context/LanguageContext';
@@ -92,14 +92,20 @@ const Settings = () => {
   const handleToggle = async (key) => {
     const updated = { ...settings, [key]: !settings[key] };
     setSettings(updated);
-    await updateDBSettings(updated);
 
     // Handle FCM Token registration/removal if notifications toggled
     if (key === 'notifications') {
       if (updated.notifications) {
-        // Turning ON
+        // Call synchronously on click before awaiting DB sync so Chrome opens the native prompt
         try {
-          await registerFCMToken('worker', true);
+          const res = await enablePushNotifications('worker');
+          if (!res.granted) {
+            setSettings(settings);
+            toastManager.error(res.permission === 'denied'
+              ? 'Notifications are blocked in browser settings.'
+              : 'Notification permission was not granted.');
+            return;
+          }
           toastManager.success('Notifications enabled');
         } catch (error) {
           console.error('Error enabling notifications:', error);
@@ -115,6 +121,8 @@ const Settings = () => {
         }
       }
     }
+
+    await updateDBSettings(updated);
   };
 
   const handleLanguageChange = async (lang) => {

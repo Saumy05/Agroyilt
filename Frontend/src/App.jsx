@@ -9,6 +9,7 @@ import { GeoProvider } from './context/GeoContext';
 import { BrandProvider } from './context/BrandContext';
 import NoInternetScreen from './components/common/NoInternetScreen';
 import GlobalConfirmHost from './components/common/GlobalConfirmHost';
+import NotificationPermissionChecker from './components/common/NotificationPermissionChecker';
 import { translateText } from './services/translationService';
 import { initializePushNotifications, setupForegroundNotificationHandler } from './services/pushNotificationService';
 import { playAlertRing, isSoundEnabled } from './utils/notificationSound';
@@ -191,6 +192,7 @@ function App() {
                 <ToastLimiter />
                 <NoInternetScreen />
                 <GlobalConfirmHost />
+                <NotificationPermissionChecker />
                 <AppRoutes />
                 {/* Global components moved to routes/index.jsx */}
                 <Toaster

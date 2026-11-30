@@ -171,20 +171,29 @@ async function getFCMToken() {
 }
 
 /**
- * Register FCM token with backend
+ * Register FCM token with backend.
+ * By default (`allowPrompt: false`), only registers if permission is already granted on Web
+ * so background useEffect calls do not trigger Chrome's unsolicited-permission suppression.
+ * User-initiated clicks should call `enablePushNotifications(userType)`.
  * @param {string} userType - 'user', 'vendor', or 'worker'
  * @param {boolean} forceUpdate - Force token update
+ * @param {{ allowPrompt?: boolean }} [options]
  * @returns {Promise<string|null>}
  */
-async function registerFCMToken(userType = 'user', forceUpdate = false) {
+async function registerFCMToken(userType = 'user', forceUpdate = false, { allowPrompt = false } = {}) {
   if (pendingRegistrations.has(userType)) {
     return pendingRegistrations.get(userType);
   }
 
   const run = (async () => {
     try {
-      // Wait briefly for Flutter InAppWebView bridge to attach on cold launch
-      await flutterBridge.waitForFlutter();
+      // Only wait for the Flutter bridge if not already on a browser with Notification API,
+      // or if Flutter bridge object is absent on mobile WebView initial mount.
+      if (!window.flutter_inappwebview) {
+        if (!('Notification' in window) || !allowPrompt) {
+          await flutterBridge.waitForFlutter();
+        }
+      }
 
       // Check if running in Flutter WebView
       if (isFlutterWebView()) {
@@ -209,7 +218,7 @@ async function registerFCMToken(userType = 'user', forceUpdate = false) {
         return null;
       }
 
-      if (!('Notification' in window) || isIOS()) {
+      if (!('Notification' in window) || !('serviceWorker' in navigator) || isIOS()) {
         emitPermissionState('unsupported', userType);
         return null;
       }
@@ -227,7 +236,12 @@ async function registerFCMToken(userType = 'user', forceUpdate = false) {
         return null;
       }
 
-      // Request permission if not already granted
+      if (Notification.permission === 'default' && !allowPrompt) {
+        emitPermissionState('default', userType);
+        return null;
+      }
+
+      // Request permission if allowed and not yet granted
       const hasPermission = Notification.permission === 'granted' || (await requestNotificationPermission());
       emitPermissionState(Notification.permission || (hasPermission ? 'granted' : 'default'), userType);
       if (!hasPermission) return null;
@@ -247,6 +261,40 @@ async function registerFCMToken(userType = 'user', forceUpdate = false) {
 
   pendingRegistrations.set(userType, run);
   return run;
+}
+
+/**
+ * Call directly from a user click/tap handler to trigger Chrome's native permission popup
+ * synchronously (preserving transient user activation) and register the FCM token.
+ */
+async function enablePushNotifications(userType = 'user') {
+  // Synchronously invoke Notification.requestPermission() before any await on Web
+  let permissionPromise = null;
+  if (typeof window !== 'undefined' && !isFlutterWebView() && !isIOS() && 'Notification' in window) {
+    if (Notification.permission === 'default') {
+      permissionPromise = Notification.requestPermission();
+    } else {
+      emitPermissionState(Notification.permission, userType);
+    }
+  }
+
+  if (permissionPromise) {
+    const permission = await permissionPromise;
+    emitPermissionState(permission, userType);
+    if (permission !== 'granted') {
+      return { granted: false, permission, token: null };
+    }
+  } else if (typeof window !== 'undefined' && !isFlutterWebView() && 'Notification' in window && Notification.permission === 'denied') {
+    return { granted: false, permission: 'denied', token: null };
+  }
+
+  const token = await registerFCMToken(userType, true, { allowPrompt: true });
+  const finalPerm = (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'granted';
+  return {
+    granted: isFlutterWebView() ? Boolean(token) : finalPerm === 'granted',
+    permission: isFlutterWebView() ? 'granted' : finalPerm,
+    token
+  };
 }
 
 if (typeof window !== 'undefined') {
@@ -409,6 +457,7 @@ async function initializePushNotifications() {
 export {
   initializePushNotifications,
   registerFCMToken,
+  enablePushNotifications,
   removeFCMToken,
   setupForegroundNotificationHandler,
   requestNotificationPermission,

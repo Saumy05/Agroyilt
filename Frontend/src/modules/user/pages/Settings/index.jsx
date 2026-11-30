@@ -5,7 +5,7 @@ import { FaWhatsapp } from 'react-icons/fa';
 import { toastManager } from '../../../../utils/toastManager';
 import { themeColors } from '../../../../theme';
 import { userAuthService } from '../../../../services/authService';
-import { registerFCMToken, removeFCMToken } from '../../../../services/pushNotificationService';
+import { enablePushNotifications, isFlutterWebView, removeFCMToken } from '../../../../services/pushNotificationService';
 import authStorage from '../../../../utils/authStorage';
 import BottomNav from '../../components/layout/BottomNav';
 import BankDetailsSection from '../../../../components/common/BankDetailsSection';
@@ -73,10 +73,9 @@ const Settings = () => {
 
       try {
         if (newState) {
-          // Enable
-          const { isFlutterWebView } = await import('../../../../services/pushNotificationService');
-          const token = await registerFCMToken('user', true);
-          if (!token) {
+          // Enable synchronously from click handler so Chrome opens the native popup
+          const result = await enablePushNotifications('user');
+          if (!result.granted && !result.token) {
             if (isFlutterWebView()) {
               toastManager.error('Failed to enable. Please check mobile app notification permissions in your phone settings.', { id: toastId, duration: 5000 });
             } else {
@@ -315,14 +314,16 @@ const Settings = () => {
             onClick={async () => {
               let toastId; // used by the catch below as well, so it lives outside the try
               try {
-                const { registerFCMToken, isFlutterWebView } = await import('../../../../services/pushNotificationService');
-                toastId = toastManager.info('Attempting to register for notifications...');
                 const inWebView = isFlutterWebView();
+                // Request permission synchronously on click before showing async toast/network
+                const regPromise = enablePushNotifications('user');
+                toastId = toastManager.info('Attempting to register for notifications...');
 
                 // 1. Register Token (Optional inside WebView)
                 let token = null;
                 try {
-                  token = await registerFCMToken('user', true);
+                  const res = await regPromise;
+                  token = res?.token || null;
                 } catch (e) {
                   console.warn('FCM registration skipped or failed:', e);
                 }

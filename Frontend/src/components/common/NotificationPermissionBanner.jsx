@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FiBell, FiBellOff } from 'react-icons/fi';
-import { getNotificationSupportState, registerFCMToken } from '../../services/pushNotificationService';
+import { getNotificationSupportState, enablePushNotifications } from '../../services/pushNotificationService';
 import { prewarmAudio } from '../../utils/notificationSound';
 import { toastManager } from '../../utils/toastManager';
 
@@ -34,10 +34,10 @@ const NotificationPermissionBanner = ({ role = 'worker' }) => {
     setEnabling(true);
     try {
       prewarmAudio();
-      const token = await registerFCMToken(role, true);
+      const result = await enablePushNotifications(role);
       const next = getNotificationSupportState();
       setState(next);
-      if (token || next.permission === 'granted') {
+      if (result.granted || next.permission === 'granted') {
         toastManager.success('Order alerts enabled! You will now be notified even when outside the app.');
       } else if (next.permission === 'denied') {
         toastManager.error('Notifications are blocked in your browser settings. Please allow them for this site.');

@@ -4,7 +4,7 @@ import { FiBell, FiVolume2, FiGlobe, FiInfo, FiLogOut, FiTrash2, FiMapPin, FiShi
 import { toastManager } from '../../../../utils/toastManager';
 import { vendorTheme as themeColors } from '../../../../theme';
 import { vendorAuthService } from '../../../../services/authService';
-import { registerFCMToken, removeFCMToken } from '../../../../services/pushNotificationService';
+import { enablePushNotifications, removeFCMToken } from '../../../../services/pushNotificationService';
 import { useLanguage } from '../../../../context/LanguageContext';
 import api from '../../../../services/api';
 import authStorage from '../../../../utils/authStorage';
@@ -110,12 +110,19 @@ const Settings = () => {
       if (updated.notifications) {
         // Turning ON
         try {
-          await registerFCMToken('vendor', true);
+          const res = await enablePushNotifications('vendor');
+          if (!res.granted) {
+            setSettings(settings);
+            localStorage.setItem('vendorSettings', JSON.stringify(settings));
+            toastManager.error(res.permission === 'denied'
+              ? 'Notifications are blocked in browser settings.'
+              : 'Notification permission was not granted.');
+            return;
+          }
           toastManager.success('Notifications enabled');
         } catch (error) {
           console.error('Error enabling notifications:', error);
           toastManager.error('Failed to enable notifications');
-          // Revert toggle if failed? For now, we keep UI in sync with intent.
         }
       } else {
         // Turning OFF

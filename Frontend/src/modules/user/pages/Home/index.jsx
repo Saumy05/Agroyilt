@@ -10,6 +10,7 @@ import { useCart } from '../../../../context/CartContext';
 import { useGeo } from '../../../../context/GeoContext';
 import { toastManager } from '../../../../utils/toastManager';
 import { registerFCMToken } from '../../../../services/pushNotificationService';
+import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { userAuthService } from '../../../../services/authService';
@@ -531,6 +532,8 @@ const Home = () => {
         <main className="pt-2 space-y-3 pb-6 max-w-screen-xl mx-auto w-full">
           {/* Active Operation Status Card (Context-Aware) */}
           <ActiveBookingCard />
+
+          {authStorage.isAuthenticated('user') && <NotificationPermissionBanner role="user" />}
 
           {/* Location availability notice — shows only if state list is loaded but location is unresolved */}
           {!isLocationResolved && !geoLoading && states.length > 0 && (
