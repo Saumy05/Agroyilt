@@ -34,7 +34,7 @@ export const prewarmAudio = () => {
   if (!isAudioPrewarmed) {
     try {
       prewarmedAudio = new Audio('/booking-alert.mp3');
-      prewarmedAudio.volume = 0.001;
+      prewarmedAudio.volume = 0;
       const p = prewarmedAudio.play();
       if (p !== undefined) {
         p.then(() => {
