@@ -6,6 +6,7 @@ import { toastManager } from '../../../../utils/toastManager';
 import { uploadToCloudinary } from '../../../../utils/cloudinaryUpload';
 import { flutterBridge } from '../../../../utils/flutterBridge';
 import { getRentalBillingPreview } from '../../services/bookingService';
+import { isRentalBooking } from '../../../../utils/bookingDisplay';
 
 /**
  * TripFlowModal - Handles Start Trip / End Trip flow
@@ -69,13 +70,7 @@ const TripFlowModal = ({ isOpen, onClose, mode = 'start', onSubmit, rentalType, 
     };
 
     const isStart = mode === 'start';
-    const effectiveIsRental = Boolean(
-        isRental ||
-        booking?.fulfillmentMode === 'rental' ||
-        booking?.categoryId?.fulfillmentMode === 'rental' ||
-        booking?.equipmentId?.listingType === 'rental' ||
-        (booking?.rental_type && (booking?.requiresDriver === false || booking?.categoryId?.requiresDriver === false))
-    );
+    const effectiveIsRental = Boolean(isRental || isRentalBooking(booking));
 
     // Machinery/Equipment start ALWAYS requires Farmer's Start OTP to start work & live timer.
     // Machinery complete auto-generates End/Payment OTP for the farmer, so vendor doesn't enter one on end trip.
@@ -188,8 +183,8 @@ const TripFlowModal = ({ isOpen, onClose, mode = 'start', onSubmit, rentalType, 
                 if (isStart) {
                     if (skipOtpStep) {
                         setSubmitting(true);
-                        await onSubmit(url, '', undefined, undefined);
-                        handleClose();
+                        const ok = await onSubmit(url, '', undefined, undefined);
+                        if (ok !== false) handleClose();
                     } else {
                         setStep(3);
                     }
@@ -212,8 +207,8 @@ const TripFlowModal = ({ isOpen, onClose, mode = 'start', onSubmit, rentalType, 
                 }
                 if (skipOtpStep) {
                     setSubmitting(true);
-                    await onSubmit(photoFile, '', workUnits ? parseFloat(workUnits) : undefined, url);
-                    handleClose();
+                    const ok = await onSubmit(photoFile, '', workUnits ? parseFloat(workUnits) : undefined, url);
+                    if (ok !== false) handleClose();
                 } else {
                     setStep(3);
                 }
@@ -234,10 +229,10 @@ const TripFlowModal = ({ isOpen, onClose, mode = 'start', onSubmit, rentalType, 
 
         try {
             setSubmitting(true);
-            await onSubmit(photoFile, otpStr, workUnits ? parseFloat(workUnits) : undefined, evidenceFile);
-            handleClose();
+            const ok = await onSubmit(photoFile, otpStr, workUnits ? parseFloat(workUnits) : undefined, evidenceFile);
+            if (ok !== false) handleClose();
         } catch (err) {
-            toastManager.error(err?.message || 'Failed to submit. Try again.');
+            toastManager.error(err?.response?.data?.message || err?.message || 'Failed to submit. Try again.');
         } finally {
             setSubmitting(false);
         }

@@ -6,6 +6,7 @@ import { toastManager } from '../../../../../utils/toastManager';
 import { acceptBooking, rejectBooking } from '../../../services/bookingService';
 import { formatRentalReturn } from '../../../../../utils/rentalReturn';
 import { getAppLocale } from '../../../../../utils/languageUtils';
+import { getBookingPrimaryTitle, getBookingOrderSummaryParts } from '../../../../../utils/bookingDisplay';
 
 const PendingBookings = memo(({ bookings, setPendingBookings, setActiveAlertBooking }) => {
   const navigate = useNavigate();
@@ -153,11 +154,20 @@ const PendingBookings = memo(({ bookings, setPendingBookings, setActiveAlertBook
                   {booking.serviceCategory || 'Agriculture Details'}
                 </p>
                 <div className="flex items-start gap-2 mb-1">
-                  <p className="font-bold text-gray-800 text-sm leading-tight line-clamp-2">{booking.serviceName || booking.serviceType || 'New Order Request'}</p>
+                  <p className="font-bold text-gray-800 text-sm leading-tight line-clamp-2">{getBookingPrimaryTitle(booking)}</p>
                   <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-yellow-100 text-yellow-600 uppercase tracking-widest shrink-0 mt-0.5">
                     REQ
                   </span>
                 </div>
+                {getBookingOrderSummaryParts(booking).length > 0 && (
+                  <div className="flex flex-wrap gap-1 mb-1.5">
+                    {getBookingOrderSummaryParts(booking).map((part, idx) => (
+                      <span key={idx} className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded">
+                        {part}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {booking.brandName && (
                   <div className="flex items-center gap-1.5 mb-1.5 bg-gray-50 border border-gray-100 px-1.5 py-0.5 rounded-md w-fit">
                     {booking.brandIcon && (

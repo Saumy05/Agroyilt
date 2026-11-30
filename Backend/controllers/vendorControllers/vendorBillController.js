@@ -5,6 +5,8 @@ const { generateInvoicePDF } = require('../../utils/invoiceGenerator');
 const Settings = require('../../models/Settings');
 const { BILL_STATUS } = require('../../utils/constants');
 const { getVendorPayoutPercentage, computePlatformFee, getBookingPlatformFeePercentage } = require('../../utils/vendorPayout');
+const { isRentalBooking, hasStartedServiceTimer, NON_TIMER_RENTAL_TYPES } = require('../../utils/machineryMode');
+const { billableMinutes, resolveTimerRatePerMinute } = require('../../services/bookingSettlementService');
 
 /**
  * Create or Update Vendor Bill
@@ -25,7 +27,7 @@ const createOrUpdateBill = async (req, res) => {
     const { services, parts, customItems, transportCharges } = req.body;
     const vendorId = req.user.id;
 
-    const booking = await Booking.findById(bookingId);
+    const booking = await Booking.findById(bookingId).populate('categoryId').populate('equipmentId').populate('serviceId');
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found' });
     }
@@ -50,16 +52,13 @@ const createOrUpdateBill = async (req, res) => {
     // 1. ORIGINAL SERVICE (from booking or live service timer)
     // ═══════════════════════════════════════
     const isPlanBooking = booking.paymentMethod === 'plan_benefit';
+    const isRental = isRentalBooking(booking);
 
-    // Check if live agricultural/machinery service timer was used
+    // Check if live agricultural/machinery service timer was actually used
     const hasServiceTimer = Boolean(
-      booking.serviceTimer && (
-        booking.serviceTimer.billingSummary?.subtotal ||
-        booking.serviceTimer.accumulatedActiveSeconds > 0 ||
-        booking.serviceTimer.status === 'RUNNING' ||
-        booking.serviceTimer.status === 'PAUSED' ||
-        booking.serviceTimer.status === 'COMPLETED'
-      )
+      !isRental &&
+      !NON_TIMER_RENTAL_TYPES.has(booking.rental_type) &&
+      hasStartedServiceTimer(booking)
     );
 
     let timingBaseAmount = 0;
@@ -72,10 +71,12 @@ const createOrUpdateBill = async (req, res) => {
         if (booking.serviceTimer.status === 'RUNNING' && booking.serviceTimer.currentSessionStartedAt) {
           activeSec += Math.max(0, Math.floor((now.getTime() - new Date(booking.serviceTimer.currentSessionStartedAt).getTime()) / 1000));
         }
-        const activeMins = require('../../services/bookingSettlementService').billableMinutes(activeSec);
-        const ratePerMin = booking.serviceTimer.ratePerMinute || 15;
-        const adminBase = booking.serviceTimer.adminBaseCharge || booking.visitingCharges || 0;
-        timingBaseAmount = adminBase + (activeMins * ratePerMin);
+        const activeMins = billableMinutes(activeSec);
+        const ratePerMin = Number(booking.serviceTimer.ratePerMinute) > 0
+          ? Number(booking.serviceTimer.ratePerMinute)
+          : resolveTimerRatePerMinute({ booking });
+        const adminBase = Number(booking.serviceTimer.adminBaseCharge) || Number(booking.visitingCharges) || 0;
+        timingBaseAmount = Number((adminBase + (activeMins * ratePerMin)).toFixed(2));
       }
     }
 

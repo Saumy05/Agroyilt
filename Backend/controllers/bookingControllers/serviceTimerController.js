@@ -1,7 +1,9 @@
 const Booking = require('../../models/Booking');
 const Category = require('../../models/Category');
 const VendorEquipment = require('../../models/VendorEquipment');
+const Service = require('../../models/Service');
 const { BOOKING_STATUS, USER_ROLES } = require('../../utils/constants');
+const { isRentalBooking, NON_TIMER_RENTAL_TYPES } = require('../../utils/machineryMode');
 const { getIO } = require('../../sockets');
 const endOtpDispute = require('../../services/endOtpDisputeService');
 const {
@@ -9,6 +11,7 @@ const {
   verifyBookingOtp,
   closeServiceTimer,
   finalizeMachineryBilling,
+  resolveTimerRatePerMinute,
   billableMinutes: billableMinutesFor
 } = require('../../services/bookingSettlementService');
 
@@ -36,62 +39,33 @@ const isProvider = (role) => role === 'vendor' || role === 'worker';
  * Helper: Resolve per-minute rate and admin base charge
  */
 const resolveRates = async (booking) => {
-  let ratePerMinute = booking.serviceTimer?.ratePerMinute || 0;
-  let adminBaseCharge = booking.serviceTimer?.adminBaseCharge || 0;
+  let ratePerMinute = Number(booking.serviceTimer?.ratePerMinute) || 0;
+  let adminBaseCharge = Number(booking.serviceTimer?.adminBaseCharge) || 0;
 
-  // 1. If ratePerMinute is not yet set, resolve it by combining Tractor + Attached Implements
   if (!ratePerMinute || ratePerMinute <= 0) {
-    let combinedHourly = 0;
-
-    // A. Tractor / Base Equipment Rate
-    let attachmentInRate = false; // service listing on the "total" model: the attachment's rate is the whole hourly rate
-    if (booking.equipmentId) {
+    let equipment = (booking.equipmentId && typeof booking.equipmentId === 'object' && booking.equipmentId.pricing)
+      ? booking.equipmentId
+      : null;
+    if (!equipment && booking.equipmentId) {
       try {
-        const eq = await VendorEquipment.findById(booking.equipmentId);
-        const attachmentPricing = require('../../services/attachmentPricing');
-        const chosenImplId = booking.selectedImplements?.[0]?.subCategoryId;
-        if (eq && chosenImplId && attachmentPricing.isTotalModel(eq)) {
-          const total = attachmentPricing.unitRates(eq, chosenImplId, 'hourly').tractorUnitRate;
-          if (total > 0) { combinedHourly = total; attachmentInRate = true; }
-        }
-        if (eq && !attachmentInRate) {
-          if (eq.pricing?.hourly?.isEnabled && Number(eq.pricing?.hourly?.price) > 0) {
-            combinedHourly += Number(eq.pricing.hourly.price);
-          } else if (eq.pricing?.per_minute?.isEnabled && Number(eq.pricing?.per_minute?.price) > 0) {
-            combinedHourly += Number(eq.pricing.per_minute.price) * 60;
-          }
-        }
+        equipment = await VendorEquipment.findById(booking.equipmentId?._id || booking.equipmentId);
       } catch (err) {
         console.error('[ServiceTimer] Error loading equipment for pricing:', err);
       }
     }
 
-    // B. Attached Implements (e.g. Rotavator, Cultivator, Straw Baler)
-    if (!attachmentInRate && Array.isArray(booking.selectedImplements) && booking.selectedImplements.length > 0) {
-      for (const impl of booking.selectedImplements) {
-        const hourlyRate = Number(impl.pricing?.hourly?.price) || 0;
-        const perMinRate = Number(impl.pricing?.per_minute?.price) || 0;
-        if (hourlyRate > 0) {
-          combinedHourly += hourlyRate;
-        } else if (perMinRate > 0) {
-          combinedHourly += perMinRate * 60;
-        }
+    let service = (booking.serviceId && typeof booking.serviceId === 'object' && 'hourly_price' in booking.serviceId)
+      ? booking.serviceId
+      : null;
+    if (!service && booking.serviceId) {
+      try {
+        service = await Service.findById(booking.serviceId?._id || booking.serviceId).select('hourly_price per_minute_price basePrice');
+      } catch (err) {
+        console.error('[ServiceTimer] Error loading service for pricing:', err);
       }
     }
 
-    // C. Calculate Per-Minute Rate
-    if (combinedHourly > 0) {
-      ratePerMinute = Math.round((combinedHourly / 60) * 100) / 100;
-    } else if (booking.rateUnit === 'per_minute' && booking.agreedRate > 0) {
-      ratePerMinute = booking.agreedRate;
-    } else if (booking.basePrice > 0 && (booking.durationMinutes > 0 || booking.estimatedDuration > 0)) {
-      // basePrice is the TOTAL for the booked duration, not an hourly rate
-      const bookedMinutes = booking.durationMinutes > 0 ? booking.durationMinutes : booking.estimatedDuration * 60;
-      ratePerMinute = Math.round((booking.basePrice / bookedMinutes) * 100) / 100;
-    } else {
-      // Industry default fallback (~₹900/hr = ₹15/min)
-      ratePerMinute = 15;
-    }
+    ratePerMinute = resolveTimerRatePerMinute({ booking, service, equipment });
   }
 
   // 2. Resolve Admin Base Charge
@@ -100,7 +74,9 @@ const resolveRates = async (booking) => {
       adminBaseCharge = booking.visitingCharges;
     } else if (booking.categoryId) {
       try {
-        const cat = await Category.findById(booking.categoryId);
+        const cat = (typeof booking.categoryId === 'object' && booking.categoryId.adminBaseCharge !== undefined)
+          ? booking.categoryId
+          : await Category.findById(booking.categoryId);
         if (cat?.adminBaseCharge > 0) {
           adminBaseCharge = cat.adminBaseCharge;
         }
@@ -210,8 +186,8 @@ const getServiceTimerStatus = async (req, res) => {
 
     const activeMinutes = Math.round((liveActiveSeconds / 60) * 100) / 100;
     const billableMinutes = (!status || status === 'NOT_STARTED') ? 0 : billableMinutesFor(liveActiveSeconds); // same minimum as the final bill once the job has started
-    const estimatedTimeCharge = Math.round(billableMinutes * ratePerMinute);
-    const estimatedTotal = (adminBaseCharge || 0) + estimatedTimeCharge;
+    const estimatedTimeCharge = Math.round(billableMinutes * ratePerMinute * 100) / 100;
+    const estimatedTotal = Math.round(((adminBaseCharge || 0) + estimatedTimeCharge) * 100) / 100;
 
     res.status(200).json({
       success: true,
@@ -262,7 +238,7 @@ const getServiceTimerStatus = async (req, res) => {
 const startServiceTimer = async (req, res) => {
   try {
     const { id } = req.params;
-    const booking = await Booking.findById(id).populate('categoryId');
+    const booking = await Booking.findById(id).populate('categoryId').populate('equipmentId').populate('serviceId');
     if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
 
     const role = getCallerRole(req, booking);
@@ -270,6 +246,12 @@ const startServiceTimer = async (req, res) => {
     // The farmer cannot start billing on their own; the operator starts it after the handover OTP.
     if (role === 'farmer') {
       return res.status(403).json({ success: false, message: 'Only the service provider can start the timer.' });
+    }
+    if (isRentalBooking(booking)) {
+      return res.status(400).json({ success: false, message: 'Machine rentals are billed on held duration, not the live service timer.' });
+    }
+    if (NON_TIMER_RENTAL_TYPES.has(booking.rental_type)) {
+      return res.status(400).json({ success: false, message: 'This service is billed by area, days, or distance — not by the minute timer.' });
     }
     if (booking.status !== BOOKING_STATUS.IN_PROGRESS) {
       return res.status(400).json({ success: false, message: 'The timer can only be started once the work has started (handover OTP verified).' });
@@ -471,7 +453,7 @@ const endServiceTimer = async (req, res) => {
     const { id } = req.params;
     const { isPartial = false, reason = '', end_otp = null } = req.body;
 
-    const booking = await Booking.findById(id).populate('serviceId');
+    const booking = await Booking.findById(id).populate('serviceId').populate('categoryId').populate('equipmentId');
     if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
 
     const role = getCallerRole(req, booking);
@@ -498,7 +480,7 @@ const endServiceTimer = async (req, res) => {
       { _id: booking._id, status: BOOKING_STATUS.IN_PROGRESS },
       { $set: { status: BOOKING_STATUS.WORK_DONE } },
       { new: true }
-    ).populate('serviceId');
+    ).populate('serviceId').populate('categoryId').populate('equipmentId');
     if (!claimed) return res.status(409).json({ success: false, message: 'Booking changed state, please refresh.' });
 
     claimed.driver_end_otp = null;

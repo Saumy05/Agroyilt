@@ -106,6 +106,8 @@ const getDashboardStats = async (req, res) => {
       })
         .populate('userId', 'name phone')
         .populate('serviceId', 'title iconUrl')
+        .populate('categoryId', 'title slug unitLabel rentByUnit')
+        .populate('equipmentId', 'name modelNumber')
         .populate('workerId', 'name')
         .sort({ createdAt: -1 })
         .limit(20)

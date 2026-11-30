@@ -57,7 +57,7 @@ import api from '../../../../services/api';
 import LiveServiceTimer from '../../../../components/common/LiveServiceTimer';
 import RentalHandoverCard from '../../../../components/rental/RentalHandoverCard';
 import rentalService from '../../../../services/rentalService';
-import { getPaymentState, getActualTimeRange, formatTimeOfDay } from '../../../../utils/bookingDisplay';
+import { getPaymentState, getActualTimeRange, formatTimeOfDay, isRentalBooking, hasStartedServiceTimer, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
 
 
 // The independent-worker amount cards are switched off; flip to bring them back.
@@ -298,15 +298,7 @@ const BookingDetails = () => {
     );
   }, [booking]);
 
-  const isRental = useMemo(() => {
-    if (!booking) return false;
-    return (
-      booking.fulfillmentMode === 'rental' ||
-      booking.categoryId?.fulfillmentMode === 'rental' ||
-      booking.equipmentId?.listingType === 'rental' ||
-      (booking.rental_type && (booking.requiresDriver === false || booking.categoryId?.requiresDriver === false))
-    );
-  }, [booking]);
+  const isRental = useMemo(() => isRentalBooking(booking), [booking]);
 
   const serviceLabel = useMemo(() => {
     if (!booking) return 'Equipment';
@@ -546,8 +538,12 @@ const BookingDetails = () => {
       case 'confirmed':
       case 'accepted':
         return isRental ? 'Ready for Handover' : 'Confirmed';
-      case 'journey_started': return isAgri ? 'Equipment En Route' : 'Agent En Route';
-      case 'visited': return isAgri ? 'Equipment Arrived' : 'Agent Arrived';
+      case 'journey_started':
+        if (booking?.arrivedAt) {
+          return isAgri ? `${serviceLabel} Arrived` : 'Agent Arrived';
+        }
+        return isAgri ? `${serviceLabel} En Route` : 'Agent En Route';
+      case 'visited': return isAgri ? `${serviceLabel} Arrived` : 'Agent Arrived';
       case 'in_progress': return isRental ? 'Rental Active (In Use)' : (isAgri ? 'Equipment Working' : 'In Progress');
       case 'work_done': return isRental ? 'Rental Ended (Return Pending)' : 'Work Completed'; // Payment Pending
       case 'completed': return isRental ? 'Returned & Completed' : 'Completed';
@@ -868,13 +864,7 @@ const BookingDetails = () => {
 
   // Base Logic (Services)
   // Use bill.originalServiceBase if available, else timer subtotal, else fallback to totalServiceBase, else booking.basePrice
-  const hasServiceTimer = Boolean(
-    booking.serviceTimer && (
-      booking.serviceTimer.billingSummary?.subtotal ||
-      (booking.serviceTimer.accumulatedActiveSeconds && booking.serviceTimer.accumulatedActiveSeconds > 0) ||
-      booking.serviceTimer.status === 'COMPLETED'
-    )
-  );
+  const hasServiceTimer = !isRental && !['distance_based', 'land_based', 'daily', 'monthly'].includes(booking.rental_type) && hasStartedServiceTimer(booking);
   const timerBase = booking.serviceTimer?.billingSummary?.subtotal;
 
   const originalBase = bill 
@@ -912,13 +902,15 @@ const BookingDetails = () => {
     partsGST += (parseFloat(c.gstAmount) || 0);
   });
 
-  // Use bill.originalGST if available, else fallback to totalGST
-  const originalGST = bill ? (bill.originalGST || bill.totalGST || 0) : (originalBase * 0.18);
+  // Use bill.originalGST if available, else booking.tax, else fallback to agri/standard rate
+  const originalGST = bill
+    ? (bill.originalGST || bill.totalGST || 0)
+    : (booking.tax !== undefined && booking.tax !== null ? Number(booking.tax) : Math.round(originalBase * (isAgri ? 0.05 : 0.18) * 100) / 100);
   const totalGST = originalGST + extraServiceGST + partsGST;
 
   const serviceGstPercent = bill
     ? (bill.payoutConfig?.serviceGstPercentage ?? bill.services?.[0]?.gstPercentage ?? 18)
-    : 18;
+    : (booking.gstPercentage !== undefined && booking.gstPercentage !== null ? Number(booking.gstPercentage) : (isAgri ? 5 : 18));
   const partsGstPercent = bill
     ? (bill.payoutConfig?.partsGstPercentage ?? bill.parts?.[0]?.gstPercentage ?? bill.customItems?.[0]?.gstPercentage ?? 18)
     : 18;
@@ -1045,7 +1037,7 @@ const BookingDetails = () => {
                 <RentalTimer booking={booking} />
               </div>
             ) : null
-          ) : (booking.serviceTimer && ['RUNNING', 'PAUSED'].includes(booking.serviceTimer?.status)) || (['in_progress', 'visited'].includes(booking.status?.toLowerCase()) && !['requested', 'searching'].includes(booking.status?.toLowerCase())) ? (
+          ) : isTimerServiceBooking(booking) && (['RUNNING', 'PAUSED'].includes(booking.serviceTimer?.status) || (['in_progress', 'visited'].includes(booking.status?.toLowerCase()) && !['requested', 'searching'].includes(booking.status?.toLowerCase()))) ? (
             <div className="mb-4">
               <LiveServiceTimer
                 booking={booking}
@@ -1100,8 +1092,7 @@ const BookingDetails = () => {
                       ? (['confirmed', 'accepted', 'assigned', 'in_progress', 'work_done', 'completed'].includes(booking.status?.toLowerCase())
                           ? 'bg-teal-600 text-white shadow-lg shadow-teal-200' : 'bg-gray-100 text-gray-400')
                       : (['assigned', 'journey_started', 'visited', 'in_progress', 'work_done', 'completed'].includes(booking.status?.toLowerCase()) ||
-                         ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) && ['confirmed', 'accepted'].includes(booking.status?.toLowerCase())) ||
-                         (['confirmed', 'accepted'].includes(booking.status?.toLowerCase()) && (booking.serviceCategory?.toLowerCase() === 'machinery' || booking.categoryTitle?.toLowerCase() === 'machinery')))
+                         (['confirmed', 'accepted'].includes(booking.status?.toLowerCase()) && (isAgri || booking.serviceCategory?.toLowerCase() === 'machinery' || booking.categoryTitle?.toLowerCase() === 'machinery')))
                           ? 'bg-teal-600 text-white shadow-lg shadow-teal-200' : 'bg-gray-100 text-gray-400'
                   }`}>
                     {isRental && ['in_progress', 'work_done', 'completed'].includes(booking.status?.toLowerCase()) ? <FiCheckCircle className="w-4 h-4" /> : 2}
@@ -1109,9 +1100,9 @@ const BookingDetails = () => {
                   <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wide text-center">
                     {isRental
                       ? 'Handover'
-                      : ((booking.serviceCategory?.toLowerCase() === 'machinery' || booking.categoryTitle?.toLowerCase() === 'machinery' || booking.providerType === 'MACHINERY')
+                      : ((isAgri || booking.serviceCategory?.toLowerCase() === 'machinery' || booking.categoryTitle?.toLowerCase() === 'machinery' || booking.providerType === 'MACHINERY')
                           ? 'Dispatched'
-                          : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Handover' : 'Assigned'))}
+                          : 'Assigned')}
                   </p>
                 </div>
 
@@ -1156,7 +1147,7 @@ const BookingDetails = () => {
                       ['in_progress'].includes(booking.status?.toLowerCase()) ? '66%' :
                         (isRental
                           ? (['confirmed', 'accepted', 'assigned'].includes(booking.status?.toLowerCase()) ? '33%' : '0%')
-                          : (['assigned'].includes(booking.status?.toLowerCase()) || (['confirmed', 'accepted'].includes(booking.status?.toLowerCase()) && (booking.requiresDriver === false || booking.categoryId?.requiresDriver === false || booking.serviceCategory?.toLowerCase() === 'machinery'))) ? '33%' : '0%')
+                          : (['assigned'].includes(booking.status?.toLowerCase()) || (['confirmed', 'accepted'].includes(booking.status?.toLowerCase()) && (isAgri || booking.serviceCategory?.toLowerCase() === 'machinery'))) ? '33%' : '0%')
                 }}></div>
               </div>
             </div>
@@ -1542,7 +1533,10 @@ const BookingDetails = () => {
           )}
 
           {/* Arrival/Start OTP Card - Show during early stages until verified */}
-          {(booking.arrivalOTP || booking.visitOtp || booking.driver_start_otp || (['confirmed', 'accepted'].includes(booking.status?.toLowerCase()) && (booking.requiresDriver === false || booking.categoryId?.requiresDriver === false))) && ['confirmed', 'accepted', 'assigned', 'journey_started', 'visited'].includes(booking.status?.toLowerCase()) && (
+          {(isRental
+            ? (['confirmed', 'accepted', 'assigned', 'visited'].includes(booking.status?.toLowerCase()))
+            : (Boolean(booking.arrivalOTP || booking.visitOtp || booking.driver_start_otp) && ['assigned', 'journey_started', 'visited'].includes(booking.status?.toLowerCase()))
+          ) && (
             <div className="relative overflow-hidden rounded-2xl shadow-md border border-blue-100 mb-4 active:scale-[0.99] transition-all">
               {/* Animated gradient background */}
               <div className="absolute inset-0 bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-700 opacity-95"></div>
@@ -1554,23 +1548,29 @@ const BookingDetails = () => {
                   let otpValue = null;
                   let otpTitle = '';
                   let otpDesc = '';
+                  const statusLower = booking.status?.toLowerCase();
 
                   if (isRental) {
                     otpValue = booking.driver_start_otp || booking.visitOtp;
                     otpTitle = 'Pickup Handover OTP';
                     otpDesc = 'Share with owner at pickup to verify & collect equipment';
-                  } else if (booking.status?.toLowerCase() === 'journey_started' && booking.visitOtp) {
-                    otpValue = booking.visitOtp;
-                    otpTitle = 'Arrival OTP';
-                    otpDesc = 'Share when professional arrives';
-                  } else if (booking.driver_start_otp && ['visited', 'confirmed', 'accepted', 'assigned'].includes(booking.status?.toLowerCase())) {
-                    otpValue = booking.driver_start_otp;
-                    otpTitle = isAgri ? 'Start Service OTP' : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Handover OTP' : 'Verification OTP');
-                    otpDesc = isAgri ? 'Share with operator to start field work & live timer' : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Share for equipment handover' : 'Share to start work');
+                  } else if (statusLower === 'journey_started') {
+                    otpValue = booking.visitOtp || booking.driver_start_otp || booking.arrivalOTP;
+                    if (booking.arrivedAt) {
+                      otpTitle = isAgri ? `${serviceLabel} Arrived — Start OTP` : 'Arrival & Start OTP';
+                      otpDesc = isAgri ? `Share with ${serviceLabel.toLowerCase()} operator now to start field work` : 'Share with professional now to start work';
+                    } else {
+                      otpTitle = isAgri ? 'Arrival & Start Service OTP' : 'Arrival OTP';
+                      otpDesc = isAgri ? `Share when ${serviceLabel.toLowerCase()} operator reaches your field` : 'Share when professional arrives';
+                    }
+                  } else if (statusLower === 'visited') {
+                    otpValue = booking.visitOtp || booking.driver_start_otp || booking.arrivalOTP;
+                    otpTitle = isAgri ? 'Start Service OTP' : 'Verification OTP';
+                    otpDesc = isAgri ? `Share with ${serviceLabel.toLowerCase()} operator to start field work` : 'Share to start work';
                   } else {
                     otpValue = booking.arrivalOTP || booking.visitOtp || booking.driver_start_otp;
-                    otpTitle = 'Verification OTP';
-                    otpDesc = 'Share when professional reaches';
+                    otpTitle = isAgri ? 'Start Service OTP' : 'Verification OTP';
+                    otpDesc = isAgri ? `Share when ${serviceLabel.toLowerCase()} operator arrives` : 'Share when professional reaches';
                   }
 
                   return (
@@ -1628,13 +1628,13 @@ const BookingDetails = () => {
                           <p className="font-medium text-center">
                             {isRental
                               ? 'Show this OTP to owner at pickup location to collect equipment'
-                              : isAgri 
-                                ? (['journey_started', 'visited'].includes(booking.status?.toLowerCase())
-                                    ? `${serviceLabel} & operator en route` 
-                                    : `${serviceLabel} & operator ready to start`)
-                                : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) 
-                                  ? 'Ready for equipment handover' 
-                                  : 'Waiting for professional to arrive')}
+                              : isAgri
+                                ? (statusLower === 'journey_started' && booking.arrivedAt
+                                    ? `${serviceLabel} & operator arrived at your location`
+                                    : statusLower === 'journey_started'
+                                      ? `${serviceLabel} & operator en route to your field`
+                                      : `${serviceLabel} & operator ready to start`)
+                                : 'Waiting for professional to arrive'}
                           </p>
                         </div>
                       </div>
@@ -1645,8 +1645,8 @@ const BookingDetails = () => {
             </div>
           )}
 
-          {/* Professional Arrived Notification - Only after OTP verified */}
-          {booking?.status?.toLowerCase() === 'visited' && (
+          {/* Professional Arrived Notification */}
+          {(booking?.status?.toLowerCase() === 'visited' || (booking?.status?.toLowerCase() === 'journey_started' && Boolean(booking?.arrivedAt))) && (
             <div className="relative overflow-hidden rounded-2xl shadow-md mb-3 active:scale-[0.98] transition-all">
               <div className="absolute inset-0 bg-gradient-to-br from-teal-500 via-teal-600 to-emerald-700 opacity-95"></div>
               <div className="relative z-10 p-3.5 flex items-center gap-3">
@@ -1654,8 +1654,14 @@ const BookingDetails = () => {
                   <FiCheckCircle className="w-4.5 h-4.5 text-white" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white tracking-tight">Professional Arrived</h3>
-                  <p className="text-[11px] text-teal-50 font-medium">Expert is at your location and starting the work.</p>
+                  <h3 className="text-sm font-bold text-white tracking-tight">
+                    {isAgri ? `${serviceLabel} Operator Arrived` : 'Professional Arrived'}
+                  </h3>
+                  <p className="text-[11px] text-teal-50 font-medium">
+                    {booking?.status?.toLowerCase() === 'journey_started'
+                      ? 'Operator has reached your location. Share the OTP above to start work.'
+                      : 'Expert is at your location and starting the work.'}
+                  </p>
                 </div>
               </div>
             </div>
@@ -1843,7 +1849,7 @@ const BookingDetails = () => {
             <section className="bg-white rounded-3xl p-6 shadow-[0_8px_30_rgb(0,0,0,0.04)] border border-gray-100 space-y-4">
               <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2 uppercase tracking-wider">
                 <FiCamera className="text-teal-600" />
-                {(booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Handover Evidence' : 'Equipment Trip Evidence'}
+                {isRental ? 'Handover Evidence' : 'Equipment Trip Evidence'}
               </h3>
 
               <div className="grid grid-cols-2 gap-4">
@@ -1851,7 +1857,7 @@ const BookingDetails = () => {
                 {booking.start_kilometer_photo && (
                   <div className="space-y-2">
                     <p className="text-[10px] font-bold text-gray-400 uppercase">
-                      {(booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Handover Photo' : 'Arrival KM Photo'}
+                      {isRental ? 'Handover Photo' : 'Arrival KM Photo'}
                     </p>
                     <div className="aspect-square rounded-2xl overflow-hidden border border-gray-100 bg-gray-50 group relative">
                       <img
@@ -1871,7 +1877,7 @@ const BookingDetails = () => {
                 {booking.end_kilometer_photo && (
                   <div className="space-y-2">
                     <p className="text-[10px] font-bold text-gray-400 uppercase">
-                      {(booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Return Photo' : 'Completion KM Photo'}
+                      {isRental ? 'Return Photo' : 'Completion KM Photo'}
                     </p>
                     <div className="aspect-square rounded-2xl overflow-hidden border border-gray-100 bg-gray-50 group relative">
                       <img
@@ -1893,7 +1899,7 @@ const BookingDetails = () => {
                 <div className="bg-teal-50 rounded-xl p-3 flex items-center gap-3">
                   <FiCheckSquare className="text-teal-600 w-5 h-5 shrink-0" />
                   <p className="text-[11px] font-medium text-teal-800">
-                    {(booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) 
+                    {isRental
                       ? "The equipment's handover and return have been documented with photos. Please verify the condition."
                       : "The equipment's usage has been verified via KM photos. You can raise a dispute if you notice any discrepancy."
                     }
@@ -1917,14 +1923,14 @@ const BookingDetails = () => {
                     <h3 className="text-sm text-white font-bold leading-tight">
                       {isRental
                         ? 'Equipment Return OTP'
-                        : isAgri 
-                          ? 'Field Service Completion OTP' 
-                          : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Return Verification' : 'Completion Verification')}
+                        : isAgri
+                          ? 'Field Service Completion OTP'
+                          : 'Completion Verification'}
                     </h3>
                     <p className="text-teal-50 text-[10px] font-medium opacity-80 uppercase tracking-wider leading-tight">
                       {isRental
                         ? 'Return OTP'
-                        : (isAgri ? 'Service End OTP' : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false) ? 'Return OTP' : 'Verification OTP'))}
+                        : (isAgri ? 'Service End OTP' : 'Verification OTP')}
                     </p>
                   </div>
                 </div>
@@ -1957,9 +1963,7 @@ const BookingDetails = () => {
                     ? "Share with the equipment owner ONLY after returning the equipment in good condition to stop billing."
                     : isAgri
                       ? `Share with the ${serviceLabel.toLowerCase()} operator ONLY after field work finishes to stop the live timer.`
-                      : ((booking.requiresDriver === false || booking.categoryId?.requiresDriver === false)
-                          ? "Share ONLY after equipment is returned and you've verified its condition."
-                          : "Share ONLY after equipment has finished and you've verified the work.")
+                      : "Share ONLY after service has finished and you've verified the work."
                   }
                 </p>
               </div>
@@ -2263,6 +2267,13 @@ const BookingDetails = () => {
                           </div>
                         ))}
 
+                        {Number(booking.discount) > 0 && (
+                          <div className="flex justify-between items-center text-emerald-600 font-medium">
+                            <span>Discount{booking.couponCode ? ` (${booking.couponCode})` : ''}</span>
+                            <span className="font-mono text-xs">-₹{Number(booking.discount).toFixed(2)}</span>
+                          </div>
+                        )}
+
                         {/* Service GST */}
                         <div className="flex justify-between text-xs text-gray-500 border-t border-dashed border-gray-100 pt-1 mt-1">
                           <span>GST ({serviceGstPercent}%)</span>
@@ -2272,7 +2283,7 @@ const BookingDetails = () => {
                         {/* Service Subtotal */}
                         <div className="flex justify-between font-bold text-gray-800 pt-1">
                           <span>Total Service</span>
-                          <span>₹{(originalBase + extraServiceBase + originalGST + extraServiceGST).toFixed(2)}</span>
+                          <span>₹{(Math.max(0, originalBase - (Number(booking.discount) || 0) + extraServiceBase) + originalGST + extraServiceGST).toFixed(2)}</span>
                         </div>
                       </div>
                     </div>

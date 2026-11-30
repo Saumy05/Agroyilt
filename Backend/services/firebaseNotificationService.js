@@ -40,10 +40,13 @@ async function sendNewBookingNotification(vendor, bookingData, serviceNameFallba
     }
 
     const serviceName = details.serviceName || serviceNameFallback || 'Machinery / Service';
+    const qtySuffix = Number(details.unitsBooked) > 0
+      ? ` (${details.unitsBooked} ${details.unitLabel || 'pcs'})`
+      : '';
 
     const payload = {
       title: "New Booking Request",
-      body: `You have a new service request for ${serviceName}!`,
+      body: `You have a new service request for ${serviceName}${qtySuffix}!`,
       channelId: 'booking_alerts',
       priority: 'high',
       dataOnly: false,
@@ -61,6 +64,10 @@ async function sendNewBookingNotification(vendor, bookingData, serviceNameFallba
         customerPhone: String(details.customerPhone || ""),
         price: String(details.price || ""),
         distance: String(details.distance || ""),
+        unitsBooked: details.unitsBooked ? String(details.unitsBooked) : "",
+        unitLabel: String(details.unitLabel || ""),
+        rental_type: String(details.rental_type || ""),
+        estimatedDuration: details.estimatedDuration ? String(details.estimatedDuration) : "",
         // Required for frontend routing from background SW:
         link: `/vendor/booking-alert/${details.bookingId || ""}`,
         channelId: 'booking_alerts'

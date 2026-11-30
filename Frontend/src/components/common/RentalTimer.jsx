@@ -56,8 +56,27 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
 
   if (!isTimeBased || !isActive || !booking.startedAt) return null;
 
-  const rate = booking.equipmentId?.pricing?.hourly?.price || booking.basePrice || 25;
-  const unitLabel = booking.rental_type === 'hourly' ? 'hr' : booking.rental_type === 'daily' ? 'day' : 'month';
+  const pieces = Number(booking.unitsBooked) > 0 ? Number(booking.unitsBooked) : 1;
+  const rentalType = booking.rental_type;
+  const bookedUnits = Math.max(1, Number(booking.estimatedDuration) || 1);
+  const eqPricing = booking.equipmentId?.pricing;
+  let unitRate = 0;
+  let usedBaseFallback = false;
+  if (rentalType === 'daily' && eqPricing?.daily?.isEnabled && Number(eqPricing.daily.price) > 0) {
+    unitRate = Number(eqPricing.daily.price);
+  } else if (rentalType === 'hourly' && eqPricing?.hourly?.isEnabled && Number(eqPricing.hourly.price) > 0) {
+    unitRate = Number(eqPricing.hourly.price);
+  } else if (Number(booking.basePrice) > 0) {
+    unitRate = Math.round((Number(booking.basePrice) / (bookedUnits * pieces)) * 100) / 100;
+    usedBaseFallback = true;
+  }
+  // Include add-on implement rates if present (only when not already rolled into basePrice fallback)
+  const implAddon = usedBaseFallback ? 0 : (booking.selectedImplements || []).reduce((sum, impl) => {
+    const p = impl?.pricing?.[rentalType];
+    return sum + (p?.isEnabled && Number(p.price) > 0 ? Number(p.price) : 0);
+  }, 0);
+  const rate = (unitRate + implAddon) * pieces;
+  const unitLabel = rentalType === 'hourly' ? 'hr' : rentalType === 'daily' ? 'day' : 'month';
 
   const formatTime = (ms) => {
     const totalSecs = Math.floor(ms / 1000);
@@ -74,9 +93,11 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
     return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const overdueUnits = booking.rental_type === 'daily'
-    ? Math.max(1, Math.ceil(overdueMs / 86400000))
-    : Math.max(1, Math.ceil(overdueMs / 3600000));
+  // Match backend grace periods before charging extra overtime
+  const graceMs = rentalType === 'daily' ? 60 * 60000 : 10 * 60000;
+  const unitMs = rentalType === 'daily' ? 86400000 : 3600000;
+  const billableOverdueMs = Math.max(0, overdueMs - graceMs);
+  const overdueUnits = billableOverdueMs > 0 ? Math.ceil(billableOverdueMs / unitMs) : 0;
   const estimatedExtraCost = overdueUnits * rate;
 
   if (isOverdue) {

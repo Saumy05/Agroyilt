@@ -5,6 +5,12 @@ import { FiCheck, FiX, FiMapPin, FiClock } from 'react-icons/fi';
 import api from '../../../../services/api';
 import { toastManager } from '../../../../utils/toastManager';
 import { formatRentalReturn } from '../../../../utils/rentalReturn';
+import {
+  getBookingItems,
+  getBookingPrimaryTitle,
+  getBookingQuantityLabel,
+  getBookingDurationLabel
+} from '../../../../utils/bookingDisplay';
 
 const IncomingBookingPopup = () => {
   const [incomingData, setIncomingData] = useState(null);
@@ -95,6 +101,10 @@ const IncomingBookingPopup = () => {
   // Extract relevant details
   const details = incomingData.data || {};
   const bookingId = incomingData.relatedId;
+  const orderedItems = getBookingItems(details);
+  const primaryTitle = getBookingPrimaryTitle(details);
+  const quantityLabel = getBookingQuantityLabel(details);
+  const durationLabel = getBookingDurationLabel(details);
 
   return (
     <AnimatePresence>
@@ -142,7 +152,30 @@ const IncomingBookingPopup = () => {
               </div>
               
               <div className="pt-3 border-t border-gray-100 mt-2">
-                <p className="text-gray-700 font-semibold mb-1">{details.serviceName || 'Machinery Service'}</p>
+                <p className="text-gray-700 font-semibold mb-1">{primaryTitle}</p>
+                {orderedItems.length > 0 && (
+                  <div className="space-y-0.5 mb-1.5">
+                    {orderedItems.map((item, idx) => (
+                      <p key={idx} className="text-xs text-gray-600 font-medium">
+                        • {item.quantity > 1 ? `${item.quantity} × ` : ''}{item.title}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {(quantityLabel || durationLabel) && (
+                  <div className="flex flex-wrap gap-1.5 mb-1.5">
+                    {quantityLabel && (
+                      <span className="text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded">
+                        Qty: {quantityLabel}
+                      </span>
+                    )}
+                    {durationLabel && (
+                      <span className="text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded">
+                        {durationLabel}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <p className="text-xs text-gray-500 font-medium flex items-center gap-1">
                   <FiClock className="text-gray-400" />
                   {details.scheduledDate} {details.scheduledTime ? `at ${details.scheduledTime}` : ''}

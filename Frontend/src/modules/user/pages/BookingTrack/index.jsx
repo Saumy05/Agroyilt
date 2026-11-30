@@ -179,23 +179,25 @@ const BookingTrack = () => {
         if (fallbackRes.data?.success && fallbackRes.data?.data) {
           const b = fallbackRes.data.data;
           const w = b.workerId || {};
+          const v = (b.vendorId && typeof b.vendorId === 'object') ? b.vendorId : null;
           const singleWorker = {
             assignmentId: b._id,
             bookingId: b._id,
             bookingNumber: b.bookingNumber || requestRef(b.parentRequestId || b._id),
-            workerId: w._id || b.workerId,
-            workerName: w.name || 'Assigned Worker',
-            workerPhone: w.phone || '',
-            profilePhoto: w.profilePhoto || null,
+            workerId: w._id || v?._id || b.workerId || b.vendorId,
+            workerName: w.name || v?.businessName || v?.name || (b.vendorId ? 'Service Operator' : 'Assigned Worker'),
+            workerPhone: w.phone || v?.phone || '',
+            profilePhoto: w.profilePhoto || v?.profilePhoto || null,
             skills: w.skills || [],
-            rating: w.rating || 5.0,
+            rating: w.rating || v?.rating || 5.0,
             agreedRate: b.agreedRate || b.finalAmount || 0,
             rateUnit: b.rateUnit || 'daily',
-            journeyStatus: (b.status || '').toUpperCase() === 'JOURNEY_STARTED' ? 'JOURNEY_STARTED' :
-              (b.status === 'in_progress' ? 'IN_PROGRESS' : (b.status === 'completed' ? 'COMPLETED' : 'NOT_STARTED')),
+            journeyStatus: (b.status || '').toUpperCase() === 'JOURNEY_STARTED'
+              ? (b.arrivedAt ? 'ARRIVED' : 'JOURNEY_STARTED')
+              : (['visited', 'arrived'].includes((b.status || '').toLowerCase()) ? 'ARRIVED' : (b.status === 'in_progress' ? 'IN_PROGRESS' : (b.status === 'completed' ? 'COMPLETED' : 'NOT_STARTED'))),
             currentLocation: b.liveLocation?.lat ? { lat: b.liveLocation.lat, lng: b.liveLocation.lng, heading: b.liveLocation.heading || 0 } : null,
             lastLocationAt: b.liveLocation?.updatedAt || null,
-            visitOtp: b.visitOtp || null
+            visitOtp: b.visitOtp || b.driver_start_otp || null
           };
 
           setTrackingData({
@@ -1455,16 +1457,18 @@ const BookingTrack = () => {
                             </span>
                           </div>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleRegenerateVisitOtp(worker.assignmentId || worker.bookingId)}
-                          disabled={regeneratingVisitOtpId === (worker.assignmentId || worker.bookingId)}
-                          className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-1.5"
-                          title="Generate a fresh OTP code"
-                        >
-                          <FiRefreshCw className={`w-3.5 h-3.5 ${regeneratingVisitOtpId === (worker.assignmentId || worker.bookingId) ? 'animate-spin' : ''}`} />
-                          <span>{worker.visitOtpStatus === 'LOCKED' ? 'Unlock & Re-issue' : 'New Code'}</span>
-                        </button>
+                        {trackingData?.assignmentType !== 'VENDOR_SERVICE' && (
+                          <button
+                            type="button"
+                            onClick={() => handleRegenerateVisitOtp(worker.assignmentId || worker.bookingId)}
+                            disabled={regeneratingVisitOtpId === (worker.assignmentId || worker.bookingId)}
+                            className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-1.5"
+                            title="Generate a fresh OTP code"
+                          >
+                            <FiRefreshCw className={`w-3.5 h-3.5 ${regeneratingVisitOtpId === (worker.assignmentId || worker.bookingId) ? 'animate-spin' : ''}`} />
+                            <span>{worker.visitOtpStatus === 'LOCKED' ? 'Unlock & Re-issue' : 'New Code'}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

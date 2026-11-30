@@ -15,7 +15,7 @@ const WorkerBookingRequest = require('../../models/WorkerBookingRequest');
 const { validationResult } = require('express-validator');
 const { BOOKING_STATUS, PAYMENT_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
-const { dispatchVendorRequest } = require('../../services/bookingSettlementService');
+const { dispatchVendorRequest, buildVendorBookingAlertPayload } = require('../../services/bookingSettlementService');
 const { getPlatformFeePercentage, computePlatformFee } = require('../../utils/vendorPayout');
 const { sendNotificationToUser, sendNotificationToVendor, sendNotificationToWorker } = require('../../services/firebaseAdmin');
 const { sendNewBookingNotification } = require('../../services/firebaseNotificationService');
@@ -371,7 +371,7 @@ const createBooking = async (req, res) => {
           item.quantity = 1;
           if (item.card) item.card.quantity = 1;
 
-          if (itemTitle === service.title && !mainItemHandled) {
+          if ((itemTitle === service.title || (equipmentObj && itemTitle === equipmentObj.name)) && !mainItemHandled) {
             // Update main machine price with calculated agri price
             if (item.card) item.card.price = mainAgriPrice;
             else item.price = mainAgriPrice;
@@ -877,11 +877,14 @@ const createBooking = async (req, res) => {
       brandIcon = formattedBookedItems[0].brandIcon || null;
     }
 
-    // Snapshot the admin-set mode (machine's category first, else the service's category)
+    // Snapshot the admin-set mode (machine's category, machine's listingType, else the service's category)
     let bookingFulfillmentMode = category?.fulfillmentMode || 'service';
     if (equipmentObj?.categoryId) {
       const equipCategory = await Category.findById(equipmentObj.categoryId).select('fulfillmentMode').lean();
       if (equipCategory?.fulfillmentMode) bookingFulfillmentMode = equipCategory.fulfillmentMode;
+    }
+    if (equipmentObj?.listingType === 'rental') {
+      bookingFulfillmentMode = 'rental';
     }
 
     // Day-based RENTAL: every day is 24 hours from pickup, so the return time is worked out here and never taken from the client.
@@ -1517,9 +1520,9 @@ const getBookingById = async (req, res) => {
       .select('+visitOtp +paymentOtp +driver_start_otp +driver_end_otp +start_kilometer_photo +end_kilometer_photo') // Include secure OTPs and trip photos
       .populate('userId', 'name phone email')
       .populate('vendorId', 'name businessName phone email address profilePhoto')
-      .populate('equipmentId', 'name modelNumber year description images pricing listingType pickupLocation address')
+      .populate('equipmentId', 'name modelNumber year description images pricing listingType pickupLocation address totalUnits')
       .populate('serviceId', 'title description iconUrl images')
-      .populate('categoryId', 'title slug requiresDriver fulfillmentMode')
+      .populate('categoryId', 'title slug trackingType requiresDriver fulfillmentMode rentByUnit unitLabel')
       .populate('workerId', 'name phone rating totalJobs location profilePhoto');
 
     if (!booking) {
@@ -2978,42 +2981,24 @@ const reselectVendor = async (req, res) => {
       expiresAt: new Date(Date.now() + 15 * 60 * 1000)
     });
 
+    const [reselectCategory, reselectEquipment] = await Promise.all([
+      booking.categoryId ? Category.findById(booking.categoryId).select('unitLabel').lean() : null,
+      booking.equipmentId ? VendorEquipment.findById(booking.equipmentId).select('name').lean() : null
+    ]);
+    const reselectUnitLabel = reselectCategory?.unitLabel || null;
+    const reselectEquipmentName = reselectEquipment?.name || null;
+
     // Notify new vendor via Socket.io
     const io = req.app.get('io');
     if (io) {
-      const bookingData = {
-        bookingId: booking._id,
-        bookingNumber: booking.bookingNumber,
-        serviceName: booking.serviceName || 'Equipment Booking',
+      const bookingData = buildVendorBookingAlertPayload(booking, {
+        serviceTitle: booking.serviceName || reselectEquipmentName || 'Equipment Booking',
         customerName: req.user.name,
         customerPhone: req.user.phone,
-        scheduledDate: booking.scheduledDate,
-        scheduledTime: booking.scheduledTime,
-        timeSlot: booking.timeSlot,
-        price: booking.finalAmount,
-        finalAmount: booking.finalAmount,
-        basePrice: booking.basePrice,
-        tax: booking.tax,
-        gstPercentage: booking.gstPercentage,
-        visitingCharges: booking.visitingCharges,
-        travelCharge: booking.travelCharge || 0,
-        platformFee: booking.platformFee || 0,
-        paymentMethod: booking.paymentMethod,
-        paymentStatus: booking.paymentStatus,
-        advancePaid: getAdvancePaid(booking),
-        equipmentId: booking.equipmentId,
-        serviceCategory: booking.serviceCategory,
-        address: booking.address,
         distance: vendorDist,
-        rental_type: booking.rental_type || '',
-        estimatedDuration: booking.estimatedDuration || '',
-        landSize: booking.landSize || '',
-        estimatedKm: booking.distanceTrip?.estimatedKm || '',
-        estimatedFare: booking.distanceTrip?.estimatedFare || '',
-        selectedImplements: booking.selectedImplements || [],
-        playSound: true,
-        message: `New booking request from ${req.user.name}!`
-      };
+        unitLabel: reselectUnitLabel,
+        equipmentName: reselectEquipmentName
+      });
 
       const room = `vendor_${vendorId.toString()}`;
       io.to(room).emit('new_booking_request', bookingData);
@@ -3038,13 +3023,18 @@ const reselectVendor = async (req, res) => {
           {
             bookingId: booking._id,
             bookingNumber: booking.bookingNumber,
-            serviceName: booking.serviceName || 'Machinery Booking',
+            serviceName: booking.serviceName || reselectEquipmentName || 'Machinery Booking',
+            serviceCategory: booking.serviceCategory || 'Category',
             location: `${booking.address?.city || ''}, ${booking.address?.state || ''}`.trim(),
             customerName: req.user.name,
             scheduledDate: booking.scheduledDate,
             scheduledTime: booking.scheduledTime,
             price: booking.finalAmount,
-            distance: vendorDist
+            distance: vendorDist,
+            unitsBooked: booking.unitsBooked ?? null,
+            unitLabel: reselectUnitLabel,
+            rental_type: booking.rental_type || '',
+            estimatedDuration: booking.estimatedDuration ?? ''
           }
         );
         reselectPushSent = true;
@@ -3058,20 +3048,24 @@ const reselectVendor = async (req, res) => {
       vendorId: vendorId,
       type: 'booking_request',
       title: 'New Booking Request',
-      message: `New booking request for ${booking.serviceName || 'Machinery'} from ${req.user.name}`,
+      message: `New booking request for ${booking.serviceName || reselectEquipmentName || 'Machinery'}${booking.unitsBooked > 0 ? ` (${booking.unitsBooked} ${reselectUnitLabel || 'pcs'})` : ''} from ${req.user.name}`,
       relatedId: booking._id,
       relatedType: 'booking',
       priority: 'high',
       skipPush: reselectPushSent,
       data: {
         bookingId: booking._id,
-        serviceName: booking.serviceName || 'Machinery Booking',
+        serviceName: booking.serviceName || reselectEquipmentName || 'Machinery Booking',
         customerName: req.user.name,
         scheduledDate: booking.scheduledDate,
         scheduledTime: booking.scheduledTime,
         location: booking.address,
         price: booking.finalAmount,
-        distance: vendorDist
+        distance: vendorDist,
+        unitsBooked: booking.unitsBooked ?? null,
+        unitLabel: reselectUnitLabel,
+        rental_type: booking.rental_type || '',
+        estimatedDuration: booking.estimatedDuration ?? ''
       },
       pushData: {
         type: 'new_booking',

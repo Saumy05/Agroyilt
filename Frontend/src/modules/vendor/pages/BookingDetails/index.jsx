@@ -46,7 +46,7 @@ import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../../../utils/fo
 import authStorage from '../../../../utils/authStorage';
 import { isDayRental, formatRentalReturn } from '../../../../utils/rentalReturn';
 import { configService } from '../../../../services/configService'; // For commission %
-import { getPaymentState, getActualTimeRange } from '../../../../utils/bookingDisplay';
+import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
 
 
 const getScheduledDateTime = (b) => {
@@ -288,8 +288,25 @@ export default function BookingDetails() {
       const res = await getBookingById(id);
       const apiData = res.data || res;
       if (apiData) {
-        setBooking(prev => ({ ...prev, ...apiData }));
+        const a = apiData.address;
+        const nextAddress = !a
+          ? 'Address not available'
+          : (typeof a === 'string' ? a : `${a.addressLine2 ? a.addressLine2 + ', ' : ''}${a.addressLine1 || ''}, ${a.city || ''}`);
+        setBooking(prev => ({
+          ...prev,
+          ...apiData,
+          user: apiData.userId || apiData.user || prev?.user || { name: apiData.customerName || 'Farmer', phone: apiData.customerPhone || 'Hidden' },
+          customerName: apiData.userId?.name || apiData.customerName || prev?.customerName || 'Farmer',
+          customerPhone: apiData.userId?.phone || apiData.customerPhone || prev?.customerPhone || 'Hidden',
+          location: {
+            ...(prev?.location || {}),
+            address: nextAddress,
+            lat: apiData.address?.lat || 0,
+            lng: apiData.address?.lng || 0
+          }
+        }));
       }
+      window.dispatchEvent(new Event('vendorJobsUpdated'));
     } catch (e) {
       console.warn('Failed to refresh booking:', e);
     }
@@ -578,9 +595,7 @@ export default function BookingDetails() {
       setActionLoading(true);
       await acceptBooking(id);
       toastManager.success('Booking accepted successfully!');
-      // Reload booking
-      const res = await getBookingById(id);
-      if (res.success) setBooking(res.data);
+      await refreshBooking();
     } catch (err) {
       toastManager.error('Failed to accept booking');
     } finally {
@@ -610,19 +625,22 @@ export default function BookingDetails() {
 
   const handleStartJourney = async () => {
     const executeStart = async () => {
-      // If self-job or worker assigned, call the start API first
-      if (booking.assignedTo?.name === 'You (Self)' || booking.workerId) {
+      const statusLower = String(booking?.status || '').toLowerCase();
+      // For any vendor service booking (including machinery/agri), transition confirmed -> journey_started
+      // and generate the single arrival/start OTP before opening the map.
+      if (!isRental && !booking.workerId && ['confirmed', 'accepted', 'assigned'].includes(statusLower)) {
         try {
           setLoading(true);
           await startSelfJob(id);
-          toastManager.success('Journey Started');
-          // Refresh to update status
+          toastManager.success('Journey Started! Arrival OTP sent to farmer.');
           const response = await getBookingById(id);
           const apiData = response.data || response;
-          setBooking(prev => ({ ...prev, status: apiData.status }));
+          if (apiData) {
+            setBooking(prev => ({ ...prev, ...apiData }));
+          }
         } catch (error) {
-          console.error('Error starting self journey:', error);
-          toastManager.error('Failed to start journey');
+          console.error('Error starting journey:', error);
+          toastManager.error(error?.response?.data?.message || 'Failed to start journey');
           return;
         } finally {
           setLoading(false);
@@ -649,12 +667,7 @@ export default function BookingDetails() {
   };
 
   // ──────── IS RENTAL DETECTION ────────
-  const isRental = Boolean(
-    booking?.fulfillmentMode === 'rental' ||
-    booking?.categoryId?.fulfillmentMode === 'rental' ||
-    booking?.equipmentId?.listingType === 'rental' ||
-    (booking?.rental_type && (booking?.requiresDriver === false || booking?.categoryId?.requiresDriver === false))
-  );
+  const isRental = isRentalBooking(booking);
 
   // ──────── TRIP FLOW HANDLERS (New - agriculture feature) ────────
   const openTripModal = (mode) => {
@@ -701,8 +714,10 @@ export default function BookingDetails() {
       }
       setIsTripModalOpen(false);
       await refreshBooking();
+      return true;
     } catch (err) {
       toastManager.error(err?.response?.data?.message || err?.message || 'Failed to submit trip details');
+      return false;
     }
   };
   // ──────────────────────────────────────────────────────────────
@@ -801,8 +816,14 @@ export default function BookingDetails() {
     )
   );
 
+  const isMachineryService = !isRental && !!(
+    isAgriBooking ||
+    booking?.rental_type ||
+    booking?.equipmentId
+  );
+
   const hasLiveTimer = !isRental && !['requested', 'pending', 'searching', 'rejected', 'cancelled'].includes(booking?.status?.toLowerCase()) &&
-    !!(booking?.serviceTimer || booking?.equipmentId || booking?.rental_type || ['visited', 'in_progress', 'completed'].includes(booking?.status?.toLowerCase()));
+    isTimerServiceBooking(booking);
 
   const gstPercentageRate = booking?.gstPercentage !== undefined && booking?.gstPercentage !== null
     ? (Number(booking.gstPercentage) / 100)
@@ -1105,30 +1126,42 @@ export default function BookingDetails() {
         })()}
 
         {/* Additional Booked Items / Implements (if multiple) */}
-        {((booking.items && booking.items.length > 1) || (booking.selectedImplements && booking.selectedImplements.length > 0)) && (
-          <div className="bg-white rounded-xl p-3.5 shadow-sm border border-gray-100/90 space-y-2">
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Additional Items & Implements</p>
-            {booking.selectedImplements?.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {booking.selectedImplements.map((imp, idx) => (
-                  <span key={idx} className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60 px-2 py-0.5 rounded-md">
-                    + {imp.name || imp.title || imp}
+        {(() => {
+          const selectedImplTitles = new Set(
+            (booking.selectedImplements || []).map((imp) => String(imp?.name || imp?.title || imp || '').trim().toLowerCase()).filter(Boolean)
+          );
+          const extraItems = (booking.items?.slice(1) || []).filter((item) => {
+            const title = String(item.card?.title || item.title || '').trim().toLowerCase();
+            const itemPrice = (Number(item.card?.price ?? item.price) || 0) * (Number(item.quantity) || 1);
+            // Skip duplicate implement lines already shown in selectedImplements when included at ₹0
+            return !(selectedImplTitles.has(title) && itemPrice === 0);
+          });
+          if (extraItems.length === 0 && !(booking.selectedImplements?.length > 0)) return null;
+          return (
+            <div className="bg-white rounded-xl p-3.5 shadow-sm border border-gray-100/90 space-y-2">
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Additional Items & Implements</p>
+              {booking.selectedImplements?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {booking.selectedImplements.map((imp, idx) => (
+                    <span key={idx} className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60 px-2 py-0.5 rounded-md">
+                      + {imp.name || imp.title || imp}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {extraItems.map((item, index) => (
+                <div key={index} className="flex justify-between items-center text-xs py-1 border-t border-gray-100">
+                  <span className="text-gray-700 font-medium">
+                    {item.quantity ? `${item.quantity}x ` : ''}{item.card?.title || item.title || 'Additional Item'}
                   </span>
-                ))}
-              </div>
-            )}
-            {booking.items?.slice(1).map((item, index) => (
-              <div key={index} className="flex justify-between items-center text-xs py-1 border-t border-gray-100">
-                <span className="text-gray-700 font-medium">
-                  {item.quantity ? `${item.quantity}x ` : ''}{item.card?.title || 'Additional Item'}
-                </span>
-                <span className="font-bold text-gray-900">
-                  ₹{((item.card?.price || 0) * (item.quantity || 1)).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+                  <span className="font-bold text-gray-900">
+                    ₹{((Number(item.card?.price ?? item.price) || 0) * (Number(item.quantity) || 1)).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Payment Invoice Card - Clean Compact Style */}
         <div className="bg-white rounded-xl overflow-hidden shadow-sm border border-gray-100/90 mb-2.5">
@@ -1244,7 +1277,7 @@ export default function BookingDetails() {
                 {/* Service Subtotal */}
                 <div className="flex justify-between font-bold text-gray-800 pt-1">
                   <span>Total Service</span>
-                  <span>₹{(bill ? (originalBase + extraServiceBase + originalGST + extraServiceGST) : (originalBase - (booking.discount || 0) + (booking?.tax !== undefined && booking?.tax !== null ? Number(booking.tax) : originalGST))).toFixed(2)}</span>
+                  <span>₹{(bill ? (Math.max(0, originalBase - (booking.discount || 0) + extraServiceBase) + originalGST + extraServiceGST) : (Math.max(0, originalBase - (booking.discount || 0)) + (booking?.tax !== undefined && booking?.tax !== null ? Number(booking.tax) : originalGST))).toFixed(2)}</span>
                 </div>
               </div>
             </div>
@@ -1885,93 +1918,106 @@ export default function BookingDetails() {
           </div>
         )}
 
-        {/* Action Button for non-timer services */}
-        {!isRental && !hasLiveTimer && !['cancelled', 'rejected'].includes(booking?.status?.toLowerCase()) && (
-          <div className="space-y-2 mb-3">
-            {['confirmed', 'accepted', 'assigned', 'visited'].includes(booking?.status?.toLowerCase()) && (
+        {/* Service Journey / Arrival / Completion Buttons (All non-rental vendor services, including Tractor/Machinery) */}
+        {!isRental && !booking?.workerId && !['cancelled', 'rejected'].includes(booking?.status?.toLowerCase()) && (
+          <div className="space-y-2.5 pt-1 mb-3">
+            {['confirmed', 'accepted', 'assigned'].includes(booking?.status?.toLowerCase()) && (
+              <button
+                onClick={handleStartJourney}
+                disabled={loading}
+                className="w-full py-3.5 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg cursor-pointer disabled:opacity-50"
+                style={{
+                  background: 'linear-gradient(135deg, #10B981, #059669)',
+                  boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
+                }}
+              >
+                <FiNavigation className="w-4 h-4" />
+                <span>Start Journey to Farmer</span>
+              </button>
+            )}
+
+            {booking?.status?.toLowerCase() === 'journey_started' && (
+              <div className="space-y-2">
+                <button
+                  onClick={async () => {
+                    try {
+                      await vendorReached(id);
+                      toastManager.success('Farmer notified that you have reached!');
+                    } catch (err) {
+                      console.error('Failed to notify reached:', err);
+                    }
+                    if (isMachineryService) {
+                      openTripModal('start');
+                    } else {
+                      setIsVisitModalOpen(true);
+                    }
+                  }}
+                  className="w-full py-3.5 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg cursor-pointer"
+                  style={{
+                    background: 'linear-gradient(135deg, #3B82F6, #2563EB)',
+                    boxShadow: '0 4px 12px rgba(59, 130, 246, 0.35)',
+                  }}
+                >
+                  <FiMapPin className="w-4 h-4" />
+                  <span>{isMachineryService ? 'Reached — Verify OTP & Start Work' : "Arrived at Farmer's Site"}</span>
+                </button>
+
+                <button
+                  onClick={() => navigate(`/vendor/booking/${booking.id || id}/map`)}
+                  className="w-full py-2.5 rounded-xl font-bold text-xs text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                >
+                  <FiNavigation className="w-3.5 h-3.5" />
+                  <span>Open Navigation Map</span>
+                </button>
+              </div>
+            )}
+
+            {booking?.status?.toLowerCase() === 'visited' && isMachineryService && (
               <button
                 onClick={() => openTripModal('start')}
-                className="w-full py-3 rounded-xl font-bold text-xs text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm bg-emerald-700 hover:bg-emerald-800 cursor-pointer"
+                className="w-full py-3.5 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm bg-emerald-700 hover:bg-emerald-800 cursor-pointer"
               >
                 <FiTool className="w-4 h-4" />
                 <span>Start Service (Verify OTP)</span>
               </button>
             )}
 
-            {booking?.status?.toLowerCase() === 'in_progress' && (
+            {booking?.status?.toLowerCase() === 'in_progress' && isMachineryService && !hasLiveTimer && (
               <button
                 onClick={() => openTripModal('end')}
-                className="w-full py-3 rounded-xl font-bold text-xs text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm bg-teal-700 hover:bg-teal-800 cursor-pointer"
+                className="w-full py-3.5 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm bg-teal-700 hover:bg-teal-800 cursor-pointer"
               >
                 <FiCheckCircle className="w-4 h-4" />
                 <span>Complete Service & Bill</span>
               </button>
             )}
+
+            {!isMachineryService && ['visited', 'in_progress'].includes(booking?.status?.toLowerCase()) && (
+              <button
+                onClick={() => setIsWorkDoneModalOpen(true)}
+                className="w-full py-3.5 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg cursor-pointer"
+                style={{
+                  background: 'linear-gradient(135deg, #10B981, #059669)',
+                  boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
+                }}
+              >
+                <FiCheckCircle className="w-4 h-4" />
+                <span>Work Done</span>
+              </button>
+            )}
           </div>
         )}
-          {/* Self-Job Operational Buttons (Hidden for Agriculture to use new Trip Flow) */}
-          {booking.assignedTo?.name === 'You (Self)' && !booking.rental_type && booking.serviceCategory !== 'Agriculture' && (
-            <div className="space-y-3 pt-2 mb-3">
-              {(booking.status === 'confirmed' || booking.status === 'assigned') && (
-                <button
-                  onClick={handleStartJourney}
-                  className="w-full py-4 rounded-xl font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg"
-                  style={{
-                    background: 'linear-gradient(135deg, #10B981, #059669)',
-                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4)',
-                  }}
-                >
-                  <FiNavigation className="w-5 h-5" />
-                  Start Journey
-                </button>
-              )}
-
-              {booking.status === 'journey_started' && (
-                <button
-                  onClick={async () => {
-                    try {
-                      setIsVisitModalOpen(true);
-                      await vendorReached(id);
-                    } catch (err) {
-                      console.error('Failed to notify reached:', err);
-                    }
-                  }}
-                  className="w-full py-4 rounded-xl font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg"
-                  style={{
-                    background: 'linear-gradient(135deg, #3B82F6, #2563EB)',
-                    boxShadow: '0 4px 12px rgba(59, 130, 246, 0.4)',
-                  }}
-                >
-                  <FiMapPin className="w-5 h-5" />
-                  Arrived (Arrived at farmer's site)
-                </button>
-              )}
-
-              {(booking.status === 'visited' || booking.status === 'in_progress') && (
-                <button
-                  onClick={() => setIsWorkDoneModalOpen(true)}
-                  className="w-full py-4 rounded-xl font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg"
-                  style={{
-                    background: 'linear-gradient(135deg, #10B981, #059669)',
-                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4)',
-                  }}
-                >
-                  <FiCheckCircle className="w-5 h-5" />
-                  Work Done
-                </button>
-              )}
-            </div>
-          )}
 
         {/* ══════ LIVE AGRICULTURAL SERVICE TIMER (PLAY / PAUSE / BREAKDOWN) ══════ */}
-        {!isRental && !['requested', 'pending', 'searching', 'rejected', 'cancelled'].includes(booking?.status?.toLowerCase()) &&
-         (booking?.serviceTimer || booking?.equipmentId || booking?.rental_type || ['visited', 'in_progress', 'completed'].includes(booking?.status?.toLowerCase())) && (
+        {hasLiveTimer && (
           <div className="mb-4">
             <LiveServiceTimer
               booking={booking}
               role="vendor"
               onStatusChange={refreshBooking}
               onStartClick={() => openTripModal('start')}
+              onStartJourneyClick={handleStartJourney}
+              hideStartAction={booking?.status?.toLowerCase() !== 'in_progress'}
             />
           </div>
         )}
@@ -2108,9 +2154,9 @@ export default function BookingDetails() {
         onClose={() => setIsTripModalOpen(false)}
         mode={tripMode}
         rentalType={booking.rental_type}
-        requiresDriver={isRental ? false : booking.categoryId?.requiresDriver}
+        requiresDriver={!isRental}
         trackingType={isRental ? 'none' : booking.categoryId?.trackingType}
-        isMachinery={!isRental && !!(booking?.rental_type || ['equipment', 'machinery', 'tractor', 'agriculture'].some(cat => (booking?.serviceCategory || booking?.serviceType || '').toLowerCase().includes(cat)))}
+        isMachinery={isMachineryService}
         isRental={isRental}
         onSubmit={handleTripSubmit}
         booking={booking}

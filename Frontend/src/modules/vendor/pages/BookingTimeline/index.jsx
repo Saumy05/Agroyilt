@@ -9,6 +9,7 @@ import {
   getBookingById, 
   updateBookingStatus, 
   startSelfJob, 
+  vendorReached,
   verifySelfVisit, 
   completeSelfJob, 
   collectSelfCash, 
@@ -17,13 +18,16 @@ import {
   machineryStartWork,
   machineryCompleteWork
 } from '../../services/bookingService';
+import { getCurrentFix } from '../../hooks/useDistanceTracker';
 import { uploadToCloudinary } from '../../../../utils/cloudinaryUpload';
 import { CashCollectionModal, ConfirmDialog } from '../../components/common';
 import TripFlowModal from '../../components/common/TripFlowModal';
 import LiveServiceTimer from '../../../../components/common/LiveServiceTimer';
+import RentalTimer from '../../../../components/common/RentalTimer';
 import { WorkCompletionModal } from '../../../worker/components/common';
 import vendorWalletService from '../../../../services/vendorWalletService';
 import { toastManager } from '../../../../utils/toastManager';
+import { isRentalBooking, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
 
 // Kill orphaned GSAP ScrollTriggers before a page reload to prevent removeChild crash
 const safeReload = () => {
@@ -33,95 +37,6 @@ const safeReload = () => {
     }).catch(() => {});
   } catch (_) {}
   window.location.reload();
-};
-
-// Dynamic Countdown Timer & Alert for active machinery rentals
-const RentalTimer = ({ booking }) => {
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [isExpired, setIsExpired] = useState(false);
-
-  useEffect(() => {
-    if (!booking) return;
-    const isTimeBased = booking.rental_type === 'hourly' || booking.rental_type === 'daily' || booking.rental_type === 'monthly';
-    const isActive = booking.status?.toLowerCase() === 'in_progress';
-
-    if (!isTimeBased || !isActive || !booking.startedAt) return;
-
-    const startedTime = new Date(booking.startedAt).getTime();
-    const duration = booking.estimatedDuration || 1;
-    // Calculate total duration in milliseconds
-    const durationMs = booking.rental_type === 'hourly'
-      ? duration * 60 * 60 * 1000
-      : duration * 24 * 60 * 60 * 1000;
-
-    const targetMs = startedTime + durationMs;
-
-    const updateTimer = () => {
-      const remaining = targetMs - Date.now();
-      if (remaining <= 0) {
-        setTimeLeft(0);
-        setIsExpired(true);
-      } else {
-        setTimeLeft(remaining);
-        setIsExpired(false);
-      }
-    };
-
-    updateTimer();
-    const timer = setInterval(updateTimer, 1000);
-
-    return () => clearInterval(timer);
-  }, [booking]);
-
-  if (!booking) return null;
-  const isTimeBased = booking.rental_type === 'hourly' || booking.rental_type === 'daily' || booking.rental_type === 'monthly';
-  const isActive = booking.status?.toLowerCase() === 'in_progress';
-
-  if (!isTimeBased || !isActive || !booking.startedAt) return null;
-
-  // Format timeLeft in HH:MM:SS or Days Hours Mins
-  const formatTime = () => {
-    const totalSecs = Math.floor(timeLeft / 1000);
-    const secs = totalSecs % 60;
-    const totalMins = Math.floor(totalSecs / 60);
-    const mins = totalMins % 60;
-    const hours = Math.floor(totalMins / 60);
-
-    if (booking.rental_type === 'hourly') {
-      return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    } else {
-      const days = Math.floor(hours / 24);
-      const remainingHours = hours % 24;
-      if (days > 0) {
-        return `${days} Day(s) ${remainingHours} Hour(s) ${mins} Min(s)`;
-      }
-      return `${remainingHours} Hour(s) ${mins} Min(s) ${secs} Sec(s)`;
-    }
-  };
-
-  return (
-    <div className={`mb-6 p-4 rounded-2xl border flex items-center gap-3.5 shadow-sm transition-all duration-300 ${
-      isExpired
-        ? 'bg-red-50 border-red-200 text-red-700 animate-pulse'
-        : 'bg-green-50 border-green-100 text-green-700'
-    }`}>
-      <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-        isExpired ? 'bg-red-500 text-white' : 'bg-green-500 text-white'
-      }`}>
-        <FiClock className="w-5 h-5 animate-spin" style={{ animationDuration: isExpired ? '1.5s' : '8s' }} />
-      </div>
-      <div className="flex-1">
-        <h4 className="text-sm font-black uppercase tracking-wider mb-0.5">
-          {isExpired ? 'Rental Duration Expired!' : 'Rental Period Active'}
-        </h4>
-        <p className="text-xs font-semibold opacity-95">
-          {isExpired
-            ? 'Please collect the equipment from the farmer & verify OTP to end trip.'
-            : `Time Remaining: ${formatTime()}`}
-        </p>
-      </div>
-    </div>
-  );
 };
 
 const getScheduledDateTime = (b) => {
@@ -176,12 +91,7 @@ const BookingTimeline = () => {
   const [isTripModalOpen, setIsTripModalOpen] = useState(false);
   const [tripModalMode, setTripModalMode] = useState('start');
 
-  const isRental = booking ? Boolean(
-    booking.fulfillmentMode === 'rental' ||
-    booking.categoryId?.fulfillmentMode === 'rental' ||
-    booking.equipmentId?.listingType === 'rental' ||
-    (booking.rental_type && (booking.requiresDriver === false || booking.categoryId?.requiresDriver === false))
-  ) : false;
+  const isRental = isRentalBooking(booking);
 
   const isAgriBooking = booking ? (
     !isRental && (
@@ -265,12 +175,7 @@ const BookingTimeline = () => {
           return;
         }
 
-        const isBookingRental = Boolean(
-          apiData.fulfillmentMode === 'rental' ||
-          apiData.categoryId?.fulfillmentMode === 'rental' ||
-          apiData.equipmentId?.listingType === 'rental' ||
-          (apiData.rental_type && (apiData.requiresDriver === false || apiData.categoryId?.requiresDriver === false))
-        );
+        const isBookingRental = isRentalBooking(apiData);
 
         let stage = 2;
         if (isBookingRental) {
@@ -293,18 +198,13 @@ const BookingTimeline = () => {
             'confirmed': 2,
             'assigned': 3,
             'journey_started': 4,
-            'visited': 6,
+            'visited': 5,
             'in_progress': 6.5,
             'work_done': 7,
             'completed': 8,
           };
           const isSettled = apiData.finalSettlementStatus === 'DONE';
           stage = statusMap[apiData.status] || 2;
-          
-          // Redirect logic for standalone: skip to stage 6 if status is confirmed/accepted
-          if (!requiresDriver && (apiData.status === 'confirmed' || apiData.status === 'accepted')) {
-            stage = 6;
-          }
 
           if (apiData.status === 'completed') {
             // A refunded booking needs no settlement — jump straight to done
@@ -497,7 +397,8 @@ const BookingTimeline = () => {
           await machineryStartWork(id, otp, photoUrl);
           toastManager.success('📦 Equipment Handed Over! Rental period is now active.');
         } else if (isAgriBooking) {
-          await machineryStartWork(id, otp, photoUrl);
+          const startLocation = booking?.rental_type === 'distance_based' ? await getCurrentFix() : null;
+          await machineryStartWork(id, otp, photoUrl, startLocation);
           toastManager.success('🚜 Trip Started! OTP verified, work has begun.');
         } else {
           await startTrip(id, photoUrl, otp);
@@ -519,9 +420,11 @@ const BookingTimeline = () => {
       setIsTripModalOpen(false);
       // Delay reload to let UI catch up
       setTimeout(() => safeReload(), 1000);
+      return true;
     } catch (e) {
       console.error('Trip Submit Error:', e);
       toastManager.error(e?.response?.data?.message || e?.message || 'Failed to capture trip status');
+      return false;
     } finally {
       setActionLoading(false);
     }
@@ -686,35 +589,61 @@ const BookingTimeline = () => {
     },
     {
       id: 5,
-      title: isAgriBooking ? 'Arrived at Field' : 'Visited Site',
+      title: isAgriBooking ? 'Reached & Verify Start OTP' : 'Visited Site',
       icon: FiMapPin,
-      action: (currentStage === 4) ? () => setIsVisitModalOpen(true) : null,
-      description: isAgriBooking ? `${serviceLabel} reached farmer field` : 'Arrived at location',
+      isCompleted: ['visited', 'in_progress', 'work_done', 'completed'].includes(booking?.status?.toLowerCase()) && !(isAgriBooking && booking?.status?.toLowerCase() === 'visited'),
+      action: (() => {
+        const s = booking?.status?.toLowerCase();
+        if (isAgriBooking) {
+          if (s === 'journey_started') {
+            return async () => {
+              try {
+                await vendorReached(id);
+                toastManager.success('Farmer notified that you reached!');
+              } catch (err) {
+                console.error('Failed to notify reached:', err);
+              }
+              setTripModalMode('start');
+              setIsTripModalOpen(true);
+            };
+          }
+          if (s === 'visited') {
+            return () => {
+              setTripModalMode('start');
+              setIsTripModalOpen(true);
+            };
+          }
+          return null;
+        }
+        return (currentStage === 4) ? async () => {
+          try {
+            await vendorReached(id);
+          } catch (err) {
+            console.error('Failed to notify reached:', err);
+          }
+          setIsVisitModalOpen(true);
+        } : null;
+      })(),
+      description: isAgriBooking
+        ? (isTimerServiceBooking(booking)
+            ? `Mark ${serviceLabel.toLowerCase()} reached at field, verify farmer's OTP & start live timer`
+            : `Mark ${serviceLabel.toLowerCase()} reached at field, verify farmer's OTP & begin work`)
+        : 'Arrived at location',
     },
     {
       id: 6,
-      title: isAgriBooking 
-        ? 'Start Field Service & Timer' 
+      title: isAgriBooking
+        ? (isTimerServiceBooking(booking) ? 'Field Service Active' : 'Field Work Active')
         : 'Work Done',
       icon: FiTool,
+      isCompleted: ['work_done', 'completed'].includes(booking?.status?.toLowerCase()),
       action: (() => {
           if (['completed', 'work_done', 'in_progress'].includes(booking?.status?.toLowerCase())) return null;
-
-          if (requiresDriver === false && isAgriBooking) {
-              if (['confirmed', 'accepted', 'visited', 'assigned'].includes(booking?.status?.toLowerCase())) {
-                  return () => { setTripModalMode('start'); setIsTripModalOpen(true); };
-              }
-          } else if (isAgriBooking) {
-              if (booking?.status === 'visited') {
-                  return () => { setTripModalMode('start'); setIsTripModalOpen(true); };
-              }
-          } else {
-              if (currentStage === 5) return () => setIsWorkDoneModalOpen(true);
-          }
+          if (!isAgriBooking && currentStage === 5) return () => setIsWorkDoneModalOpen(true);
           return null;
       })(),
-      description: isAgriBooking 
-        ? 'Verify Start OTP with farmer & start live minute-tracking timer' 
+      description: isAgriBooking
+        ? 'Work in progress at farmer field'
         : 'Service work in progress',
     },
     {
@@ -729,8 +658,8 @@ const BookingTimeline = () => {
           }
           return null;
       })(),
-      description: isAgriBooking 
-        ? 'Finish work & generate active-minute bill' 
+      description: isAgriBooking
+        ? (isTimerServiceBooking(booking) ? 'Finish work & generate active-minute bill' : 'Finish field work & generate bill')
         : 'Complete the service work',
     },
     {
@@ -777,12 +706,15 @@ const BookingTimeline = () => {
   const timelineStages = baseStages.filter(stage => {
     if (isRental) return true;
 
-    // Standalone: Hide Assigned (3), Journey (4), and Visited (5)
-    if (!requiresDriver && [3, 4, 5].includes(stage.id)) return false;
-    
+    // Hide Assign Operator when category does not use worker assignment
+    if (!requiresDriver && stage.id === 3) return false;
+
+    // For agricultural/machinery service, Stage 5 already starts work with the single OTP
+    if (isAgriBooking && stage.id === 6) return false;
+
     // Hide stage 6.5 (End Trip / Collect Equipment) if not an agriculture booking
     if (stage.id === 6.5 && !isAgriBooking) return false;
-    
+
     return true;
   });
 
@@ -879,10 +811,10 @@ const BookingTimeline = () => {
           isRental ? (
             booking?.status === 'in_progress' ? (
               <div className="mb-6">
-                <RentalTimer booking={booking} />
+                <RentalTimer booking={booking} role="vendor" />
               </div>
             ) : null
-          ) : (booking?.serviceTimer || booking?.equipmentId || booking?.rental_type || ['visited', 'in_progress', 'completed'].includes(booking?.status) || isAgriBooking) ? (
+          ) : isTimerServiceBooking(booking) ? (
             <div className="mb-6">
               <LiveServiceTimer
                 booking={booking}
@@ -890,10 +822,19 @@ const BookingTimeline = () => {
                 onStatusChange={() => {
                   window.location.reload();
                 }}
-                onStartClick={() => {
+                onStartClick={async () => {
+                  if (booking?.status?.toLowerCase() === 'journey_started') {
+                    try {
+                      await vendorReached(id);
+                      toastManager.success('Farmer notified that you reached!');
+                    } catch (err) {
+                      console.error('Failed to notify reached:', err);
+                    }
+                  }
                   setTripModalMode('start');
                   setIsTripModalOpen(true);
                 }}
+                onStartJourneyClick={handleStartSelfJob}
               />
             </div>
           ) : null
@@ -979,7 +920,7 @@ const BookingTimeline = () => {
                         >
                           {stage.id === 3 ? 'Assign Operator' :
                             stage.id === 4 ? (isAgriBooking ? (currentStage === 2 ? `Dispatch ${serviceLabel} Myself` : `Dispatch ${serviceLabel}`) : 'Start Journey') :
-                              stage.id === 5 ? (isAgriBooking ? 'Mark Reached Field' : 'Mark Arrived') :
+                              stage.id === 5 ? (isAgriBooking ? 'Reached & Verify Start OTP' : 'Mark Arrived') :
                                 stage.id === 6 ? (isAgriBooking ? 'Start Field Service' : 'Mark Workdone') :
                                   stage.id === 6.5 ? (isAgriBooking ? 'Complete Service & Bill' : 'Mark Workdone') :
                                     stage.id === 7 ? (
@@ -1061,8 +1002,8 @@ const BookingTimeline = () => {
         onSubmit={handleTripSubmit}
         rentalType={booking?.rental_type}
         isMachinery={isAgriBooking}
-        requiresDriver={isRental ? false : requiresDriver}
-        trackingType={isRental ? 'none' : (requiresDriver ? 'odometer' : 'condition')}
+        requiresDriver={!isRental}
+        trackingType={isRental ? 'none' : (booking?.categoryId?.trackingType || 'odometer')}
         isRental={isRental}
         booking={booking}
       />

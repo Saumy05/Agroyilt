@@ -9,6 +9,13 @@ import { vendorDashboardService } from '../../services/dashboardService';
 import { acceptBooking, rejectBooking, getBookings } from '../../services/bookingService';
 import { useSocket } from '../../../../context/SocketContext';
 import authStorage from '../../../../utils/authStorage';
+import {
+  getBookingItems,
+  getExtraImplements,
+  getBookingPrimaryTitle,
+  getBookingQuantityLabel,
+  getBookingDurationLabel
+} from '../../../../utils/bookingDisplay';
 
 // Timer Component — calculates remaining time from booking's actual createdAt
 const CountdownTimer = ({ totalSeconds = 300, startTime, onExpire }) => {
@@ -247,16 +254,63 @@ const BookingAlerts = () => {
               </div>
 
               <div className="p-4">
-                <div className="flex justify-between items-start mb-4">
-                  <div>
+                <div className="flex justify-between items-start mb-3">
+                  <div className="min-w-0 flex-1">
+                    {alert.serviceCategory && (
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-0.5">
+                        {alert.serviceCategory}
+                      </p>
+                    )}
                     <h3 className="text-lg font-bold text-gray-900 leading-tight mb-1">
-                      {alert.serviceId?.title || alert.serviceName || alert.serviceType || 'Service Request'}
+                      {getBookingPrimaryTitle(alert)}
                     </h3>
                     <p className="text-sm text-gray-500 font-medium">
                       {alert.userId?.name || alert.customerName || 'Farmer'}
                     </p>
                   </div>
                 </div>
+
+                {/* Ordered Items & Quantity / Duration */}
+                {(() => {
+                  const orderedItems = getBookingItems(alert);
+                  const extraImplements = getExtraImplements(alert, orderedItems);
+                  const quantityLabel = getBookingQuantityLabel(alert);
+                  const durationLabel = getBookingDurationLabel(alert);
+                  if (!orderedItems.length && !extraImplements.length && !quantityLabel && !durationLabel) return null;
+                  return (
+                    <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-2.5 mb-3 space-y-1.5">
+                      {(orderedItems.length > 0 || extraImplements.length > 0) && (
+                        <div className="space-y-0.5">
+                          {orderedItems.map((item, idx) => (
+                            <div key={idx} className="flex items-center justify-between text-xs text-gray-800 font-semibold">
+                              <span className="truncate">• {item.quantity > 1 ? `${item.quantity} × ` : ''}{item.title}</span>
+                              {item.price > 0 && <span className="text-emerald-800 shrink-0 ml-2">₹{item.price.toLocaleString('en-IN')}</span>}
+                            </div>
+                          ))}
+                          {extraImplements.map((implTitle, idx) => (
+                            <div key={`impl-${idx}`} className="text-xs text-gray-700 font-semibold truncate">
+                              • {implTitle}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {(quantityLabel || durationLabel) && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {quantityLabel && (
+                            <span className="text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-md">
+                              Quantity: {quantityLabel}
+                            </span>
+                          )}
+                          {durationLabel && (
+                            <span className="text-[11px] font-bold bg-white text-emerald-900 border border-emerald-200 px-2 py-0.5 rounded-md">
+                              Duration: {durationLabel}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Details Grid */}
                 <div className="grid grid-cols-2 gap-3 mb-6">

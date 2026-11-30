@@ -1,4 +1,4 @@
-﻿// BookingMap component for tracking vendor journey and arrival verification
+// BookingMap component for tracking vendor journey and arrival verification
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -6,8 +6,12 @@ import { GoogleMap, useJsApiLoader, DirectionsRenderer, OverlayView, PolylineF }
 import { GOOGLE_MAPS_LOADER_ID, GOOGLE_MAPS_LIBRARIES, getGoogleMapsLoaderLanguage } from '../../../../utils/googleMapsLoader';
 import { FiArrowLeft, FiNavigation, FiMapPin, FiCrosshair, FiPhone, FiClock, FiCheckCircle, FiX, FiMaximize, FiMinimize, FiWifiOff, FiAlertTriangle, FiRefreshCw } from 'react-icons/fi';
 import { FaMotorcycle } from 'react-icons/fa';
-import { getBookingById, verifySelfVisit } from '../../services/bookingService';
+import { getBookingById, vendorReached, machineryStartWork, startTrip } from '../../services/bookingService';
 import VisitVerificationModal from '../../components/common/VisitVerificationModal';
+import TripFlowModal from '../../components/common/TripFlowModal';
+import { getCurrentFix } from '../../hooks/useDistanceTracker';
+import { isRentalBooking } from '../../../../utils/bookingDisplay';
+import { uploadToCloudinary } from '../../../../utils/cloudinaryUpload';
 import vendorService from '../../../../services/vendorService';
 import { toastManager } from '../../../../utils/toastManager';
 import { useAppNotifications } from '../../../../hooks/useAppNotifications';
@@ -55,10 +59,49 @@ const BookingMap = () => {
   const [heading, setHeading] = useState(0);
   const [isFullScreen, setIsFullScreen] = useState(false); // Lifted state up
   const [isVisitModalOpen, setIsVisitModalOpen] = useState(false);
+  const [isTripModalOpen, setIsTripModalOpen] = useState(false);
   const [otpInput, setOtpInput] = useState(['', '', '', '']);
   const [actionLoading, setActionLoading] = useState(false);
   const [routeError, setRouteError] = useState(null);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+
+  const isRental = isRentalBooking(booking);
+  const isMachinery = !isRental && !!(
+    booking?.rental_type ||
+    booking?.equipmentId ||
+    booking?.isAgricultural ||
+    booking?.categoryId?.isAgricultural ||
+    /tractor|harvester|rotavator|tiller|cultivator|agriculture|agri|machinery|equipment|drone/i.test(
+      `${booking?.serviceCategory || ''} ${booking?.serviceName || ''} ${booking?.serviceType || ''}`
+    )
+  );
+
+  const handleMachineryStartSubmit = async (photoInput, otp) => {
+    try {
+      let photoUrl = photoInput || '';
+      if (photoInput instanceof File) {
+        photoUrl = await uploadToCloudinary(photoInput, 'trips');
+      }
+      if (isMachinery) {
+        const startLocation = booking?.rental_type === 'distance_based' ? await getCurrentFix() : null;
+        await machineryStartWork(id, otp, photoUrl, startLocation);
+        toastManager.success(
+          booking?.rental_type === 'distance_based'
+            ? '🚜 Trip Started! Distance meter is running.'
+            : '🚜 OTP Verified! Work & timer have begun.'
+        );
+      } else {
+        await startTrip(id, photoUrl, otp);
+        toastManager.success('🚜 OTP Verified! Work has started.');
+      }
+      setIsTripModalOpen(false);
+      navigate(`/vendor/booking/${id}`);
+      return true;
+    } catch (err) {
+      toastManager.error(err?.response?.data?.message || err?.message || 'Failed to verify OTP & start work');
+      return false;
+    }
+  };
 
   // Network Status Listener
   useEffect(() => {
@@ -775,7 +818,19 @@ const BookingMap = () => {
         <div className="flex gap-3">
           {booking?.status === 'journey_started' && (
             <button
-              onClick={() => setIsVisitModalOpen(true)}
+              onClick={async () => {
+                try {
+                  await vendorReached(id);
+                  toastManager.success('Customer notified that you reached');
+                } catch (err) {
+                  console.error('Failed to notify reached:', err);
+                }
+                if (isMachinery) {
+                  setIsTripModalOpen(true);
+                } else {
+                  setIsVisitModalOpen(true);
+                }
+              }}
               className="px-6 bg-orange-500 hover:bg-orange-600 text-white font-bold py-4 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-orange-500/30 transition-all active:scale-95"
             >
               <FiCheckCircle className="w-5 h-5" /> Reached
@@ -807,6 +862,20 @@ const BookingMap = () => {
         onClose={() => setIsVisitModalOpen(false)}
         bookingId={id}
         onSuccess={() => navigate(`/vendor/booking/${id}`)}
+      />
+
+      {/* Machinery Start OTP & Setup Photo Modal */}
+      <TripFlowModal
+        isOpen={isTripModalOpen}
+        onClose={() => setIsTripModalOpen(false)}
+        mode="start"
+        rentalType={booking?.rental_type}
+        requiresDriver={isRental ? false : true}
+        trackingType={isRental ? 'none' : booking?.categoryId?.trackingType}
+        isMachinery={isMachinery}
+        isRental={isRental}
+        onSubmit={handleMachineryStartSubmit}
+        booking={booking}
       />
     </div>
   );

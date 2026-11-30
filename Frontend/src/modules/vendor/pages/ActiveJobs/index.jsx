@@ -16,7 +16,12 @@ import BottomNav from '../../components/layout/BottomNav';
 import { getBookings } from '../../services/bookingService';
 import { ConfirmDialog } from '../../components/common';
 import { useVendorDashboard } from '../../../../context/VendorDashboardContext';
-import { getPaymentState, getActualTimeRange } from '../../../../utils/bookingDisplay';
+import {
+  getPaymentState,
+  getActualTimeRange,
+  getBookingPrimaryTitle,
+  getBookingOrderSummaryParts
+} from '../../../../utils/bookingDisplay';
 import { formatDateDDMMYYYY } from '../../../../utils/formatDate';
 import { formatRentalReturn } from '../../../../utils/rentalReturn';
 
@@ -160,23 +165,6 @@ const ActiveJobs = memo(() => {
       }
   }, []);
 
-  // Duration label helper
-  const getDurationLabel = useCallback((job) => {
-    if (job.rental_type === 'daily') {
-      return job.estimatedDuration ? `${job.estimatedDuration} Day${Number(job.estimatedDuration) > 1 ? 's' : ''}` : 'Daily';
-    }
-    if (job.rental_type === 'monthly') {
-      return '1 Month';
-    }
-    if (job.rental_type === 'land_based') {
-      return job.landSize ? `${job.landSize} Acres` : 'Land Based';
-    }
-    if (job.rental_type === 'hourly' || job.estimatedDuration) {
-      return `${job.estimatedDuration || 1} Hr${Number(job.estimatedDuration || 1) > 1 ? 's' : ''}`;
-    }
-    return null;
-  }, []);
-
   // Load and map jobs
   const loadJobs = useCallback(async () => {
     try {
@@ -190,7 +178,15 @@ const ActiveJobs = memo(() => {
         return {
           id: job._id || job.id,
           _raw: job,
-          serviceType: job.serviceId?.title || job.serviceType || 'Equipment Rental',
+          serviceType: getBookingPrimaryTitle(job),
+          serviceName: job.serviceName || job.serviceId?.title || job.equipmentId?.name || 'Equipment Rental',
+          serviceCategory: job.serviceCategory || job.categoryId?.title || null,
+          equipmentName: job.equipmentName || job.equipmentId?.name || null,
+          unitsBooked: job.unitsBooked ?? null,
+          unitLabel: job.unitLabel || job.categoryId?.unitLabel || null,
+          categoryId: job.categoryId || null,
+          bookedItems: job.bookedItems || [],
+          selectedImplements: job.selectedImplements || [],
           user: {
             name: job.userId?.name || job.customerName || 'Farmer',
           },
@@ -419,7 +415,7 @@ const ActiveJobs = memo(() => {
           <div className="space-y-2.5">
             {filteredJobs.map((job) => {
               const statusConfig = getStatusConfig(job.status);
-              const durationLabel = getDurationLabel(job);
+              const summaryParts = getBookingOrderSummaryParts(job);
               const payState = getPaymentState({ ...job._raw, ...job });
               const isPaid = payState.isPaid;
               const isCompleted = job.status?.toUpperCase() === 'COMPLETED';
@@ -498,10 +494,14 @@ const ActiveJobs = memo(() => {
                         </span>
                       </div>
 
-                      {durationLabel && (
-                        <span className="text-[11px] font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md flex-shrink-0">
-                          {durationLabel}
-                        </span>
+                      {summaryParts.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 shrink-0">
+                          {summaryParts.map((part, idx) => (
+                            <span key={idx} className="text-[11px] font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                              {part}
+                            </span>
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>

@@ -127,7 +127,7 @@ const adminForceEndAndBill = async (bookingId, { adminId = null, adminName = 'Ad
     { _id: bookingId, status: BOOKING_STATUS.IN_PROGRESS, 'serviceTimer.status': { $in: ['RUNNING', 'PAUSED', 'STOPPED'] } },
     { $set: { status: BOOKING_STATUS.WORK_DONE } },
     { new: true }
-  ).populate('serviceId');
+  ).populate('serviceId').populate('categoryId');
   if (!claimed) return null;
 
   claimed.driver_end_otp = null;

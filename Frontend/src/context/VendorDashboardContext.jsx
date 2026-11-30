@@ -161,7 +161,10 @@ export const VendorDashboardProvider = ({ children }) => {
       mergedMap.set(id, {
         ...b, // Spread first!
         id,
-        serviceType: b.serviceId?.title || 'Service Request',
+        serviceType: b.serviceId?.title || b.serviceName || b.equipmentId?.name || 'Service Request',
+        serviceName: b.serviceName || b.serviceId?.title || b.equipmentId?.name || 'Service Request',
+        equipmentName: b.equipmentName || b.equipmentId?.name || null,
+        unitLabel: b.unitLabel || b.categoryId?.unitLabel || null,
         customerName: b.userId?.name || 'Farmer',
         location: {
           address: b.address?.addressLine1 || 'Address not available',
@@ -251,8 +254,12 @@ export const VendorDashboardProvider = ({ children }) => {
 
     // Recent jobs with cache persist
     const recentJobsData = allBookings.slice(0, 5).map(booking => ({
+      ...booking,
       id: booking._id,
-      serviceType: booking.serviceId?.title || 'Service',
+      serviceType: booking.serviceId?.title || booking.serviceName || booking.equipmentId?.name || 'Service',
+      serviceName: booking.serviceName || booking.serviceId?.title || booking.equipmentId?.name || 'Service',
+      equipmentName: booking.equipmentName || booking.equipmentId?.name || null,
+      unitLabel: booking.unitLabel || booking.categoryId?.unitLabel || null,
       customerName: booking.userId?.name || 'Farmer',
       location: booking.address?.addressLine1 || 'Address not available',
       // the vendor's own earning on this booking, worked out by the server (final bill, else an estimate)

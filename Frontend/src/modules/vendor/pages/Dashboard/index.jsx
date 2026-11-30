@@ -18,6 +18,7 @@ import { useVendorDashboard } from '../../../../context/VendorDashboardContext';
 import { useSocket } from '../../../../context/SocketContext';
 import api from '../../../../services/api';
 import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
+import { getBookingOrderSummaryParts } from '../../../../utils/bookingDisplay';
 // PendingBookings import removed
 
 
@@ -453,7 +454,7 @@ const Dashboard = memo(() => {
                           <div className="flex items-center gap-1.5 min-w-0">
                             <p className="text-xs font-bold text-gray-900 truncate">{job.customerName || 'Customer'}</p>
                             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 flex-shrink-0 border border-emerald-200/60">
-                              {job.serviceType || 'Equipment'}
+                              {job.serviceName || job.serviceType || 'Equipment'}
                             </span>
                           </div>
 
@@ -466,6 +467,11 @@ const Dashboard = memo(() => {
 
                         {/* Location & Time Tags */}
                         <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                          {getBookingOrderSummaryParts(job).map((part, idx) => (
+                            <span key={idx} className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/70">
+                              {part}
+                            </span>
+                          ))}
                           {job.location && (
                             <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-gray-50 border border-gray-100 max-w-[140px]">
                               <FiMapPin className="w-2.5 h-2.5 text-gray-400 flex-shrink-0" />

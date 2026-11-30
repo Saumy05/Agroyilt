@@ -177,8 +177,9 @@ exports.getTrackingSnapshot = async (req, res) => {
     // 3. Try Direct Booking ID
     if (!parentRequest && bookings.length === 0) {
       const singleBooking = await Booking.findById(id)
-        .select('+visitOtp')
+        .select('+visitOtp +driver_start_otp')
         .populate('workerId', 'name phone profilePhoto skills rating status location')
+        .populate('vendorId', 'name businessName phone profilePhoto rating')
         .populate('userId', 'name phone');
 
       if (singleBooking) {
@@ -252,7 +253,8 @@ exports.getTrackingSnapshot = async (req, res) => {
       
       // Check if this is an IndWorkerAssignment doc
       const isIndAssign = b.parentRequestId !== undefined || b.agreedRate !== undefined;
-      
+      const v = (!isIndAssign && b.vendorId && typeof b.vendorId === 'object') ? b.vendorId : null;
+
       let canonical = 'NOT_STARTED';
       if (isIndAssign) {
         if (b.assignmentStatus === 'CANCELLED') {
@@ -270,6 +272,9 @@ exports.getTrackingSnapshot = async (req, res) => {
         }
       } else {
         canonical = toCanonicalStatus(b.status);
+        if (canonical === 'JOURNEY_STARTED' && b.arrivedAt) {
+          canonical = 'ARRIVED';
+        }
       }
 
       // Determine best available current location
@@ -319,7 +324,7 @@ exports.getTrackingSnapshot = async (req, res) => {
         b.visitOtpCode = o.code; b.visitOtpHash = o.hash; b.visitOtpExpiresAt = o.expiresAt; b.visitOtpAttempts = 0;
         b.save().catch(e => console.warn('[Auto-refresh visit OTP save warn]', e.message));
       }
-      const visitOtp = isVisitOtpEligible ? (b.visitOtpCode || b.visitOtp || null) : null;
+      const visitOtp = isVisitOtpEligible ? (b.visitOtpCode || b.visitOtp || b.driver_start_otp || null) : null;
 
       // Completion (End) OTP: exposed to the Farmer only after the worker has STOPPED work (WORK_SUBMITTED),
       // so work cannot be closed while it is still running. DAILY uses the current day's log below.
@@ -408,12 +413,12 @@ exports.getTrackingSnapshot = async (req, res) => {
         bookingId: b.legacyBookingId ? b.legacyBookingId.toString() : b._id.toString(),
         bookingNumber: b.bookingNumber || require('../../utils/bookingRef').requestRef(b.parentRequestId || b._id),
         bookingType: isDailyBooking ? 'DAILY' : 'HOURLY',
-        workerId: w._id ? w._id.toString() : (b.workerId ? b.workerId.toString() : b._id.toString()),
-        workerName: w.name || 'Assigned Worker',
-        workerPhone: (isFarmer || isAdmin) ? (w.phone || '') : null,
-        profilePhoto: w.profilePhoto || w.profilePicture || null,
+        workerId: w._id ? w._id.toString() : (v?._id ? v._id.toString() : (b.workerId ? b.workerId.toString() : (b.vendorId ? b.vendorId.toString() : b._id.toString()))),
+        workerName: w.name || v?.businessName || v?.name || (b.vendorId ? 'Service Operator' : 'Assigned Worker'),
+        workerPhone: (isFarmer || isAdmin) ? (w.phone || v?.phone || '') : null,
+        profilePhoto: w.profilePhoto || w.profilePicture || v?.profilePhoto || null,
         skills: w.skills || [],
-        rating: typeof w.rating === 'number' ? w.rating : (w.averageRating || 5.0),
+        rating: typeof w.rating === 'number' ? w.rating : (w.averageRating || (typeof v?.rating === 'number' ? v.rating : 5.0)),
         agreedRate: b.agreedRate || b.grossAmount || b.finalAmount || b.workerOfferedRate || 0,
         netEarning: b.netEarning || 0,
         rateUnit: isDailyBooking ? 'daily' : (b.rateUnit || 'hourly'),

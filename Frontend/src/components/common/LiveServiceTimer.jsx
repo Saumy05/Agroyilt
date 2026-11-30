@@ -66,7 +66,9 @@ export const LiveServiceTimer = ({
   booking,
   role = 'farmer', // 'farmer' or 'vendor'
   onStatusChange = () => {},
-  onStartClick
+  onStartClick,
+  onStartJourneyClick,
+  hideStartAction = false
 }) => {
   const socket = useSocket();
   const bookingId = booking?._id;
@@ -108,7 +110,7 @@ export const LiveServiceTimer = ({
     lastPauseReason: booking?.serviceTimer?.lastPauseReason || null,
     lastPauseNotes: booking?.serviceTimer?.lastPauseNotes || null,
     resumeOtp: booking?.serviceTimer?.resumeOtp || booking?.resumeOtp || null,
-    ratePerMinute: booking?.serviceTimer?.ratePerMinute || 15,
+    ratePerMinute: Number(booking?.serviceTimer?.ratePerMinute) || 0,
     adminBaseCharge: booking?.serviceTimer?.adminBaseCharge || booking?.visitingCharges || 0,
     billingSummary: booking?.serviceTimer?.billingSummary || null
   });
@@ -269,10 +271,13 @@ export const LiveServiceTimer = ({
   const activeMinutes = Math.max(activeSecs > 0 ? 1 : 0, Math.ceil(activeSecs / 60));
   const pausedMinutes = Math.floor(pausedSecs / 60);
 
-  const ratePerMinute = timerData.ratePerMinute || 15;
-  const adminBase = timerData.adminBaseCharge || 0;
-  const timeCharges = activeMinutes * ratePerMinute;
-  const estimatedTotal = adminBase + timeCharges;
+  const ratePerMinute = Number(timerData.ratePerMinute) || 0;
+  const formattedRate = ratePerMinute === 0
+    ? '0'
+    : (Number.isInteger(ratePerMinute) ? String(ratePerMinute) : ratePerMinute.toFixed(ratePerMinute < 1 ? 4 : 2).replace(/0+$/, '').replace(/\.$/, ''));
+  const adminBase = Number(timerData.adminBaseCharge) || 0;
+  const timeCharges = Math.round(activeMinutes * ratePerMinute * 100) / 100;
+  const estimatedTotal = Math.round((adminBase + timeCharges) * 100) / 100;
 
   // Format seconds to HH:MM:SS
   const formatTime = (totalSeconds) => {
@@ -567,7 +572,7 @@ export const LiveServiceTimer = ({
         </div>
 
         <div className="text-[10px] font-bold opacity-90">
-          ₹{ratePerMinute}/min
+          {ratePerMinute > 0 ? `₹${formattedRate}/min` : 'Rate on start'}
         </div>
       </div>
 
@@ -708,16 +713,39 @@ export const LiveServiceTimer = ({
 
         {/* Action Controls for Both Farmer and Vendor */}
         <div className="pt-2">
-          {timerData.status === 'NOT_STARTED' && (
-            <button
-              onClick={handleStartTimer}
-              disabled={loadingAction}
-              className="w-full py-3.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 shadow-md shadow-emerald-900/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <FiPlay className="w-4 h-4 fill-current" />
-              <span>{booking?.status?.toLowerCase() !== 'in_progress' ? 'Start Service (Verify OTP)' : 'Start Work Timer'}</span>
-            </button>
-          )}
+          {timerData.status === 'NOT_STARTED' && !hideStartAction && (() => {
+            const bStatus = booking?.status?.toLowerCase();
+            const needsJourneyFirst = role === 'vendor' && ['confirmed', 'accepted', 'assigned'].includes(bStatus);
+            if (needsJourneyFirst) {
+              if (onStartJourneyClick) {
+                return (
+                  <button
+                    onClick={onStartJourneyClick}
+                    disabled={loadingAction}
+                    className="w-full py-3.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 shadow-md shadow-emerald-900/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <FiPlay className="w-4 h-4 fill-current" />
+                    <span>Start Journey to Farmer First</span>
+                  </button>
+                );
+              }
+              return (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-[11px] font-semibold text-amber-800 text-center">
+                  Start your journey to the farmer&apos;s location first, then verify the OTP upon arrival to start the timer.
+                </div>
+              );
+            }
+            return (
+              <button
+                onClick={handleStartTimer}
+                disabled={loadingAction}
+                className="w-full py-3.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 shadow-md shadow-emerald-900/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <FiPlay className="w-4 h-4 fill-current" />
+                <span>{bStatus !== 'in_progress' ? 'Reached & Start Work (Verify OTP)' : 'Start Work Timer'}</span>
+              </button>
+            );
+          })()}
 
           {isFrozen && (
             <div className="space-y-2">
@@ -935,7 +963,7 @@ export const LiveServiceTimer = ({
                   <span className="font-bold text-gray-900">₹{adminBase}</span>
                 </div>
                 <div className="flex justify-between text-xs text-gray-600">
-                  <span>Actual Work Done ({activeMinutes} mins × ₹{ratePerMinute}/min):</span>
+                  <span>Actual Work Done ({activeMinutes} mins × ₹{formattedRate}/min):</span>
                   <span className="font-bold text-gray-900">₹{timeCharges}</span>
                 </div>
                 <div className="flex justify-between text-xs text-amber-700 bg-amber-50 p-2 rounded-xl">

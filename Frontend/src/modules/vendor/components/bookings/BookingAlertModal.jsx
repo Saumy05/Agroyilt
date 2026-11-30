@@ -9,6 +9,13 @@ import { playAlertRing, stopAlertRing, isSoundEnabled } from '../../../../utils/
 import authStorage from '../../../../utils/authStorage';
 import { formatFullAddress } from '../../../../utils/formatAddress';
 import { formatRentalReturn } from '../../../../utils/rentalReturn';
+import {
+  getBookingItems,
+  getExtraImplements,
+  getBookingPrimaryTitle,
+  getBookingQuantityLabel,
+  getBookingDurationLabel
+} from '../../../../utils/bookingDisplay';
 
 // Seconds left in a request's window: the server's expiry, else 15 minutes from when it was sent, else the default
 const getRemainingSeconds = (booking, fallback = 60) => {
@@ -80,15 +87,23 @@ const BookingAlertCard = ({ booking, onAccept, onReject, onAssign, initialTimeLe
   const timerStrokeColor = isUrgent ? '#EF4444' : isWarning ? '#F59E0B' : '#059669';
   const timerTextColor = isUrgent ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-emerald-700';
 
+  const orderedItems = getBookingItems(booking);
+  const extraImplements = getExtraImplements(booking, orderedItems);
+  const primaryTitle = getBookingPrimaryTitle(booking);
+  const quantityLabel = getBookingQuantityLabel(booking);
+  const durationLabel = getBookingDurationLabel(booking);
+  const approxKm = booking?.estimatedKm || booking?.distanceTrip?.estimatedKm;
+  const approxFare = booking?.estimatedFare || booking?.distanceTrip?.estimatedFare;
+
   // Pricing synchronization with farmer checkout
   const isAgriService = !!(
     booking?.rental_type ||
     booking?.equipmentId ||
     booking?.selectedImplements?.length > 0 ||
-    booking?.bookedItems?.some(item => 
-      item.title?.toLowerCase().includes('tractor') || 
-      item.title?.toLowerCase().includes('rotavator') || 
-      item.title?.toLowerCase().includes('harvester')
+    orderedItems.some(item =>
+      item.title.toLowerCase().includes('tractor') ||
+      item.title.toLowerCase().includes('rotavator') ||
+      item.title.toLowerCase().includes('harvester')
     ) ||
     (booking?.serviceCategory && ['machinery', 'agriculture', 'equipment', 'farm equipment'].includes(booking?.serviceCategory?.toLowerCase()))
   );
@@ -293,53 +308,82 @@ const BookingAlertCard = ({ booking, onAccept, onReject, onAssign, initialTimeLe
           <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-emerald-500 to-green-600 rounded-full" />
 
           <div className="pl-2">
-            <p className="text-[8.5px] font-black text-emerald-700 uppercase tracking-wider mb-0.5">Equipment & Task</p>
-            <h4 className="text-xs font-black text-slate-900 leading-snug truncate">
-              {booking?.serviceName || booking?.serviceType || 'Machinery Booking'}
+            <div className="flex items-center justify-between gap-1 mb-0.5">
+              <p className="text-[8.5px] font-black text-emerald-700 uppercase tracking-wider">Equipment & Task</p>
+              {booking?.brandName && (
+                <span className="text-[8.5px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded uppercase truncate max-w-[120px]">
+                  {booking.brandName}
+                </span>
+              )}
+            </div>
+            <h4 className="text-xs font-black text-slate-900 leading-snug line-clamp-2 break-words">
+              {primaryTitle}
             </h4>
 
-            {/* Booked Items (e.g. Tractor + Rotavator) */}
-            {booking?.bookedItems && booking.bookedItems.length > 0 && (
+            {/* Booked Items (e.g. Tractor + Rotavator, or multi-quantity service items) */}
+            {(orderedItems.length > 0 || extraImplements.length > 0) && (
               <div className="space-y-0.5 my-1">
-                {booking.bookedItems.map((item, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-[11px] py-0.2">
-                    <span className="font-bold text-slate-700 truncate">• {item.title}</span>
+                {orderedItems.map((item, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-2 text-[11px] py-0.2">
+                    <span className="font-bold text-slate-700 truncate">
+                      • {item.quantity > 1 ? `${item.quantity} × ` : ''}{item.title}
+                    </span>
                     <span className="text-[9.5px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded shrink-0">
-                      {item.price > 0 ? `₹${item.price}` : 'Attached (₹0)'}
+                      {item.price > 0 ? `₹${item.price.toLocaleString('en-IN')}` : 'Attached (₹0)'}
+                    </span>
+                  </div>
+                ))}
+                {extraImplements.map((implTitle, idx) => (
+                  <div key={`impl-${idx}`} className="flex items-center justify-between gap-2 text-[11px] py-0.2">
+                    <span className="font-bold text-slate-700 truncate">• {implTitle}</span>
+                    <span className="text-[9.5px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded shrink-0">
+                      Attached
                     </span>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Agriculture/Duration Badges */}
-            {(booking?.landSize || booking?.cropType || booking?.chemicalUsed || booking?.estimatedDuration || booking?.rental_type || booking?.estimatedKm) && (
+            {/* Quantity / Duration / Agriculture Badges */}
+            {(quantityLabel || durationLabel || approxKm || booking?.landSize || booking?.cropType || booking?.chemicalUsed) && (
               <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-emerald-50">
-                {booking.rental_type === 'hourly' && booking.estimatedDuration ? (
-                  <div className="bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 flex items-center gap-1">
-                    <span className="text-[8.5px] text-emerald-700 font-bold uppercase">Duration:</span>
-                    <span className="text-[10px] font-black text-emerald-950">{booking.estimatedDuration} Hr(s)</span>
+                {quantityLabel && (
+                  <div className="bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/80 flex items-center gap-1">
+                    <span className="text-[8.5px] text-amber-800 font-bold uppercase">Quantity:</span>
+                    <span className="text-[10px] font-black text-amber-950">{quantityLabel}</span>
                   </div>
-                ) : booking.rental_type === 'distance_based' ? (
-                  (booking.estimatedKm || booking.distanceTrip?.estimatedKm) ? (
+                )}
+                {booking?.rental_type === 'distance_based' ? (
+                  approxKm ? (
                     <div className="bg-teal-50 px-1.5 py-0.5 rounded border border-teal-100 flex items-center gap-1">
                       <span className="text-[8.5px] text-teal-700 font-bold uppercase">Approx. trip:</span>
                       <span className="text-[10px] font-black text-teal-950">
-                        ~{booking.estimatedKm || booking.distanceTrip?.estimatedKm} km
-                        {(booking.estimatedFare || booking.distanceTrip?.estimatedFare) ? ` • ₹${booking.estimatedFare || booking.distanceTrip?.estimatedFare} + GST` : ''}
+                        ~{approxKm} km
+                        {approxFare ? ` • ₹${approxFare} + GST` : ''}
                       </span>
                     </div>
                   ) : null
-                ) : booking.landSize ? (
+                ) : booking?.landSize ? (
                   <div className="bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 flex items-center gap-1">
                     <span className="text-[8.5px] text-emerald-700 font-bold uppercase">Area:</span>
-                    <span className="text-[10px] font-black text-emerald-950">{booking.landSize} Acre(s)</span>
+                    <span className="text-[10px] font-black text-emerald-950">{durationLabel || booking.landSize}</span>
+                  </div>
+                ) : durationLabel ? (
+                  <div className="bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 flex items-center gap-1">
+                    <span className="text-[8.5px] text-emerald-700 font-bold uppercase">Duration:</span>
+                    <span className="text-[10px] font-black text-emerald-950">{durationLabel}</span>
                   </div>
                 ) : null}
-                {booking.cropType && (
+                {booking?.cropType && (
                   <div className="bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100 flex items-center gap-1">
                     <span className="text-[8.5px] text-amber-700 font-bold uppercase">Crop:</span>
                     <span className="text-[10px] font-black text-amber-950">{booking.cropType}</span>
+                  </div>
+                )}
+                {booking?.chemicalUsed && (
+                  <div className="bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100 flex items-center gap-1">
+                    <span className="text-[8.5px] text-indigo-700 font-bold uppercase">Chemical:</span>
+                    <span className="text-[10px] font-black text-indigo-950">{booking.chemicalUsed}</span>
                   </div>
                 )}
               </div>

@@ -41,7 +41,10 @@ const BookingAlert = () => {
             foundBooking = {
               ...b,
               id: String(b._id || b.id || id),
-              serviceType: b.serviceId?.title || b.serviceName || 'Service Request',
+              serviceType: b.serviceId?.title || b.serviceName || b.equipmentId?.name || 'Service Request',
+              serviceName: b.serviceName || b.serviceId?.title || b.equipmentId?.name || 'Service Request',
+              equipmentName: b.equipmentName || b.equipmentId?.name || null,
+              unitLabel: b.unitLabel || b.categoryId?.unitLabel || null,
               customerName: b.userId?.name || 'Farmer',
               location: {
                 address: formatFullAddress(b.address) || b.address?.addressLine1 || 'Location shared',

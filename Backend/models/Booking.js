@@ -441,6 +441,7 @@ const bookingSchema = new mongoose.Schema({
   assignedAt: { type: Date, default: null },
   startedAt: { type: Date, default: null },
   journeyStartedAt: { type: Date, default: null },
+  arrivedAt: { type: Date, default: null },
   visitedAt: { type: Date, default: null },
   completedAt: { type: Date, default: null },
 

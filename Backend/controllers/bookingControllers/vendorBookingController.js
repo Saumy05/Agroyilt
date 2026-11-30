@@ -11,6 +11,7 @@ const Vendor = require('../../models/Vendor');
 const Service = require('../../models/Service'); // Using Service as ref by Booking.js
 const { BILL_STATUS } = require('../../utils/constants');
 const { getVendorPayoutPercentage, estimateVendorEarning } = require('../../utils/vendorPayout');
+const { isRentalBooking, isTimerServiceBooking } = require('../../utils/machineryMode');
 const {
   generateOtp,
   generateDistinctOtp,
@@ -90,7 +91,8 @@ const getVendorBookings = async (req, res) => {
     const bookings = await Booking.find(query)
       .populate('userId', 'name phone email')
       .populate('serviceId', 'title iconUrl')
-      .populate('categoryId', 'title slug')
+      .populate('categoryId', 'title slug unitLabel rentByUnit fulfillmentMode requiresDriver trackingType')
+      .populate('equipmentId', 'name modelNumber listingType')
       .populate('workerId', 'name phone rating')
       .sort({ createdAt: -1 })
       .skip((pageN - 1) * limitN)
@@ -248,29 +250,24 @@ const acceptBooking = async (req, res) => {
 
     // 6. Link equipment (only an active machine of this vendor) when the booking has none yet
     const Category = require('../../models/Category');
+    const VendorEquipment = require('../../models/VendorEquipment');
     const cat = booking.categoryId ? await Category.findById(booking.categoryId) : null;
     if (!booking.equipmentId && (booking.serviceCategory === 'Agriculture' || cat?.title === 'Agriculture')) {
-      const VendorEquipment = require('../../models/VendorEquipment');
       const eq = await VendorEquipment.findOne({
         vendorId, categoryId: booking.categoryId, status: { $in: ['active', 'approved'] }
       });
       if (eq) booking.equipmentId = eq._id;
     }
 
-    // 7. Handover OTP for standalone machinery (no "assign operator" step to generate it)
-    let shouldGenOtp = false;
-    const serviceCat = (booking.serviceCategory || '').toLowerCase();
-    if (cat) {
-      const title = cat.title?.toLowerCase() || '';
-      const slug = cat.slug?.toLowerCase() || '';
-      shouldGenOtp = cat.requiresDriver === false || title.includes('machinery') || title.includes('equipment') ||
-        slug.includes('machinery') || slug.includes('equipment') ||
-        serviceCat.includes('agriculture') || serviceCat.includes('machinery');
-    } else {
-      shouldGenOtp = !!(booking.rental_type || serviceCat.includes('agri') || serviceCat.includes('machinery') ||
-        serviceCat.includes('tractor') || booking.equipmentId);
+    // 7. Pickup Handover OTP upfront ONLY for self-pickup Rentals.
+    // Services (like Tractor/Machinery operator jobs) generate their single arrival/start OTP
+    // when the vendor taps "Start Journey", matching the worker/labour flow.
+    const eqDoc = booking.equipmentId
+      ? await VendorEquipment.findById(booking.equipmentId).select('listingType').lean()
+      : null;
+    if (isRentalBooking(booking, { category: cat, equipment: eqDoc }) && !booking.driver_start_otp) {
+      booking.driver_start_otp = generateOtp();
     }
-    if (shouldGenOtp && !booking.driver_start_otp) booking.driver_start_otp = generateOtp();
 
     await booking.save();
 
@@ -825,40 +822,71 @@ const startSelfJob = async (req, res) => {
   try {
     const vendorId = req.user.id;
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    const existing = await Booking.findOne({ _id: id, vendorId })
+      .populate('categoryId', 'fulfillmentMode requiresDriver')
+      .populate('equipmentId', 'listingType');
+    if (!existing) return res.status(404).json({ success: false, message: 'Booking not found' });
+    if (isRentalBooking(existing)) {
+      return res.status(400).json({ success: false, message: 'Rental bookings use Pickup Handover OTP instead of journey tracking.' });
+    }
 
     const otp = generateOtp();
+    const now = new Date();
     const booking = await Booking.findOneAndUpdate(
       {
         _id: id, vendorId,
         status: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.ACCEPTED, BOOKING_STATUS.ASSIGNED] },
         paymentStatus: { $ne: PAYMENT_STATUS.FAILED }
       },
-      { $set: { status: BOOKING_STATUS.JOURNEY_STARTED, journeyStartedAt: new Date(), visitOtp: otp, assignedAt: new Date() } },
+      {
+        $set: {
+          status: BOOKING_STATUS.JOURNEY_STARTED,
+          journeyStartedAt: now,
+          arrivedAt: null,
+          visitOtp: otp,
+          driver_start_otp: null,
+          assignedAt: existing.assignedAt || now
+        }
+      },
       { new: true }
     );
 
     if (!booking) {
-      const exists = await Booking.findOne({ _id: id, vendorId }).select('status');
-      if (!exists) return res.status(404).json({ success: false, message: 'Booking not found' });
-      return res.status(400).json({ success: false, message: `Cannot start the journey from status "${exists.status}"` });
+      return res.status(400).json({ success: false, message: `Cannot start the journey from status "${existing.status}"` });
     }
 
     await markVendorBusy(vendorId);
 
+    const serviceLabel = booking.serviceName || 'Service Provider';
     await createNotification({
       userId: booking.userId,
       type: 'worker_started',
-      title: 'Vendor Started Journey',
-      message: `Vendor is on the way! OTP for verification: ${otp}.`,
+      title: 'Operator Started Journey',
+      message: `${serviceLabel} is on the way! Share OTP ${otp} when they arrive to start work.`,
       relatedId: booking._id,
       relatedType: 'booking',
       priority: 'high',
       pushData: { type: 'journey_started', bookingId: booking._id.toString(), visitOtp: otp, link: `/user/booking/${booking._id}` }
     });
 
-    const io = req.app.get('io');
+    const io = req.app.get('io') || global.io;
     if (io) {
-      io.to(`user_${booking.userId}`).emit('booking_updated', { bookingId: booking._id, status: BOOKING_STATUS.JOURNEY_STARTED, visitOtp: otp });
+      io.to(`user_${booking.userId}`).emit('booking_updated', {
+        bookingId: booking._id,
+        status: BOOKING_STATUS.JOURNEY_STARTED,
+        journeyStartedAt: booking.journeyStartedAt,
+        visitOtp: otp
+      });
+      // Never include OTP in shared booking_* room (vendor is also subscribed here)
+      io.to(`booking_${booking._id}`).emit('worker_journey_started', {
+        bookingId: booking._id.toString(),
+        assignmentId: booking._id.toString(),
+        journeyStartedAt: booking.journeyStartedAt
+      });
     }
 
     res.status(200).json({ success: true, message: 'Journey started, OTP sent to the customer', data: toProviderView(booking) });
@@ -876,6 +904,9 @@ const vendorReachedLocation = async (req, res) => {
   try {
     const vendorId = req.user.id;
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
 
     // Need visitOtp to resend it
     const booking = await Booking.findOne({ _id: id, vendorId }).select('+visitOtp');
@@ -884,19 +915,27 @@ const vendorReachedLocation = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Booking not found' });
     }
 
-    if (booking.status !== BOOKING_STATUS.JOURNEY_STARTED) {
+    if (![BOOKING_STATUS.JOURNEY_STARTED, BOOKING_STATUS.VISITED].includes(booking.status)) {
       return res.status(400).json({ success: false, message: 'Journey not started yet' });
     }
 
+    const now = new Date();
+    if (!booking.visitOtp) {
+      booking.visitOtp = generateOtp();
+    }
+    booking.arrivedAt = booking.arrivedAt || now;
+    await booking.save();
+
     const otp = booking.visitOtp;
+    const serviceLabel = booking.serviceName || 'Operator';
 
     // Notify user
     const { createNotification } = require('../notificationControllers/notificationController');
     await createNotification({
       userId: booking.userId,
       type: 'vendor_reached',
-      title: 'Vendor has Reached!',
-      message: `Vendor has reached your location. Please share this OTP: ${otp}`,
+      title: 'Operator Has Reached!',
+      message: `${serviceLabel} has reached your location. Please share OTP ${otp} to start work.`,
       relatedId: booking._id,
       relatedType: 'booking',
       priority: 'high',
@@ -908,9 +947,24 @@ const vendorReachedLocation = async (req, res) => {
       }
     });
 
-    // Socket notification removed - createNotification already handles this
+    const io = req.app.get('io') || global.io;
+    if (io) {
+      io.to(`user_${booking.userId}`).emit('booking_updated', {
+        bookingId: booking._id,
+        status: booking.status,
+        arrivedAt: booking.arrivedAt,
+        visitOtp: otp,
+        message: `${serviceLabel} has reached your location`
+      });
+      // Never include OTP in shared booking_* room
+      io.to(`booking_${booking._id}`).emit('worker_arrived', {
+        bookingId: booking._id.toString(),
+        assignmentId: booking._id.toString(),
+        arrivedAt: booking.arrivedAt
+      });
+    }
 
-    res.status(200).json({ success: true, message: 'User notified that vendor reached' });
+    res.status(200).json({ success: true, message: 'User notified that vendor reached', data: { arrivedAt: booking.arrivedAt } });
   } catch (error) {
     console.error('Vendor reached location error:', error);
     res.status(500).json({ success: false, message: 'Failed to notify user' });
@@ -1533,31 +1587,35 @@ const startTrip = async (req, res) => {
     const vendorId = req.user.id;
     const { id } = req.params;
     const { start_kilometer_photo, driver_start_otp } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
 
-    const booking = await Booking.findOne({ _id: id, vendorId }).populate('categoryId');
+    const booking = await Booking.findOne({ _id: id, vendorId })
+      .select('+visitOtp')
+      .populate('categoryId')
+      .populate('equipmentId');
     if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
 
     // Status first, so a wrong-state call does not burn OTP attempts
-    const isRental = Boolean(
-      booking.fulfillmentMode === 'rental' ||
-      booking.categoryId?.fulfillmentMode === 'rental' ||
-      booking.equipmentId?.listingType === 'rental' ||
-      booking.categoryId?.requiresDriver === false
-    );
-    const requiresDriver = !isRental && booking.categoryId?.requiresDriver !== false;
-    const validInitial = requiresDriver
-      ? [BOOKING_STATUS.VISITED, BOOKING_STATUS.ASSIGNED]
-      : [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.ACCEPTED, BOOKING_STATUS.ASSIGNED, BOOKING_STATUS.VISITED];
+    const isRental = isRentalBooking(booking);
+    const validInitial = isRental
+      ? [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.ACCEPTED, BOOKING_STATUS.ASSIGNED, BOOKING_STATUS.VISITED]
+      : [BOOKING_STATUS.JOURNEY_STARTED, BOOKING_STATUS.VISITED, BOOKING_STATUS.ASSIGNED];
     if (!validInitial.includes(booking.status)) {
       return res.status(400).json({
         success: false,
-        message: requiresDriver
-          ? 'You must mark "Reached Location" before starting the engine for this machinery.'
-          : 'Invalid booking status for handover.'
+        message: isRental
+          ? 'Invalid booking status for handover.'
+          : 'Please tap "Start Journey" and mark "Reached" at the farmer\'s location before starting work.'
       });
     }
 
-    const check = await verifyBookingOtp(booking._id, 'start', booking.driver_start_otp, driver_start_otp);
+    const expectedOtp = isRental
+      ? (booking.driver_start_otp || booking.visitOtp)
+      : (booking.visitOtp || booking.driver_start_otp);
+    const otpStage = (!isRental && booking.visitOtp) ? 'visit' : 'start';
+    const check = await verifyBookingOtp(booking._id, otpStage, expectedOtp, driver_start_otp);
     if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
 
     const now = new Date();
@@ -1567,32 +1625,29 @@ const startTrip = async (req, res) => {
         $set: {
           status: BOOKING_STATUS.IN_PROGRESS,
           startedAt: now,
+          arrivedAt: booking.arrivedAt || now,
+          visitedAt: booking.visitedAt || now,
           start_kilometer_photo: start_kilometer_photo || null,
+          visitOtp: null,
           driver_start_otp: null, // single use
           // distinct from the start OTP; used ONLY to end the trip
-          driver_end_otp: generateDistinctOtp(booking.driver_start_otp)
+          driver_end_otp: generateDistinctOtp(expectedOtp)
         }
       },
       { new: true }
-    ).populate('categoryId');
+    ).populate('categoryId').populate('equipmentId');
     if (!claimed) return res.status(409).json({ success: false, message: 'Booking changed state, please refresh.' });
 
     await markVendorBusy(vendorId);
 
-    // Only start Live Service Timer for mechanized services with drivers, never for standalone rentals
+    // Only start Live Service Timer for hourly/timestamp-metered services, never for rentals, per-acre, daily, or per-km jobs
     const isDistanceJob = claimed.rental_type === 'distance_based';
     if (isDistanceJob) {
       const { startTracking } = require('../../services/distanceTripService');
       await startTracking(claimed._id, req.body.startLocation, now);
       claimed.distanceTrip = (await Booking.findById(claimed._id).select('distanceTrip')).distanceTrip;
     }
-    const shouldStartTimer = !isRental && !isDistanceJob && (requiresDriver || Boolean(
-      claimed.serviceTimer ||
-      claimed.rental_type === 'hourly' ||
-      claimed.bookingType === 'hourly' ||
-      claimed.ratePerMinute ||
-      /tractor|rotavator|harvester|tiller|agriculture|machinery/i.test(`${claimed.serviceCategory || ''} ${claimed.serviceName || ''}`)
-    ));
+    const shouldStartTimer = !isRental && !isDistanceJob && isTimerServiceBooking(claimed);
 
     if (shouldStartTimer) {
       try {
@@ -1621,9 +1676,9 @@ const startTrip = async (req, res) => {
       await createNotification({
         userId: claimed.userId,
         type: 'trip_started',
-        title: (requiresDriver || shouldStartTimer) ? '🚜 Machinery Engine Started' : '📦 Equipment Handed Over',
-        message: (requiresDriver || shouldStartTimer)
-          ? `The operator has started the engine for ${serviceName}. Work is now in progress.`
+        title: !isRental ? '🚜 Service Started' : '📦 Equipment Handed Over',
+        message: !isRental
+          ? `The operator has verified your OTP and started work for ${serviceName}.`
           : `The equipment for booking ${claimed.bookingNumber} has been handed over. Rental period is now active.`,
         relatedId: claimed._id,
         relatedType: 'booking',
@@ -1639,13 +1694,18 @@ const startTrip = async (req, res) => {
     if (io) {
       io.to(`user_${claimed.userId}`).emit('booking_updated', {
         bookingId: claimed._id, status: BOOKING_STATUS.IN_PROGRESS, startedAt: claimed.startedAt,
-        message: (requiresDriver || shouldStartTimer) ? 'Machinery engine started' : 'Equipment handed over'
+        message: !isRental ? 'Machinery service started' : 'Equipment handed over'
+      });
+      io.to(`booking_${claimed._id}`).emit('worker_otp_verified', {
+        bookingId: claimed._id.toString(),
+        assignmentId: claimed._id.toString(),
+        otpVerifiedAt: now
       });
     }
 
     res.status(200).json({
       success: true,
-      message: (requiresDriver || shouldStartTimer) ? 'Engine started successfully' : 'Equipment handed over successfully',
+      message: !isRental ? 'Work started successfully' : 'Equipment handed over successfully',
       data: toProviderView(claimed)
     });
   } catch (error) {
@@ -1722,7 +1782,7 @@ const completeMachineryTrip = async (req, booking, { end_kilometer_photo, workUn
         ...(wu !== null ? { workUnits: wu } : {})
     } },
     { new: true }
-  ).populate('serviceId');
+  ).populate('serviceId').populate('categoryId').populate('equipmentId');
   if (!claimed) {
     const e = new Error('Booking changed state, please refresh.'); e.status = 409; throw e;
   }
@@ -1730,7 +1790,21 @@ const completeMachineryTrip = async (req, booking, { end_kilometer_photo, workUn
   claimed.driver_end_otp = null; // single use; persisted by the billing save below
   closeServiceTimer(claimed, now, 'COMPLETED');
   const VendorEquipment = require('../../models/VendorEquipment');
-  const equipment = claimed.equipmentId ? await VendorEquipment.findById(claimed.equipmentId) : null;
+  const equipment = (claimed.equipmentId && claimed.equipmentId.pricing)
+    ? claimed.equipmentId
+    : (claimed.equipmentId ? await VendorEquipment.findById(claimed.equipmentId) : null);
+
+  if (isRentalBooking(claimed, { equipment })) {
+    if (!claimed.rentalHandover) claimed.rentalHandover = {};
+    if (!claimed.rentalHandover.vendorConfirmedReturn) {
+      claimed.rentalHandover.vendorConfirmedReturn = true;
+      claimed.rentalHandover.vendorConfirmedAt = now;
+      claimed.rentalHandover.returnStatus = claimed.rentalHandover.farmerConfirmedReturn ? 'returned' : 'vendor_received';
+      if (claimed.rentalHandover.farmerConfirmedReturn && !claimed.damageReport?.reported) {
+        claimed.rentalHandover.depositRefundStatus = 'released';
+      }
+    }
+  }
 
   const result = await finalizeMachineryBilling(claimed, { service: claimed.serviceId, equipment, workUnits: wu, now });
   const b = result.booking;
@@ -1834,13 +1908,18 @@ const machineryComplete = async (req, res) => {
  */
 const rentalBillingPreview = async (req, res) => {
   try {
-    const booking = await Booking.findOne({ _id: req.params.id || req.params.bookingId, vendorId: req.user.id }).populate('serviceId');
+    const booking = await Booking.findOne({ _id: req.params.id || req.params.bookingId, vendorId: req.user.id })
+      .populate('serviceId')
+      .populate('categoryId')
+      .populate('equipmentId');
     if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
     if (!isEndable(booking) || !booking.startedAt) {
       return res.status(400).json({ success: false, message: 'Nothing to preview for this booking' });
     }
     const VendorEquipment = require('../../models/VendorEquipment');
-    const equipment = booking.equipmentId ? await VendorEquipment.findById(booking.equipmentId) : null;
+    const equipment = (booking.equipmentId && booking.equipmentId.pricing)
+      ? booking.equipmentId
+      : (booking.equipmentId ? await VendorEquipment.findById(booking.equipmentId) : null);
     const calc = computeMachineryBase({ booking, service: booking.serviceId, equipment, workUnits: null, now: new Date() });
     res.status(200).json({
       success: true,

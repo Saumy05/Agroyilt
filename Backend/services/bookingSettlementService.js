@@ -19,6 +19,7 @@ const Transaction = require('../models/Transaction');
 const Settings = require('../models/Settings');
 const { BOOKING_STATUS, PAYMENT_STATUS, BILL_STATUS } = require('../utils/constants');
 const { getVendorPayoutPercentage, computePlatformFee, getBookingPlatformFeePercentage } = require('../utils/vendorPayout');
+const { NON_TIMER_RENTAL_TYPES, isRentalBooking, hasStartedServiceTimer } = require('../utils/machineryMode');
 
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_LOCK_MINUTES = 15;
@@ -554,6 +555,71 @@ const RENTAL_HOUR_GRACE_MS = 10 * 60000;
 const RENTAL_DAY_GRACE_MS = 60 * 60000;
 const billableMinutes = (activeSeconds) => Math.max(MIN_BILLABLE_MINUTES, Math.ceil((Number(activeSeconds) || 0) / 60));
 
+/**
+ * Single place to resolve per-minute rate for a timer-based service booking.
+ * Keeps 4 decimal places so low hourly rates (e.g. ₹2/hr = ₹0.0333/min -> ₹2.00 for 60 min)
+ * never round down to 0 or drift, and never jumps to ₹15/min when an equipment/booking rate exists.
+ */
+const resolveTimerRatePerMinute = ({ booking, service = null, equipment = null } = {}) => {
+  const attachmentPricing = require('./attachmentPricing');
+  const eq = equipment || (booking?.equipmentId && typeof booking.equipmentId === 'object' && booking.equipmentId.pricing ? booking.equipmentId : null);
+  const svc = service || (booking?.serviceId && typeof booking.serviceId === 'object' ? booking.serviceId : null);
+
+  let combinedHourly = 0;
+  let attachmentInRate = false;
+  const chosenImplId = booking?.selectedImplements?.[0]?.subCategoryId;
+  if (eq && chosenImplId && attachmentPricing.isTotalModel(eq)) {
+    const total = attachmentPricing.unitRates(eq, chosenImplId, 'hourly').tractorUnitRate;
+    if (total > 0) {
+      combinedHourly = total;
+      attachmentInRate = true;
+    }
+  }
+  if (eq && !attachmentInRate) {
+    if (eq.pricing?.hourly?.isEnabled && Number(eq.pricing?.hourly?.price) > 0) {
+      combinedHourly += Number(eq.pricing.hourly.price);
+    } else if (eq.pricing?.per_minute?.isEnabled && Number(eq.pricing?.per_minute?.price) > 0) {
+      combinedHourly += Number(eq.pricing.per_minute.price) * 60;
+    }
+  }
+
+  if (!attachmentInRate && Array.isArray(booking?.selectedImplements) && booking.selectedImplements.length > 0) {
+    for (const impl of booking.selectedImplements) {
+      const hourlyRate = Number(impl.pricing?.hourly?.price) || 0;
+      const perMinRate = Number(impl.pricing?.per_minute?.price) || 0;
+      if (hourlyRate > 0) combinedHourly += hourlyRate;
+      else if (perMinRate > 0) combinedHourly += perMinRate * 60;
+    }
+  }
+
+  if (combinedHourly > 0) {
+    return Math.round((combinedHourly / 60) * 10000) / 10000;
+  }
+  if (booking?.rateUnit === 'per_minute' && Number(booking.agreedRate) > 0) {
+    return Number(booking.agreedRate);
+  }
+  if (Number(svc?.hourly_price) > 0) {
+    return Math.round((Number(svc.hourly_price) / 60) * 10000) / 10000;
+  }
+  if (Number(booking?.basePrice) > 0) {
+    const bookedMinutes = Number(booking.durationMinutes) > 0
+      ? Number(booking.durationMinutes)
+      : (Number(booking.estimatedDuration) > 0 ? Number(booking.estimatedDuration) * 60 : 60);
+    return Math.max(0.01, Math.round((Number(booking.basePrice) / bookedMinutes) * 10000) / 10000);
+  }
+  if (Number(booking?.ratePerMinute) > 0) {
+    return Number(booking.ratePerMinute);
+  }
+  // Last-resort industry fallback (~₹900/hr = ₹15/min) only when no pricing metadata exists anywhere
+  return 15;
+};
+
+const formatRateForLabel = (rate) => {
+  const n = Number(rate) || 0;
+  if (Number.isInteger(n)) return String(n);
+  return n < 1 ? n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '') : n.toFixed(2);
+};
+
 const computeMachineryBase = ({ booking, service, equipment, workUnits, now }) => {
   // Distance (trolley) jobs: admin's tier applied to the road distance actually driven
   if (booking.rental_type === 'distance_based') {
@@ -572,76 +638,96 @@ const computeMachineryBase = ({ booking, service, equipment, workUnits, now }) =
     return { base: calcDistanceFare(d.pricing, distanceKm), hasTimer: false, isDistance: true, distanceKm, pricing: d.pricing, lines, note: `Distance driven: ${distanceKm} km` };
   }
 
-  const isRental = Boolean(
-    booking.fulfillmentMode === 'rental' ||
-    booking.categoryId?.fulfillmentMode === 'rental' ||
-    booking.equipmentId?.listingType === 'rental' ||
-    (booking.rental_type && (booking.requiresDriver === false || booking.categoryId?.requiresDriver === false))
-  );
+  const eq = equipment || (booking.equipmentId && typeof booking.equipmentId === 'object' && booking.equipmentId.pricing ? booking.equipmentId : null);
+  const isRental = isRentalBooking(booking, { equipment: eq });
 
   const t = booking.serviceTimer;
-  const hasTimer = !isRental && !!t && ((t.accumulatedActiveSeconds || 0) > 0 || ['RUNNING', 'PAUSED', 'COMPLETED'].includes(t.status));
+  const hasTimer = !isRental && !NON_TIMER_RENTAL_TYPES.has(booking.rental_type) && hasStartedServiceTimer(booking);
   if (hasTimer) {
     const active = t.accumulatedActiveSeconds || 0;
     const totalActiveMinutes = billableMinutes(active);
-    const adminBase = t.adminBaseCharge || booking.visitingCharges || 0;
-    const rate = t.ratePerMinute || 15;
+    const adminBase = Number(t.adminBaseCharge) || Number(booking.visitingCharges) || 0;
+    const rate = Number(t.ratePerMinute) > 0
+      ? Number(t.ratePerMinute)
+      : resolveTimerRatePerMinute({ booking, service, equipment: eq });
     const timeCharge = round2(totalActiveMinutes * rate);
     const lines = [
       ...(adminBase > 0 ? [{ label: 'Mobilization / base charge', amount: round2(adminBase) }] : []),
-      { label: `${totalActiveMinutes} min worked × ₹${rate}/min`, quantity: totalActiveMinutes, unit: 'min', rate, amount: timeCharge }
+      { label: `${totalActiveMinutes} min worked × ₹${formatRateForLabel(rate)}/min`, quantity: totalActiveMinutes, unit: 'min', rate, amount: timeCharge }
     ];
     return { base: round2(adminBase + timeCharge), hasTimer: true, totalActiveMinutes, adminBase, timeCharge, lines };
   }
 
-  const durationMs = now - (booking.startedAt || now);
+  const durationMs = Math.max(0, now - (booking.startedAt || now));
   // A rental is not billed for a few minutes of lateness: the first minutes past a full hour / day are free
   const hourGraceMs = isRental ? RENTAL_HOUR_GRACE_MS : 0;
   const dayGraceMs = isRental ? RENTAL_DAY_GRACE_MS : 0;
   const hours = Math.max(1, Math.ceil(Math.max(0, durationMs - hourGraceMs) / 3600000));
   const days = Math.max(1, Math.ceil(Math.max(0, durationMs - dayGraceMs) / 86400000));
-  const units = parseFloat(workUnits) || booking.workUnits || 1;
-  let hourly = equipment?.pricing?.hourly?.isEnabled ? equipment.pricing.hourly.price : service?.hourly_price;
-  let land = equipment?.pricing?.land_based?.isEnabled ? equipment.pricing.land_based.price : service?.land_price;
-  let daily = equipment?.pricing?.daily?.isEnabled ? equipment.pricing.daily.price : service?.daily_price;
+  const parsedLandSize = parseFloat(String(booking.landSize || '').replace(/[^\d.]/g, ''));
+  const units = parseFloat(workUnits) || (Number.isFinite(parsedLandSize) && parsedLandSize > 0 ? parsedLandSize : 0) || Number(booking.workUnits) || 1;
+  let hourly = eq?.pricing?.hourly?.isEnabled ? Number(eq.pricing.hourly.price) : (Number(service?.hourly_price) || 0);
+  let land = eq?.pricing?.land_based?.isEnabled ? Number(eq.pricing.land_based.price) : (Number(service?.land_price) || 0);
+  let daily = eq?.pricing?.daily?.isEnabled ? Number(eq.pricing.daily.price) : (Number(service?.daily_price) || 0);
 
   // Service listing on the "total" model: the attachment's rate is the whole rate, so no separate add-on is billed below
   const attachmentPricing = require('./attachmentPricing');
   const chosenImplId = booking.selectedImplements?.[0]?.subCategoryId;
-  const attachmentInRate = Boolean(equipment && chosenImplId && attachmentPricing.isTotalModel(equipment));
+  const attachmentInRate = Boolean(eq && chosenImplId && attachmentPricing.isTotalModel(eq));
   if (attachmentInRate) {
-    const pick = (type, fallback) => attachmentPricing.unitRates(equipment, chosenImplId, type).tractorUnitRate || fallback;
+    const pick = (type, fallback) => attachmentPricing.unitRates(eq, chosenImplId, type).tractorUnitRate || fallback;
     hourly = pick('hourly', hourly);
     land = pick('land_based', land);
     daily = pick('daily', daily);
   }
 
   let base;
+  let usedBookingBaseFallback = false;
   const lines = [];
   // By-the-piece rental (e.g. pipes): the rate is per piece, so everything scales with how many were booked (as at booking time)
   const pieces = Number(booking.unitsBooked) > 0 ? Number(booking.unitsBooked) : 0;
   const qty = pieces || 1;
   const perPiece = pieces ? `${pieces} pcs × ` : '';
+  const bookedBase = Number(booking.basePrice) || 0;
   switch (booking.rental_type) {
     case 'hourly': {
-      const rate = hourly || booking.basePrice || 0; base = rate * hours * qty;
-      lines.push({ label: `${perPiece}${hours} hr × ₹${rate}/hr`, quantity: hours * qty, unit: 'hr', rate, amount: round2(base) });
+      const bookedHours = Number(booking.estimatedDuration) || (Number(booking.durationMinutes) > 0 ? Number(booking.durationMinutes) / 60 : 1);
+      const fallbackRate = bookedBase > 0 ? round2(bookedBase / Math.max(0.5, bookedHours * qty)) : 0;
+      const rate = hourly > 0 ? hourly : fallbackRate;
+      usedBookingBaseFallback = !(hourly > 0);
+      base = round2(rate * hours * qty);
+      lines.push({ label: `${perPiece}${hours} hr × ₹${rate}/hr`, quantity: hours * qty, unit: 'hr', rate, amount: base });
       break;
     }
     case 'land_based': {
-      const rate = land || booking.basePrice || 0; base = rate * units * qty;
-      lines.push({ label: `${perPiece}${units} acre × ₹${rate}/acre`, quantity: units * qty, unit: 'acre', rate, amount: round2(base) });
+      const bookedArea = (Number.isFinite(parsedLandSize) && parsedLandSize > 0) ? parsedLandSize : 1;
+      const fallbackRate = bookedBase > 0 ? round2(bookedBase / Math.max(0.5, bookedArea * qty)) : 0;
+      const rate = land > 0 ? land : fallbackRate;
+      usedBookingBaseFallback = !(land > 0);
+      base = round2(rate * units * qty);
+      lines.push({ label: `${perPiece}${units} acre × ₹${rate}/acre`, quantity: units * qty, unit: 'acre', rate, amount: base });
       break;
     }
     case 'daily': {
-      const rate = daily || booking.basePrice || 0; base = rate * days * qty;
-      lines.push({ label: `${perPiece}${days} day × ₹${rate}/day`, quantity: days * qty, unit: 'day', rate, amount: round2(base) });
+      const bookedDays = Number(booking.estimatedDuration) || 1;
+      const fallbackRate = bookedBase > 0 ? round2(bookedBase / Math.max(1, bookedDays * qty)) : 0;
+      const rate = daily > 0 ? daily : fallbackRate;
+      usedBookingBaseFallback = !(daily > 0);
+      base = round2(rate * days * qty);
+      lines.push({ label: `${perPiece}${days} day × ₹${rate}/day`, quantity: days * qty, unit: 'day', rate, amount: base });
       break;
     }
-    case 'monthly': base = service?.monthly_price || booking.basePrice || 0; lines.push({ label: 'Monthly rental', amount: round2(base) }); break;
-    default: base = booking.basePrice || 0; lines.push({ label: 'Service charge', amount: round2(base) });
+    case 'monthly':
+      base = Number(service?.monthly_price) || bookedBase || 0;
+      usedBookingBaseFallback = !(Number(service?.monthly_price) > 0);
+      lines.push({ label: 'Monthly rental', amount: round2(base) });
+      break;
+    default:
+      base = bookedBase;
+      usedBookingBaseFallback = true;
+      lines.push({ label: 'Service charge', amount: round2(base) });
   }
-  for (const impl of attachmentInRate ? [] : (booking.selectedImplements || [])) {
+  for (const impl of (attachmentInRate || usedBookingBaseFallback) ? [] : (booking.selectedImplements || [])) {
     const p = impl.pricing || {};
     const name = impl.title || impl.name || 'Attachment';
     let add = 0; let unit = '';
@@ -724,14 +810,16 @@ const finalizeMachineryBilling = async (booking, { service = null, equipment = n
   if (booking.rental_type === 'distance_based') require('./distanceTripService').freezeTrip(booking, now);
   const calc = computeMachineryBase({ booking, service, equipment, workUnits, now });
   const base = calc.base;
-  const gst = round2((base * gstPct) / 100);
+  const discount = round2(Math.min(base, Math.max(0, Number(booking.discount) || 0)));
+  const discountedBase = round2(base - discount);
+  const gst = round2((discountedBase * gstPct) / 100);
   const penalty = round2(booking.penalty || 0);
   // Travel charge: paid by the farmer on top, passed to the vendor in full (no GST, no commission, not company revenue)
   const travel = round2(booking.travelCharge || 0);
-  // Platform fee: the rate frozen when the farmer booked, on the service base. All company revenue (no GST, no vendor share).
+  // Platform fee: the rate frozen when the farmer booked, on the discounted service base. All company revenue (no GST, no vendor share).
   const platformFeePct = booking.paymentMethod === 'plan_benefit' ? 0 : getBookingPlatformFeePercentage(booking);
-  const platformFee = computePlatformFee(base, platformFeePct);
-  const grandTotal = round2(base + gst + penalty + travel + platformFee);
+  const platformFee = computePlatformFee(discountedBase, platformFeePct);
+  const grandTotal = round2(discountedBase + gst + penalty + travel + platformFee);
   const vendorEarning = round2((base * payoutPct) / 100);
   const vendorTotalEarning = round2(vendorEarning + travel);
 
@@ -795,6 +883,7 @@ module.exports = {
   getRentalSettings,
   ensureBill,
   settleVendorCash,
+  resolveTimerRatePerMinute,
   computeMachineryBase,
   RENTAL_HOUR_GRACE_MS,
   RENTAL_DAY_GRACE_MS,
@@ -807,22 +896,85 @@ module.exports = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Builds the canonical real-time socket payload for vendor booking request alerts.
+ * Shared by initial dispatch and vendor re-selection so all fields stay in sync.
+ */
+const buildVendorBookingAlertPayload = (booking, {
+  serviceTitle = null,
+  customerName = 'Customer',
+  customerPhone = undefined,
+  distance = null,
+  unitLabel = null,
+  equipmentName = null
+} = {}) => ({
+  bookingId: booking._id,
+  bookingNumber: booking.bookingNumber,
+  serviceName: serviceTitle || booking.serviceName || 'Equipment Booking',
+  serviceCategory: booking.serviceCategory || 'Category',
+  categoryIcon: booking.categoryIcon || null,
+  brandName: booking.brandName || null,
+  brandIcon: booking.brandIcon || null,
+  equipmentId: booking.equipmentId?._id || booking.equipmentId || null,
+  equipmentName: equipmentName || booking.equipmentId?.name || null,
+  customerName,
+  customerPhone,
+  scheduledDate: booking.scheduledDate,
+  scheduledTime: booking.scheduledTime,
+  timeSlot: booking.timeSlot,
+  price: booking.finalAmount,
+  finalAmount: booking.finalAmount,
+  basePrice: booking.basePrice,
+  tax: booking.tax,
+  gstPercentage: booking.gstPercentage,
+  visitingCharges: booking.visitingCharges,
+  travelCharge: booking.travelCharge || 0,
+  platformFee: booking.platformFee || 0,
+  // what the vendor still has to collect: nothing when the farmer already paid online
+  paymentMethod: booking.paymentMethod,
+  paymentStatus: booking.paymentStatus,
+  advancePaid: getAdvancePaid(booking),
+  address: booking.address,
+  distance,
+  rental_type: booking.rental_type || '',
+  fulfillmentMode: booking.fulfillmentMode || '',
+  estimatedDuration: booking.estimatedDuration ?? '',
+  endDate: booking.endDate || null,
+  landSize: booking.landSize || '',
+  cropType: booking.cropType || null,
+  chemicalUsed: booking.chemicalUsed || null,
+  unitsBooked: booking.unitsBooked ?? null,
+  unitLabel: unitLabel || booking.categoryId?.unitLabel || null,
+  estimatedKm: booking.distanceTrip?.estimatedKm || '',
+  estimatedFare: booking.distanceTrip?.estimatedFare || '',
+  bookedItems: Array.isArray(booking.bookedItems) ? booking.bookedItems : [],
+  selectedImplements: Array.isArray(booking.selectedImplements) ? booking.selectedImplements : [],
+  playSound: true,
+  message: `New booking request from ${customerName}!`
+});
+
+/**
  * Sends a booking request to its (single, farmer-selected) vendor: BookingRequest row,
  * realtime alert, push and DB notification. Used at creation for cash bookings and after the
  * payment is verified for online bookings.
  */
 const dispatchVendorRequest = async (booking, { io = null, distance = null, chosenVendor = null } = {}) => {
   const Service = require('../models/Service');
+  const Category = require('../models/Category');
+  const VendorEquipment = require('../models/VendorEquipment');
   const { createNotification } = require('../controllers/notificationControllers/notificationController');
   const { sendNewBookingNotification } = require('./firebaseNotificationService');
   const vendorId = booking.vendorId;
   if (!vendorId) return;
-  const [user, service] = await Promise.all([
+  const [user, service, category, equipment] = await Promise.all([
     User.findById(booking.userId).select('name phone'),
-    Service.findById(booking.serviceId).select('title')
+    booking.serviceId ? Service.findById(booking.serviceId).select('title') : null,
+    booking.categoryId ? Category.findById(booking.categoryId).select('unitLabel title').lean() : null,
+    booking.equipmentId ? VendorEquipment.findById(booking.equipmentId).select('name').lean() : null
   ]);
-  const serviceTitle = service?.title || booking.serviceName || 'Service';
+  const serviceTitle = service?.title || booking.serviceName || equipment?.name || 'Service';
   const customerName = user?.name || 'Customer';
+  const unitLabel = category?.unitLabel || null;
+  const equipmentName = equipment?.name || null;
 
   try {
     await BookingRequest.create({
@@ -834,41 +986,14 @@ const dispatchVendorRequest = async (booking, { io = null, distance = null, chos
   }
 
   if (io) {
-    const bookingData = {
-      bookingId: booking._id,
-      bookingNumber: booking.bookingNumber,
-      serviceName: serviceTitle,
-      serviceCategory: booking.serviceCategory || 'Category',
+    const bookingData = buildVendorBookingAlertPayload(booking, {
+      serviceTitle,
       customerName,
       customerPhone: user?.phone,
-      scheduledDate: booking.scheduledDate,
-      scheduledTime: booking.scheduledTime,
-      timeSlot: booking.timeSlot,
-      price: booking.finalAmount,
-      finalAmount: booking.finalAmount,
-      basePrice: booking.basePrice,
-      tax: booking.tax,
-      gstPercentage: booking.gstPercentage,
-      visitingCharges: booking.visitingCharges,
-      travelCharge: booking.travelCharge || 0,
-      platformFee: booking.platformFee || 0,
-      // what the vendor still has to collect: nothing when the farmer already paid online
-      paymentMethod: booking.paymentMethod,
-      paymentStatus: booking.paymentStatus,
-      advancePaid: getAdvancePaid(booking),
-      address: booking.address,
       distance,
-      rental_type: booking.rental_type || '',
-      fulfillmentMode: booking.fulfillmentMode || '',
-      estimatedDuration: booking.estimatedDuration || '',
-      endDate: booking.endDate || null,
-      landSize: booking.landSize || '',
-      estimatedKm: booking.distanceTrip?.estimatedKm || '',
-      estimatedFare: booking.distanceTrip?.estimatedFare || '',
-      selectedImplements: booking.selectedImplements || [],
-      playSound: true,
-      message: `New booking request from ${customerName}!`
-    };
+      unitLabel,
+      equipmentName
+    });
     const room = `vendor_${vendorId.toString()}`;
     io.to(room).emit('new_booking_request', bookingData);
     io.to(room).emit('new_booking', bookingData);
@@ -890,6 +1015,10 @@ const dispatchVendorRequest = async (booking, { io = null, distance = null, chos
         scheduledTime: booking.scheduledTime,
         price: booking.finalAmount,
         distance,
+        unitsBooked: booking.unitsBooked ?? null,
+        unitLabel,
+        rental_type: booking.rental_type || '',
+        estimatedDuration: booking.estimatedDuration ?? '',
         location: `${booking.address?.city || ''}, ${booking.address?.state || ''}`.trim()
       });
       pushSent = true;
@@ -902,7 +1031,7 @@ const dispatchVendorRequest = async (booking, { io = null, distance = null, chos
     vendorId,
     type: 'booking_request',
     title: 'New Booking Request',
-    message: `New booking request for ${serviceTitle} from ${customerName}`,
+    message: `New booking request for ${serviceTitle}${booking.unitsBooked > 0 ? ` (${booking.unitsBooked} ${unitLabel || 'pcs'})` : ''} from ${customerName}`,
     relatedId: booking._id,
     relatedType: 'booking',
     priority: 'high',
@@ -910,7 +1039,9 @@ const dispatchVendorRequest = async (booking, { io = null, distance = null, chos
     data: {
       bookingId: booking._id, serviceName: serviceTitle, customerName, customerPhone: user?.phone,
       scheduledDate: booking.scheduledDate, scheduledTime: booking.scheduledTime,
-      location: booking.address, price: booking.finalAmount, distance
+      location: booking.address, price: booking.finalAmount, distance,
+      unitsBooked: booking.unitsBooked ?? null, unitLabel,
+      rental_type: booking.rental_type || '', estimatedDuration: booking.estimatedDuration ?? ''
     },
     pushData: { type: 'new_booking', dataOnly: false, priority: 'high', link: `/vendor/booking/${booking._id}` }
   }).catch(err => console.error('[Notification] Background save error (vendor):', err));
@@ -1092,10 +1223,10 @@ const findVendorSlotConflict = async (target, vendorId, { excludeId = null, stat
   return null;
 };
 
-/** Flushes any open running/paused interval and marks the timer finished. */
+/** Flushes any open running/paused interval and marks the timer finished. Never flips an unstarted timer to COMPLETED. */
 const closeServiceTimer = (booking, now = new Date(), status = 'COMPLETED') => {
   const t = booking.serviceTimer;
-  if (!t) return;
+  if (!t || !['RUNNING', 'PAUSED'].includes(t.status)) return;
   if (t.status === 'RUNNING' && t.currentSessionStartedAt) {
     t.accumulatedActiveSeconds = (t.accumulatedActiveSeconds || 0) +
       Math.max(0, Math.floor((now - new Date(t.currentSessionStartedAt)) / 1000));
@@ -1133,4 +1264,4 @@ const cancelBookingWithRefund = async (bookingId, { allowedStatuses, by, reason,
   return { booking, refunded };
 };
 
-Object.assign(module.exports, { applyOnlinePayment, dispatchVendorRequest, CONFLICT_STATUSES, findVendorSlotConflict, closeServiceTimer, cancelBookingWithRefund });
+Object.assign(module.exports, { applyOnlinePayment, buildVendorBookingAlertPayload, dispatchVendorRequest, CONFLICT_STATUSES, findVendorSlotConflict, closeServiceTimer, cancelBookingWithRefund });
