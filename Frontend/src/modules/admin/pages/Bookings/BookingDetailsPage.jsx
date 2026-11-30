@@ -11,6 +11,7 @@ import { adminBookingService } from '../../../../services/adminBookingService';
 import { toastManager } from '../../../../utils/toastManager';
 import { formatFullAddress } from '../../../../utils/formatAddress';
 import { formatDateTimeDDMMYYYY } from '../../../../utils/formatDate';
+import { hourlyPayText } from '../../../../utils/workerPayment';
 
 const BookingDetailsPage = () => {
     const { id } = useParams();
@@ -276,6 +277,16 @@ const BookingDetailsPage = () => {
                                     );
                                 })}
                             </div>
+                            {booking.workerTiming.pay && (
+                                <div className={`mt-3 rounded-xl p-3 text-xs border ${booking.workerTiming.pay.payFullTime ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-gray-50 border-gray-100 text-gray-700'}`}>
+                                    <span className="font-bold">{hourlyPayText(booking.workerTiming.pay)}</span>
+                                    {booking.workerTiming.pay.payFullTime && booking.workerTiming.pay.payFullTimeAt && (
+                                        <span className="block text-[11px] mt-0.5 text-emerald-700">
+                                            Chosen by the farmer on {new Date(booking.workerTiming.pay.payFullTimeAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}. Normal commission applied.
+                                        </span>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -292,7 +303,7 @@ const BookingDetailsPage = () => {
                         const showQuote = !bill || (billTotal === 0 && n(booking.advancePaidAmount) > 0);
                         const rows = wp ? [
                             { label: `Agreed rate (per ${String(wp.rateUnit || '').toLowerCase() === 'theka' ? 'theka' : String(wp.rateUnit || '').toLowerCase().startsWith('hour') ? 'hour' : 'day'})`, value: n(wp.agreedRate) },
-                            { label: 'Worker wage (gross)', value: n(wp.grossAmount) },
+                            { label: `Worker wage (gross)${booking.workerTiming?.pay?.payFullTime ? ' — full booked time, farmer\'s choice' : ''}`, value: n(wp.grossAmount) },
                             { label: `Platform commission${wp.commissionRate ? ` (${wp.commissionRate}%)` : ''}`, value: n(wp.commissionAmount) },
                             { label: 'Worker earns (net)', value: n(wp.netEarning) }
                         ] : !showQuote ? [

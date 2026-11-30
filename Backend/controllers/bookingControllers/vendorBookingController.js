@@ -1621,12 +1621,17 @@ const startTrip = async (req, res) => {
     if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
 
     const now = new Date();
+    // Day rental: the 24-hour days run from this handover (early or late), so the return time moves with it, the same as the bill
+    const handoverDays = Math.floor(Number(booking.estimatedDuration));
+    const dueBack = isRental && booking.rental_type === 'daily' && booking.fulfillmentMode === 'rental' && handoverDays >= 1
+      ? new Date(now.getTime() + handoverDays * 86400000) : null;
     const claimed = await Booking.findOneAndUpdate(
       { _id: booking._id, vendorId, status: { $in: validInitial } },
       {
         $set: {
           status: BOOKING_STATUS.IN_PROGRESS,
           startedAt: now,
+          ...(dueBack ? { endDate: dueBack } : {}),
           arrivedAt: booking.arrivedAt || now,
           visitedAt: booking.visitedAt || now,
           start_kilometer_photo: start_kilometer_photo || null,
@@ -1681,7 +1686,9 @@ const startTrip = async (req, res) => {
         title: !isRental ? '🚜 Service Started' : '📦 Equipment Handed Over',
         message: !isRental
           ? `The operator has verified your OTP and started work for ${serviceName}.`
-          : `The equipment for booking ${claimed.bookingNumber} has been handed over. Rental period is now active.`,
+          : `The equipment for booking ${claimed.bookingNumber} has been handed over. Rental period is now active.${dueBack
+            ? ` Please return it by ${dueBack.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}.`
+            : ''}`,
         relatedId: claimed._id,
         relatedType: 'booking',
         priority: 'high',
@@ -1695,7 +1702,7 @@ const startTrip = async (req, res) => {
     const io = req.app.get('io') || global.io;
     if (io) {
       io.to(`user_${claimed.userId}`).emit('booking_updated', {
-        bookingId: claimed._id, status: BOOKING_STATUS.IN_PROGRESS, startedAt: claimed.startedAt,
+        bookingId: claimed._id, status: BOOKING_STATUS.IN_PROGRESS, startedAt: claimed.startedAt, endDate: claimed.endDate || null,
         message: !isRental ? 'Machinery service started' : 'Equipment handed over'
       });
       io.to(`booking_${claimed._id}`).emit('worker_otp_verified', {

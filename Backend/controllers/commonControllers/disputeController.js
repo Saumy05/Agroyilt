@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -396,7 +396,7 @@ const getAdminDisputeById = async (req, res) => {
         bookingType: a.bookingType,
         workerName: worker?.name || '', workerPhone: worker?.phone || '', isOfflineMember: !!worker?.isOfflineMember,
         agreedPay: original, commissionRate: a.commissionRate ?? 10,
-        workedMinutes: a.workedMinutes ?? null, travelCharge: a.travelCharge || 0,
+        workedMinutes: a.workedMinutes ?? null, bookedMinutes: a.bookedBaseMinutes ?? null, payFullTime: Boolean(a.payFullTime), travelCharge: a.travelCharge || 0,
         isCash: isCashAssignment(a, dispute.workerRequestId),
         workStarted: a.visitOtpStatus === 'VERIFIED', workStopped: a.workStatus === 'SUBMITTED',
         canDecide: a.assignmentStatus === 'CONFIRMED' && a.completionStatus === 'PENDING' && ['PENDING', 'FAILED'].includes(a.settlementStatus),

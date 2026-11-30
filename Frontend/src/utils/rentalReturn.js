@@ -30,22 +30,18 @@ export const formatAppDateTime = (d) => {
 };
 
 /**
- * When a day rental is due back: the server's return time, pushed later when the machine was handed over late
- * (the 24-hour days then run from the real handover). Null when it cannot be worked out or this is not a day rental.
+ * When a day rental is due back. Once handed over, the 24-hour days run from the real handover (early or late), the same as
+ * the bill; before that, the booked return time. Null when it cannot be worked out or this is not a day rental.
  */
 export const getRentalReturnAt = (b) => {
   if (!isDayRental(b)) return null;
-  const planned = b.endDate ? new Date(b.endDate) : null;
-  let due = planned && !isNaN(planned.getTime()) ? planned : null;
   const days = Math.floor(Number(b.estimatedDuration));
   if (b.startedAt && days >= 1) {
     const handedOver = new Date(b.startedAt).getTime();
-    if (!isNaN(handedOver)) {
-      const fromHandover = new Date(handedOver + days * DAY_MS);
-      if (!due || fromHandover > due) due = fromHandover;
-    }
+    if (!isNaN(handedOver)) return new Date(handedOver + days * DAY_MS);
   }
-  return due;
+  const planned = b.endDate ? new Date(b.endDate) : null;
+  return planned && !isNaN(planned.getTime()) ? planned : null;
 };
 
 /** "Return Mon, 2 Nov · 9:00 AM" (or "Return by" before the handover), or null. */

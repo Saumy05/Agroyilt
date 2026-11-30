@@ -6,8 +6,11 @@ import {
 } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toastManager } from '../../../../../utils/toastManager';
-import { workLength } from '../../../../../utils/workerPayment';
+import { workLength, workTimePayNote } from '../../../../../utils/workerPayment';
 import { syncServerClock, nowMs } from '../../../../../utils/serverClock';
+import { workClock, fmtClock } from '../../../../../utils/workClock';
+import WorkerTimesList from './WorkerTimesList';
+import PayFullTimeCard from './PayFullTimeCard';
 
 // The last minutes of a booking in which the farmer may ask for more time (the server enforces it too)
 const EXTENSION_WINDOW_MINUTES = 10;
@@ -23,7 +26,8 @@ const ActiveWorkMonitoringHub = ({
   workers = [],
   onOpenExtensionModal,
   showEndOtpCard = true,
-  showNextStepTip = true
+  showNextStepTip = true,
+  onChanged
 }) => {
   syncServerClock(trackingData?.serverTime);
   const [elapsed, setElapsed] = useState('00:00:00');
@@ -41,6 +45,8 @@ const ActiveWorkMonitoringHub = ({
   }, [workers]);
 
   const primaryWorker = activeWorkers[0] || workers[0] || {};
+  // more than one worker: the big clock runs from the first start, and each worker's own time is listed below it
+  const multiWorker = workers.filter(w => !w.isDecreased && (w.journeyStatus || '').toUpperCase() !== 'CANCELLED').length > 1;
   const isStopped = (w) => w.journeyStatus === 'WORK_SUBMITTED' || w.workStatus === 'SUBMITTED';
   // Every worker on site has tapped Stop Work: the clock stops and the farmer is asked to inspect
   const allStopped = activeWorkers.length > 0 && activeWorkers.every(isStopped);
@@ -84,8 +90,7 @@ const ActiveWorkMonitoringHub = ({
   const breakStartMs = clockWorker.breakStatus === 'ON_BREAK' && clockWorker.breakStartedAt
     ? new Date(clockWorker.breakStartedAt).getTime() : null;
   const onBreak = Boolean(breakStartMs) && !isNaN(breakStartMs);
-  // a running break resumes by itself when the day's allowance is used up: never count more break than is left
-  const breakLeftMs = Math.max(0, (Number(clockWorker.breakMaxMinutes) || 60) * 60000 - doneBreakMs);
+  const breakMaxMinutes = Number(clockWorker.breakMaxMinutes) || 60;
   const [breakUsed, setBreakUsed] = useState('00:00:00');
   const [breakTotalMs, setBreakTotalMs] = useState(0);
 
@@ -105,27 +110,22 @@ const ActiveWorkMonitoringHub = ({
   // Live stopwatch ticking every 1 second (frozen once work has stopped)
   useEffect(() => {
     const updateStopwatch = () => {
-      const now = stopTimestamp || nowMs();
-      const runningBreakMs = onBreak && !stopTimestamp ? Math.min(breakLeftMs, Math.max(0, now - breakStartMs)) : 0;
-      const totalBreakMs = doneBreakMs + runningBreakMs;
-      const diffMs = Math.max(0, now - startTimestamp - totalBreakMs);
-      const totalSecs = Math.floor(diffMs / 1000);
-      setElapsedSeconds(totalSecs);
-      setBreakTotalMs(totalBreakMs);
-      const bs = Math.floor(totalBreakMs / 1000);
-      setBreakUsed(`${String(Math.floor(bs / 3600)).padStart(2, '0')}:${String(Math.floor((bs % 3600) / 60)).padStart(2, '0')}:${String(bs % 60).padStart(2, '0')}`);
-
-      const hours = String(Math.floor(totalSecs / 3600)).padStart(2, '0');
-      const mins = String(Math.floor((totalSecs % 3600) / 60)).padStart(2, '0');
-      const secs = String(totalSecs % 60).padStart(2, '0');
-      setElapsed(`${hours}:${mins}:${secs}`);
+      // the same maths as the worker's own timer and the per-worker rows (utils/workClock)
+      const c = workClock({
+        startMs: startTimestamp, stopMs: stopTimestamp, doneBreakMinutes: doneBreakMs / 60000,
+        breakStartMs: onBreak ? breakStartMs : null, breakMaxMinutes
+      }, nowMs());
+      setElapsedSeconds(Math.floor(c.workMs / 1000));
+      setBreakTotalMs(c.breakMs);
+      setBreakUsed(fmtClock(c.breakMs));
+      setElapsed(fmtClock(c.workMs));
     };
 
     updateStopwatch();
     if (allStopped) return undefined;
     const interval = setInterval(updateStopwatch, 1000);
     return () => clearInterval(interval);
-  }, [startTimestamp, stopTimestamp, allStopped, doneBreakMs, onBreak, breakStartMs, breakLeftMs]);
+  }, [startTimestamp, stopTimestamp, allStopped, doneBreakMs, onBreak, breakStartMs, breakMaxMinutes]);
 
   // Progress and schedule metrics
   const elapsedMinutes = Math.floor(elapsedSeconds / 60);
@@ -243,6 +243,7 @@ const ActiveWorkMonitoringHub = ({
               <span className={`w-2.5 h-2.5 rounded-full shadow-sm ${allStopped ? 'bg-slate-300' : 'bg-emerald-300 animate-pulse'}`} />
               <span className="text-[11px] font-black uppercase tracking-wider text-white/80">
                 {allStopped ? 'Total Work Time' : onBreak ? 'Work Time (paused: on break)' : 'Work Time'}
+                {multiWorker ? ' · from first start' : ''}
               </span>
             </div>
           </div>
@@ -259,7 +260,7 @@ const ActiveWorkMonitoringHub = ({
           </div>
 
           <div className="flex items-center justify-between text-xs text-white/80 pt-2 border-t border-white/20">
-            <span className="text-[11px] font-semibold">For information only — the price is fixed</span>
+            <span className="text-[11px] font-semibold">{workTimePayNote({ bookingType: trackingData?.bookingType })}</span>
             <span className="font-bold text-white text-[11px]">{allStopped ? `⏹ Stopped ${stopDisplay}` : onBreak ? '☕ On break' : '🟢 Running'}</span>
           </div>
         </div>
@@ -320,6 +321,12 @@ const ActiveWorkMonitoringHub = ({
           )}
         </div>
       </div>
+
+      {/* ── Each worker's own time (bookings with more than one worker) ── */}
+      <WorkerTimesList workers={workers} isDaily={isDaily} />
+
+      {/* ── HOURLY, stopped early: optionally pay the full booked time ── */}
+      <PayFullTimeCard requestId={trackingData?.requestId} workers={workers} onChanged={onChanged} />
 
       {/* ── Next Step: End OTP Card ── */}
       {workerWithEndOtp?.completionOtp ? (

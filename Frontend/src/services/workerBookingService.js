@@ -257,6 +257,12 @@ confirmFarmerRequest: async (id, accept) => {
     const response = await api.post(`/users/farmer-worker-request/${requestId}/assignment/${assignmentId}/resume-break`);
     return response.data;
   },
+
+  /** HOURLY, after Stop Work: farmer chooses to pay the worker for the full booked time instead of the time worked */
+  payFullTime: async (requestId, assignmentId) => {
+    const response = await api.post(`/users/farmer-worker-request/${requestId}/assignment/${assignmentId}/pay-full-time`);
+    return response.data;
+  },
 };
 
 export default workerBookingService;

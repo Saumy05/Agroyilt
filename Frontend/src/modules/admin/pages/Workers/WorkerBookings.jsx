@@ -27,6 +27,7 @@ import workerService from '../../services/workerService';
 import LogoLoader from '../../../../components/common/LogoLoader';
 import { toastManager } from '../../../../utils/toastManager';
 import { to12HourText } from '../../../../utils/bookingDisplay';
+import { hourlyPayText } from '../../../../utils/workerPayment';
 
 // What a farmer's open request is waiting on
 const OPEN_REQUEST_STATUS = {
@@ -854,6 +855,14 @@ const WorkerBookings = () => {
                         <span className="text-slate-400 block font-medium">Agreed Rate</span>
                         <span className="font-bold text-slate-800">
                           ₹{Number(selectedBooking.agreedRate).toLocaleString('en-IN')} / {selectedBooking.bookingType === 'THEKA' || String(selectedBooking.rateUnit || '').toLowerCase() === 'theka' ? 'theka' : String(selectedBooking.rateUnit || '').toLowerCase().startsWith('hour') ? 'hr' : 'day'}
+                        </span>
+                      </div>
+                    )}
+                    {selectedBooking.hourlyPay && (
+                      <div className="col-span-full">
+                        <span className="text-slate-400 block font-medium">Paid Time</span>
+                        <span className={`font-bold ${selectedBooking.hourlyPay.payFullTime ? 'text-emerald-700' : 'text-slate-800'}`}>
+                          {hourlyPayText(selectedBooking.hourlyPay)}
                         </span>
                       </div>
                     )}

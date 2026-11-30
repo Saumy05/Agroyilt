@@ -490,6 +490,7 @@ const BookingTrack = () => {
       fetchSnapshot(false);
       toastManager.info('1-hour lunch break started.');
     });
+    socket.on('assignment_pay_updated', () => fetchSnapshot(false));
     socket.on('assignment_break_resumed', () => {
       fetchSnapshot(false);
       toastManager.success('Break finished — work resumed!');
@@ -525,6 +526,7 @@ const BookingTrack = () => {
       socket.off('daily_completion_otp_verified');
       socket.off('assignment_break_started');
       socket.off('assignment_break_resumed');
+      socket.off('assignment_pay_updated');
       socket.emit('leave_tracking', id);
     };
   }, [socket, id, fetchSnapshot]);
@@ -885,6 +887,7 @@ const BookingTrack = () => {
             trackingData={trackingData}
             workers={workersList}
             onOpenExtensionModal={() => setIsExtensionModalOpen(true)}
+            onChanged={() => fetchSnapshot(false)}
           />
         )}
 

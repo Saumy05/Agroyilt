@@ -233,13 +233,12 @@ function rentalSpan({ rental_type, fulfillmentMode, scheduledDate, timeSlot, sch
   const startStr = (typeof timeSlot === 'object' && timeSlot?.start) || (typeof scheduledTime === 'string' ? scheduledTime.split('-')[0].trim() : '');
   const startMs = appInstantMs(scheduledDate, startStr);
   if (startMs === null) return null;
-  let endMs = startMs + days * DAY_MS;
-  // Handed over late: each 24-hour day runs from the real handover, so the machine is out until then
+  // Once handed over, each 24-hour day runs from the real handover (early or late), the same as the bill
   if (startedAt) {
     const handoverMs = new Date(startedAt).getTime();
-    if (Number.isFinite(handoverMs)) endMs = Math.max(endMs, handoverMs + days * DAY_MS);
+    if (Number.isFinite(handoverMs)) return { startMs: Math.min(startMs, handoverMs), endMs: handoverMs + days * DAY_MS };
   }
-  return { startMs, endMs };
+  return { startMs, endMs: startMs + days * DAY_MS };
 }
 
 module.exports = {

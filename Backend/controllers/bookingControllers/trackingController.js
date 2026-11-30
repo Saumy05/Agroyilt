@@ -465,7 +465,9 @@ exports.getTrackingSnapshot = async (req, res) => {
         completedAt: b.workCompletedAt || b.completedAt || null,
         visitOtp: finalVisitOtp,
         completionOtp: finalCompletionOtp,
-        completionProof: b.completionProof || null
+        completionProof: b.completionProof || null,
+        // HOURLY, after Stop Work: the farmer may pay the full booked time instead of the time worked
+        payFullTime: isIndAssign ? require('../../services/workerSettlementService').fullTimeOption(b, parentRequest) : null
       };
     });
 

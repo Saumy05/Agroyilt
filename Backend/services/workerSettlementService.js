@@ -101,8 +101,10 @@ const repriceHourlyByTime = async (assignmentId) => {
   const end = a.workSubmittedAt || new Date();
   const elapsed = Math.ceil((end.getTime() - new Date(a.workStartedAt).getTime()) / 60000);
   const workedMinutes = Math.min(baseMinutes, Math.max(1, elapsed - (Number(a.breakDurationMinutes) || 0)));
+  // the farmer may choose to pay the full booked time (setPayFullTime); the commission is taken as normal on that pay
+  const paidMinutes = a.payFullTime ? baseMinutes : workedMinutes;
 
-  const baseGrossP = Math.round(toP(a.agreedRate) * (workedMinutes / 60));
+  const baseGrossP = Math.round(toP(a.agreedRate) * (paidMinutes / 60));
   const baseCommissionP = Math.floor((baseGrossP * (a.commissionRate ?? 10)) / 100);
   const grossP = baseGrossP + extGrossP;
   const commissionP = baseCommissionP + extCommissionP;
@@ -110,12 +112,57 @@ const repriceHourlyByTime = async (assignmentId) => {
   const updated = await IndWorkerAssignment.findOneAndUpdate(
     { _id: a._id, settlementStatus: 'PENDING', completionStatus: 'PENDING' },
     {
-      $set: { grossAmount: toINR(grossP), commissionAmount: toINR(commissionP), netEarning: toINR(grossP - commissionP), workedMinutes },
-      $push: { auditLog: audit('priced_by_time', 'system', null, { workedMinutes, baseMinutes, gross: toINR(grossP) }) }
+      $set: { grossAmount: toINR(grossP), commissionAmount: toINR(commissionP), netEarning: toINR(grossP - commissionP), workedMinutes, paidMinutes, bookedBaseMinutes: baseMinutes },
+      $push: { auditLog: audit('priced_by_time', 'system', null, { workedMinutes, paidMinutes, baseMinutes, payFullTime: Boolean(a.payFullTime), gross: toINR(grossP) }) }
     },
     { new: true }
   );
   return { repriced: !!updated, workedMinutes, bookedMinutes: baseMinutes, assignment: updated || a };
+};
+
+/**
+ * The farmer's "pay the full booked time" choice for one HOURLY assignment, for the screens and the endpoint.
+ * extraAmount = what choosing it adds for the farmer, in the same paise maths as repriceHourlyByTime and the cash builder:
+ *   cash   -> the extra pay + its platform fee (the farmer hands over more cash)
+ *   online -> the extra pay only (the platform fee was prepaid and is kept either way, so the refund is that much smaller)
+ * Null when it does not apply (DAILY / THEKA, or the time has not been priced yet).
+ */
+const fullTimeOption = (a, parent) => {
+  const type = a.bookingType || parent?.bookingType;
+  if (type === 'DAILY' || type === 'THEKA') return null;
+  if (a.workedMinutes == null || a.bookedBaseMinutes == null) return null;
+  const rateP = toP(a.agreedRate);
+  const feeRate = Number(parent?.financialSnapshot?.platformChargeRate) || 0;
+  const isCash = isCashAssignment(a, parent);
+  const grossFor = (m) => Math.round(rateP * (m / 60));
+  const withFee = (g) => g + (isCash ? Math.round((g * feeRate) / 100) : 0);
+  const extraP = Math.max(0, withFee(grossFor(a.bookedBaseMinutes)) - withFee(grossFor(a.workedMinutes)));
+  const chosen = Boolean(a.payFullTime);
+  const open = a.workStatus === 'SUBMITTED' && a.completionStatus === 'PENDING' && a.settlementStatus === 'PENDING'
+    && !(a.endOtpDispute && (a.endOtpDispute.isActive || a.endOtpDispute.workerPercent != null));
+  return {
+    chosen,
+    available: open && !chosen && a.workedMinutes < a.bookedBaseMinutes && extraP > 0,
+    workedMinutes: a.workedMinutes,
+    bookedMinutes: a.bookedBaseMinutes,
+    extraAmount: toINR(extraP),
+    isCash
+  };
+};
+
+/**
+ * For the admin screens: how an HOURLY job's pay relates to the time (worked vs paid vs booked) and whether the farmer chose to
+ * pay the full booked time. Null for DAILY / THEKA or before the time is priced.
+ */
+const hourlyPayForAdmin = (a) => {
+  if (!a || a.bookingType === 'DAILY' || a.bookingType === 'THEKA' || a.workedMinutes == null) return null;
+  return {
+    workedMinutes: a.workedMinutes,
+    paidMinutes: a.paidMinutes ?? a.workedMinutes,
+    bookedMinutes: a.bookedBaseMinutes ?? null,
+    payFullTime: Boolean(a.payFullTime),
+    payFullTimeAt: a.payFullTimeAt || null
+  };
 };
 
 // ── cash bookings ────────────────────────────────────────────────────────────────────────────────
@@ -653,6 +700,6 @@ const finishParent = async (parentId) => {
 };
 
 module.exports = {
-  addRefunded, repriceHourlyByTime, settleAssignment, settleCashDay, isCashAssignment, syncParentProgress, finishParent, processBookingRefund, refundUnusedDays, refundWorkerReserveShare,
+  addRefunded, repriceHourlyByTime, fullTimeOption, hourlyPayForAdmin, settleAssignment, settleCashDay, isCashAssignment, syncParentProgress, finishParent, processBookingRefund, refundUnusedDays, refundWorkerReserveShare,
   reconcile, creditFarmerOnce, isPaidOnline, deductCashCommissionOnce, audit, hasStarted, STALE_PROCESSING_MS
 };

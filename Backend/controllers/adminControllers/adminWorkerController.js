@@ -644,6 +644,27 @@ const payWorker = async (req, res) => {
 /**
  * Get all worker jobs (global)
  */
+/** Adds `hourlyPay` (worked / paid / booked time and the farmer's pay-full-time choice) to worker job rows, from their assignments. */
+const attachHourlyPay = async (rows) => {
+  const IndWorkerAssignment = require('../../models/IndWorkerAssignment');
+  const { hourlyPayForAdmin } = require('../../services/workerSettlementService');
+  const ids = rows.map(b => b._id).filter(Boolean);
+  const reqIds = [...new Set(rows.map(b => b.workerRequestId).filter(Boolean).map(String))];
+  if (!ids.length) return rows;
+  const asg = await IndWorkerAssignment.find({ $or: [{ legacyBookingId: { $in: ids } }, ...(reqIds.length ? [{ parentRequestId: { $in: reqIds } }] : [])] })
+    .select('legacyBookingId parentRequestId workerId bookingType workedMinutes paidMinutes bookedBaseMinutes payFullTime payFullTimeAt').lean();
+  const byBooking = new Map(); const byReqWorker = new Map();
+  for (const a of asg) {
+    if (a.legacyBookingId) byBooking.set(String(a.legacyBookingId), a);
+    byReqWorker.set(`${a.parentRequestId}_${a.workerId}`, a);
+  }
+  return rows.map(b => {
+    const a = byBooking.get(String(b._id)) || byReqWorker.get(`${b.workerRequestId}_${b.workerId?._id || b.workerId}`);
+    const hourlyPay = a ? hourlyPayForAdmin(a) : null;
+    return hourlyPay ? { ...b, hourlyPay } : b;
+  });
+};
+
 const getAllWorkerJobs = async (req, res) => {
   try {
     const { status, page = 1, limit = 20, search } = req.query;
@@ -708,7 +729,7 @@ const getAllWorkerJobs = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: await require('../../services/addOnService').attachAddOnOfToBookings(jobs),
+      data: await attachHourlyPay(await require('../../services/addOnService').attachAddOnOfToBookings(jobs)),
       stats: {
         total: allCount,
         completed: completedCount,

@@ -1,13 +1,13 @@
 import React from 'react';
 import { FiClock } from 'react-icons/fi';
-import { workLength } from '../../../../utils/workerPayment';
+import { workLength, workTimePayNote } from '../../../../utils/workerPayment';
 import { getAppLocale } from '../../../../utils/languageUtils';
 
 const time = (d) => (d ? new Date(d).toLocaleTimeString(getAppLocale(), { hour: '2-digit', minute: '2-digit', hour12: true }) : null);
 
 /**
  * How long the worker actually worked (Start OTP → Stop Work), from booking.workTime.
- * Worker bookings are priced up front, so this is information, not billing.
+ * HOURLY is paid for this time (up to the booked time); DAILY and THEKA have a fixed price, so for them it is information only.
  */
 const WorkerWorkTime = ({ workTime }) => {
   if (!workTime) return null;
@@ -44,7 +44,7 @@ const WorkerWorkTime = ({ workTime }) => {
             {workTime.workedDays || 0} of {workTime.bookedDays || '?'} days done · {workLength({ minutes: workTime.minutes })} in total
           </p>
         )}
-        <p className="text-[10px] text-slate-400 mt-1">For information only — the price was fixed when you booked.</p>
+        <p className="text-[10px] text-slate-400 mt-1">{workTimePayNote({ bookingType: workTime.bookingType })}</p>
       </div>
     </div>
   );

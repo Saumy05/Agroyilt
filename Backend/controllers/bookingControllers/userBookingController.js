@@ -2267,8 +2267,10 @@ const extendRental = async (req, res) => {
       return res.status(409).json({ success: false, message: 'This machine is already booked after your return time, so it cannot be kept longer.' });
     }
 
-    const pickupMs = appInstantMs(booking.scheduledDate, booking.timeSlot?.start);
-    const previousEnd = booking.endDate || (pickupMs !== null ? new Date(pickupMs + currentDays * DAY_MS) : null);
+    // the days run from the handover once the machine is out, else from the booked pickup (same as the bill)
+    const handoverMs = booking.startedAt ? new Date(booking.startedAt).getTime() : NaN;
+    const pickupMs = Number.isFinite(handoverMs) ? handoverMs : appInstantMs(booking.scheduledDate, booking.timeSlot?.start);
+    const previousEnd = pickupMs !== null ? new Date(pickupMs + currentDays * DAY_MS) : (booking.endDate || null);
     const newEnd = pickupMs !== null ? new Date(pickupMs + newTotal * DAY_MS) : (previousEnd ? new Date(previousEnd.getTime() + days * DAY_MS) : null);
 
     // Atomic on the day count we read: two taps cannot both add days

@@ -154,8 +154,10 @@ const timingForAdmin = (a, nowMs = Date.now()) => {
     };
   }
   return {
-    bookingType: 'HOURLY', breakAllowanceMinutes: max, serverTime: new Date(nowMs),
-    days: [row(1, a.workStartedAt, a.workSubmittedAt, a.breakDurationMinutes, a.breakStatus === 'ON_BREAK' ? a.breakStartedAt : null)]
+    bookingType: a.bookingType === 'THEKA' ? 'THEKA' : 'HOURLY', breakAllowanceMinutes: max, serverTime: new Date(nowMs),
+    days: [row(1, a.workStartedAt, a.workSubmittedAt, a.breakDurationMinutes, a.breakStatus === 'ON_BREAK' ? a.breakStartedAt : null)],
+    // HOURLY: worked vs paid vs booked time, and the farmer's "pay the full booked time" choice
+    pay: require('./workerSettlementService').hourlyPayForAdmin(a)
   };
 };
 

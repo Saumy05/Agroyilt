@@ -409,6 +409,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
             workers={workers}
             onOpenExtensionModal={!allDone ? () => setModal('extend') : undefined}
             showEndOtpCard={false}
+            onChanged={loadTracking}
           />
         )}
 

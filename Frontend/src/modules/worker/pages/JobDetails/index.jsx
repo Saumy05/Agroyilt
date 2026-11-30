@@ -1,4 +1,5 @@
 import { syncServerClock, nowMs } from '../../../../utils/serverClock';
+import { workClock, fmtClock } from '../../../../utils/workClock';
 import { confirmAction } from '../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
@@ -22,16 +23,9 @@ import { useAppNotifications } from '../../../../hooks/useAppNotifications';
 import { useLocationTracking } from '../../../../hooks/useLocationTracking';
 import authStorage from '../../../../utils/authStorage';
 import flutterBridge from '../../../../utils/flutterBridge';
-import { rupees, paymentLineLabel } from '../../../../utils/workerPayment';
+import { rupees, paymentLineLabel, workTimePayNote } from '../../../../utils/workerPayment';
 import { to12HourText } from '../../../../utils/bookingDisplay';
 
-const fmtClock = (ms) => {
-  const totalSecs = Math.floor(Math.max(0, ms) / 1000);
-  const hours = String(Math.floor(totalSecs / 3600)).padStart(2, '0');
-  const mins = String(Math.floor((totalSecs % 3600) / 60)).padStart(2, '0');
-  const secs = String(totalSecs % 60).padStart(2, '0');
-  return `${hours}:${mins}:${secs}`;
-};
 
 // Real-time Active Work Stopwatch component
 // Work time and break time are kept apart: work = time since start − finished breaks − the break running now.
@@ -62,13 +56,11 @@ const ActiveWorkStopwatch = ({ job }) => {
   // still say ON_BREAK after the allowance ran out, so it is only a fallback for payloads without them.
   const hasBreakView = job?.breakStatus !== undefined && job?.breakStatus !== null;
   const doneBreakMinutes = Number(hasBreakView ? job?.breakDurationMinutes : (currentDayLog?.breakDurationMinutes ?? job?.breakDurationMinutes)) || 0;
-  const doneBreakMs = doneBreakMinutes * 60 * 1000;
   const currentBreakStatus = hasBreakView ? job.breakStatus : currentDayLog?.breakStatus;
   const currentBreakStartedAt = hasBreakView ? job?.breakStartedAt : currentDayLog?.breakStartedAt;
   const onBreak = currentBreakStatus === 'ON_BREAK' && Boolean(currentBreakStartedAt);
   const breakStartMs = onBreak ? new Date(currentBreakStartedAt).getTime() : null;
-  // a running break resumes by itself when the day's allowance is used up: never count more break than is left
-  const breakLeftMs = Math.max(0, (Number(job?.breakMaxMinutes) || 60) * 60000 - doneBreakMs);
+  const breakMaxMinutes = Number(job?.breakMaxMinutes) || 60;
 
   // Stopped state (worker tapped Stop Work / Stop Today)
   const statusLower = (job?.status || '').toLowerCase();
@@ -85,20 +77,18 @@ const ActiveWorkStopwatch = ({ job }) => {
 
   useEffect(() => {
     const updateTimer = () => {
-      const now = stopTimestamp || nowMs();
-      const runningBreakMs = onBreak && !stopTimestamp && breakStartMs ? Math.min(breakLeftMs, Math.max(0, now - breakStartMs)) : 0;
-      const totalBreakMs = doneBreakMs + runningBreakMs;
-      const diffMs = Math.max(0, now - startTimestamp - totalBreakMs);
-      setWork(fmtClock(diffMs));
-      setBreakUsed(fmtClock(totalBreakMs));
-      setBreakTaken(totalBreakMs > 0);
+      // the same maths as the farmer's per-worker rows (utils/workClock)
+      const c = workClock({ startMs: startTimestamp, stopMs: stopTimestamp, doneBreakMinutes, breakStartMs, breakMaxMinutes }, nowMs());
+      setWork(fmtClock(c.workMs));
+      setBreakUsed(fmtClock(c.breakMs));
+      setBreakTaken(c.breakMs > 0);
     };
 
     updateTimer();
     if (isStopped && stopTimestamp) return undefined;
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [startTimestamp, stopTimestamp, isStopped, doneBreakMs, onBreak, breakStartMs, breakLeftMs]);
+  }, [startTimestamp, stopTimestamp, isStopped, doneBreakMinutes, breakStartMs, breakMaxMinutes]);
 
   const startDisplay = useMemo(() => {
     try {
@@ -140,7 +130,7 @@ const ActiveWorkStopwatch = ({ job }) => {
           </div>
         </div>
         <div className="flex items-center justify-between text-xs text-slate-300/80 pt-2.5 mt-2.5 border-t border-white/10">
-          <span className="text-[10px] font-semibold">For information only — the rate is fixed</span>
+          <span className="text-[10px] font-semibold">{workTimePayNote(job, 'worker')}</span>
           <span className="font-bold text-white text-[11px]">⏹ Stopped {stopDisplay}</span>
         </div>
       </div>
@@ -199,7 +189,7 @@ const ActiveWorkStopwatch = ({ job }) => {
         </div>
       </div>
       <div className="flex items-center justify-between text-xs text-amber-100/80 pt-2.5 mt-2.5 border-t border-white/10">
-        <span className="text-[10px] font-semibold">For information only — the rate is fixed</span>
+        <span className="text-[10px] font-semibold">{workTimePayNote(job, 'worker')}</span>
         <span className="font-bold text-white text-[11px]">🟢 Running</span>
       </div>
     </div>
@@ -258,7 +248,8 @@ const ASSIGNMENT_LIFECYCLE_EVENTS = [
   'assignment_day_completed',
   'assignment_settled',
   'assignment_break_started',
-  'assignment_break_resumed'
+  'assignment_break_resumed',
+  'assignment_pay_updated'
 ];
 
 const LIFECYCLE_STEPS = [
@@ -1426,8 +1417,12 @@ const JobDetails = () => {
                       {(fmtBooked(job.workedMinutes) || fmtBooked(job.bookedMinutes)) && (
                         <div className="bg-white rounded-xl p-3 border border-emerald-100 shadow-sm">
                           <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Paid For</p>
-                          <p className="font-black text-gray-800 text-sm mt-0.5">{fmtBooked(job.workedMinutes) || fmtBooked(job.bookedMinutes)}</p>
-                          <p className="text-[10px] text-gray-500 mt-0.5">{job.workedMinutes ? `of ${fmtBooked(job.bookedMinutes) || 'booked'} booked` : 'Booked'}</p>
+                          <p className="font-black text-gray-800 text-sm mt-0.5">{fmtBooked(job.paidMinutes) || fmtBooked(job.workedMinutes) || fmtBooked(job.bookedMinutes)}</p>
+                          <p className="text-[10px] text-gray-500 mt-0.5">
+                            {job.payFullTime
+                              ? `Full booked time — the farmer chose to pay it (worked ${fmtBooked(job.workedMinutes)})`
+                              : job.workedMinutes ? `of ${fmtBooked(job.bookedMinutes) || 'booked'} booked` : 'Booked'}
+                          </p>
                         </div>
                       )}
                     </div>
@@ -1586,8 +1581,10 @@ const JobDetails = () => {
                               </span>
                             ) : job.bookingType !== 'DAILY' && (job.workedMinutes ? (
                               <span className="text-[11px] text-gray-400">
-                                ₹{Number(job.agreedRate || 0).toLocaleString('en-IN')}/hr × {fmtBooked(job.workedMinutes)} worked
-                                {fmtBooked(job.bookedMinutes) ? ` (${fmtBooked(job.bookedMinutes)} booked)` : ''}
+                                {job.payFullTime
+                                  ? <>₹{Number(job.agreedRate || 0).toLocaleString('en-IN')}/hr × {fmtBooked(job.paidMinutes)} (full booked time, paid by the farmer's choice · worked {fmtBooked(job.workedMinutes)})</>
+                                  : <>₹{Number(job.agreedRate || 0).toLocaleString('en-IN')}/hr × {fmtBooked(job.workedMinutes)} worked
+                                    {fmtBooked(job.bookedMinutes) ? ` (${fmtBooked(job.bookedMinutes)} booked)` : ''}</>}
                               </span>
                             ) : fmtBooked(job.bookedMinutes) ? (
                               <span className="text-[11px] text-gray-400">Maximum for the {fmtBooked(job.bookedMinutes)} booked. Final pay is for the time you actually work.</span>

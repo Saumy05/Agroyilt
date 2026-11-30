@@ -29,7 +29,7 @@ const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }
     const workerNet = Math.round((workerGross - Math.floor(workerGross * job.commissionRate) / 100) * 100) / 100;
     const kind = job.isTeamContract
         ? `Team theka · ${job.teamSize || '?'} people started`
-        : job.bookingType === 'THEKA' ? 'Theka (fixed contract)' : `Hourly${job.workedMinutes ? ` · ${job.workedMinutes} min worked` : ''}`;
+        : job.bookingType === 'THEKA' ? 'Theka (fixed contract)' : `Hourly${job.workedMinutes ? ` · ${job.workedMinutes} min worked` : ''}${job.payFullTime ? ` · farmer chose to pay the full ${job.bookedMinutes || ''} min booked` : ''}`;
     const who = job.isTeamContract ? 'Team' : 'Worker';
     return (
         <div className="p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/60 space-y-3">

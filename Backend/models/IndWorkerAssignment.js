@@ -270,6 +270,13 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
     workSubmittedAt:          { type: Date, default: null },
     // HOURLY: minutes paid for (Start→Stop less breaks, capped at the booked minutes), set when the worker stops
     workedMinutes:            { type: Number, default: null },
+    // HOURLY: the minutes the pay is for: workedMinutes, or the booked minutes when the farmer chose to pay the full time
+    paidMinutes:              { type: Number, default: null },
+    // HOURLY: the booked minutes of the base booking (without extensions), saved when the time is priced
+    bookedBaseMinutes:        { type: Number, default: null },
+    // HOURLY: the farmer chose to pay the full booked time although the worker stopped earlier (normal commission applies)
+    payFullTime:              { type: Boolean, default: false },
+    payFullTimeAt:            { type: Date, default: null },
     completionOtpVerifiedAt:  { type: Date, default: null },
     workCompletedAt:          { type: Date, default: null },
     settledAt:                { type: Date, default: null },

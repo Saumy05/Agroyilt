@@ -1291,6 +1291,68 @@ exports.resumeBreak = async (req, res) => {
   }
 };
 
+/**
+ * POST /users/farmer-worker-request/:id/assignment/:assignmentId/pay-full-time
+ * HOURLY, after Stop Work and before the End OTP: the farmer chooses to pay the worker for the full booked time instead of the
+ * time worked. Only ever raises the pay; the commission is taken as normal. The worker's pay, the cash to collect and the online
+ * refund all follow (they read the priced grossAmount). Idempotent.
+ */
+exports.setPayFullTime = async (req, res) => {
+  try {
+    const { id, assignmentId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(assignmentId)) return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    const a = await IndWorkerAssignment.findById(assignmentId);
+    if (!a || (id && String(a.parentRequestId) !== String(id))) return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    if (!isFarmerSideOf(req, a)) return res.status(403).json({ success: false, message: 'Only the farmer of this booking can do this.' });
+    const parent = await WorkerBookingRequest.findById(a.parentRequestId).select('bookingType paymentMethod financialSnapshot');
+
+    const opt = settlement.fullTimeOption(a, parent);
+    if (!opt) return res.status(400).json({ success: false, message: 'Paying the full time is only for hourly bookings, after the worker stops work.' });
+    if (opt.chosen) return res.json({ success: true, message: 'You already chose to pay the full time.', data: opt });
+    if (!opt.available) {
+      return res.status(409).json({ success: false, message: 'This can no longer be changed (the worker worked the full time, or the job is already finished or in a dispute).', data: opt });
+    }
+    // an open UPI QR was made for the old amount: changing the amount now would leave that payment for review
+    if (a.qrPayment?.status === 'PENDING' && a.qrPayment.expiresAt && new Date(a.qrPayment.expiresAt) > new Date()) {
+      return res.status(409).json({ success: false, message: `A UPI QR for ₹${a.qrPayment.amount} is already open. Pay that, or wait until it expires, then try again.` });
+    }
+
+    const claimed = await IndWorkerAssignment.findOneAndUpdate(
+      { _id: a._id, payFullTime: { $ne: true }, workStatus: 'SUBMITTED', completionStatus: 'PENDING', settlementStatus: 'PENDING' },
+      {
+        $set: { payFullTime: true, payFullTimeAt: new Date() },
+        $push: { auditLog: audit('pay_full_time', 'farmer', req.user._id, { workedMinutes: opt.workedMinutes, bookedMinutes: opt.bookedMinutes, extraAmount: opt.extraAmount }) }
+      },
+      { new: true }
+    );
+    if (!claimed) return res.status(409).json({ success: false, message: 'This job changed just now. Please refresh.' });
+
+    const r = await settlement.repriceHourlyByTime(a._id);
+    if (!r.repriced) {
+      // could not price it: undo the choice so nothing shows a pay the server does not hold
+      await IndWorkerAssignment.updateOne({ _id: a._id, settlementStatus: 'PENDING' }, { $set: { payFullTime: false, payFullTimeAt: null } });
+      return res.status(409).json({ success: false, message: 'The pay could not be updated. Please try again.' });
+    }
+    const fresh = r.assignment;
+
+    emitSafe(`booking_req:${a.parentRequestId}`, 'assignment_pay_updated', {
+      requestId: a.parentRequestId, assignmentId: a._id, workerId: a.workerId, payFullTime: true,
+      grossAmount: fresh.grossAmount, serverTimestamp: new Date()
+    });
+    await notify({
+      recipientType: 'worker', recipientId: a.workerId, type: 'worker_pay_full_time',
+      title: 'The farmer is paying the full time',
+      message: `The farmer chose to pay you for the full booked time. Your pay is now ₹${fresh.grossAmount} (before the app commission).`,
+      relatedId: a._id, relatedType: 'IndWorkerAssignment'
+    });
+
+    return res.json({ success: true, message: 'Done. The worker is paid for the full booked time.', data: settlement.fullTimeOption(fresh, parent) });
+  } catch (err) {
+    console.error('[setPayFullTime]', err);
+    return res.status(500).json({ success: false, message: 'Could not update the pay. Please try again.' });
+  }
+};
+
 // Dedicated DAILY lifecycle handlers
 exports.startDailyDay = exports.startJourney;
 exports.markDailyArrived = exports.markArrived;

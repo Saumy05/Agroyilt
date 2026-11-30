@@ -48,3 +48,27 @@ export const paymentLineLabel = (line) =>
       : line.rateUnit === 'theka' || line.bookingType === 'THEKA'
         ? 'Theka Contract Work'
         : `Booked work (${workLength(line)})`;
+
+/**
+ * The line under a work timer that says how the time affects the money, the same on the worker's and the farmer's screens.
+ * HOURLY is paid for the time worked (Start OTP -> Stop Work, breaks left out), never more than the booked time
+ * (server: workerSettlementService.repriceHourlyByTime). DAILY and THEKA have a fixed price, so their timer is information only.
+ */
+export const workTimePayNote = ({ bookingType, rateUnit } = {}, role = 'farmer') => {
+  if (bookingType === 'DAILY' || rateUnit === 'daily') return 'For information only — the daily rate is fixed';
+  if (bookingType === 'THEKA') return 'For information only — the task price is fixed';
+  return role === 'worker'
+    ? 'Paid for the time worked (breaks not counted), up to the booked time'
+    : 'You pay for the time worked (breaks not counted), up to the booked time';
+};
+
+/**
+ * Admin text for an HOURLY job's paid time (from the server's hourlyPay / workerTiming.pay):
+ *   "Paid for 4 hr — full booked time, the farmer's choice (worked 2h 30m)"  or  "Paid for 2h 30m worked of 4 hr booked"
+ */
+export const hourlyPayText = (pay) => {
+  if (!pay) return null;
+  const booked = pay.bookedMinutes ? workLength({ minutes: pay.bookedMinutes }) : null;
+  if (pay.payFullTime) return `Paid for ${workLength({ minutes: pay.paidMinutes })} — full booked time, the farmer's choice (worked ${workLength({ minutes: pay.workedMinutes })})`;
+  return `Paid for ${workLength({ minutes: pay.workedMinutes })} worked${booked ? ` of ${booked} booked` : ''}`;
+};

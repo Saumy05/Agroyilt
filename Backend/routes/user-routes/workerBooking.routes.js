@@ -40,6 +40,7 @@ router.post('/farmer-worker-request/:id/assignment/:assignmentId/daily-completio
 router.post('/farmer-worker-request/:id/assignment/:assignmentId/regenerate-visit-otp',    authenticate, isUser, fwr.regenerateVisitOtp);
 router.post('/farmer-worker-request/:id/assignment/:assignmentId/start-break',             authenticate, isUser, wac.startBreak);
 router.post('/farmer-worker-request/:id/assignment/:assignmentId/resume-break',            authenticate, isUser, wac.resumeBreak);
+router.post('/farmer-worker-request/:id/assignment/:assignmentId/pay-full-time',           authenticate, isUser, wac.setPayFullTime);
 
 // ── EXTENSION ROUTES (FARMER) ───────────────────────────────────────────────
 router.get('/farmer-worker-request/:id/extensions',                                        authenticate, isUser, ext.getExtensions);

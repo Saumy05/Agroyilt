@@ -49,6 +49,14 @@ test('a late handover pushes the due time out (days run from the real handover)'
   assert.equal(span.endMs, Date.UTC(2026, 10, 1, 9, 0) - 330 * 60000 + 5 * 3600000 + 3 * DAY_MS);
 });
 
+test('an early handover brings the due time in (days run from the real handover, as billed)', () => {
+  const pickup = Date.UTC(2026, 10, 1, 9, 0) - 330 * 60000;
+  const handover = pickup - 3 * 3600000; // handed over 3 hours before the booked pickup
+  const span = rentalSpan(rental({ startedAt: new Date(handover) }));
+  assert.equal(span.startMs, handover);
+  assert.equal(span.endMs, handover + 3 * DAY_MS);
+});
+
 test('services, and day rentals with no day count, have no span', () => {
   assert.equal(rentalSpan(rental({ fulfillmentMode: 'service' })), null);
   assert.equal(rentalSpan(rental({ estimatedDuration: undefined })), null);

@@ -41,6 +41,8 @@ const assignmentLifecycleFields = (a, parent = null) => ({
   workStartedAt: a.workStartedAt,
   workSubmittedAt: a.workSubmittedAt,
   workedMinutes: a.workedMinutes ?? null,
+  paidMinutes: a.paidMinutes ?? null,
+  payFullTime: Boolean(a.payFullTime),
   completedAt: a.workCompletedAt || a.completionOtpVerifiedAt || null,
   // "farmer will not give the End OTP" report: open, or support's decided share of the pay
   endOtpDispute: a.endOtpDispute ? { isActive: !!a.endOtpDispute.isActive, reportedAt: a.endOtpDispute.reportedAt || null, workerPercent: a.endOtpDispute.workerPercent ?? null } : null,
