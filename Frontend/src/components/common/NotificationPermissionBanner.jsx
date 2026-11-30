@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FiBell, FiBellOff } from 'react-icons/fi';
-import { getNotificationSupportState, enablePushNotifications } from '../../services/pushNotificationService';
+import { getNotificationSupportState, enablePushNotifications, isFlutterWebView } from '../../services/pushNotificationService';
 import { prewarmAudio } from '../../utils/notificationSound';
 import { toastManager } from '../../utils/toastManager';
 
@@ -43,10 +43,13 @@ const NotificationPermissionBanner = ({ role = 'worker' }) => {
       const result = await enablePushNotifications(role);
       const next = getNotificationSupportState();
       setState(next);
-      if (result.granted || next.permission === 'granted') {
+      if (result.granted && (isFlutterWebView() || result.token)) {
+        setPushError(null);
         toastManager.success('Order alerts enabled! You will now be notified even when outside the app.');
       } else if (next.permission === 'denied') {
         toastManager.error('Notifications are blocked in your browser settings. Please allow them for this site.');
+      } else if (result.granted && !result.token) {
+        toastManager.error('Permission granted, but browser push registration failed. Check browser push settings.');
       }
     } finally {
       setEnabling(false);

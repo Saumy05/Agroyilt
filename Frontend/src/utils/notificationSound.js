@@ -396,7 +396,7 @@ if (typeof window !== 'undefined') {
     const rawData = payload.data || payload;
     const notifType = String(payload.notificationType || rawData.notificationType || rawData.type || '').toLowerCase();
     const targetId = rawData.requestId || rawData.bookingId || payload.requestId || payload.bookingId || '';
-    const dedupKey = `${notifType}:${targetId}`;
+    const dedupKey = `${notifType}:${targetId || payload.timestamp || ''}`;
     const now = Date.now();
     if (dedupKey && dedupKey === lastSwAlertKey && now - lastSwAlertAt < 2000) {
       return;

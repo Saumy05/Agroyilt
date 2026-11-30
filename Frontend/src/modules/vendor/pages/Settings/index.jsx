@@ -4,7 +4,7 @@ import { FiBell, FiVolume2, FiGlobe, FiInfo, FiLogOut, FiTrash2, FiMapPin, FiShi
 import { toastManager } from '../../../../utils/toastManager';
 import { vendorTheme as themeColors } from '../../../../theme';
 import { vendorAuthService } from '../../../../services/authService';
-import { enablePushNotifications, removeFCMToken } from '../../../../services/pushNotificationService';
+import { enablePushNotifications, isFlutterWebView, removeFCMToken } from '../../../../services/pushNotificationService';
 import { useLanguage } from '../../../../context/LanguageContext';
 import api from '../../../../services/api';
 import authStorage from '../../../../utils/authStorage';
@@ -111,12 +111,12 @@ const Settings = () => {
         // Turning ON
         try {
           const res = await enablePushNotifications('vendor');
-          if (!res.granted) {
+          if (!res.granted || (!isFlutterWebView() && !res.token)) {
             setSettings(settings);
             localStorage.setItem('vendorSettings', JSON.stringify(settings));
             toastManager.error(res.permission === 'denied'
               ? 'Notifications are blocked in browser settings.'
-              : 'Notification permission was not granted.');
+              : (!res.granted ? 'Notification permission was not granted.' : 'Could not register browser push notifications.'));
             return;
           }
           toastManager.success('Notifications enabled');

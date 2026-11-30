@@ -75,7 +75,7 @@ const Settings = () => {
         if (newState) {
           // Enable synchronously from click handler so Chrome opens the native popup
           const result = await enablePushNotifications('user');
-          if (!result.granted && !result.token) {
+          if (!result.granted || (!isFlutterWebView() && !result.token)) {
             if (isFlutterWebView()) {
               toastManager.error('Failed to enable. Please check mobile app notification permissions in your phone settings.', { id: toastId, duration: 5000 });
             } else {

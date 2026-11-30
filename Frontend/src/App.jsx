@@ -70,7 +70,7 @@ function App() {
         const title = payload.notification?.title || payload.data?.title || 'New Notification';
         const body = payload.notification?.body || payload.data?.body || '';
         const type = String(payload.data?.type || payload.data?.notificationType || '').toLowerCase();
-        const isUrgent = URGENT_ALERT_TYPES.has(type) || payload.data?.isUrgentBooking === 'true';
+        const isUrgent = URGENT_ALERT_TYPES.has(type) || (payload.data?.isUrgentBooking === 'true' && type !== 'booking_requested');
 
         // Role & Route Filtering:
         // When on /admin portal, suppress personal worker/vendor/user account notifications (e.g. "Worker Account Approved, You can now login")

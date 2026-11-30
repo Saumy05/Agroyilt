@@ -8,7 +8,7 @@ import { workerAuthService } from '../../../../services/authService';
 import Header from '../../components/layout/Header';
 import BottomNav from '../../components/layout/BottomNav';
 import workerService from '../../../../services/workerService';
-import { enablePushNotifications, removeFCMToken } from '../../../../services/pushNotificationService';
+import { enablePushNotifications, isFlutterWebView, removeFCMToken } from '../../../../services/pushNotificationService';
 import BankDetailsSection from '../../../../components/common/BankDetailsSection';
 import { LogoutModal, LanguageModal, LanguageSettingRow } from '../../../../components/common';
 import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
@@ -100,11 +100,11 @@ const Settings = () => {
         // Call synchronously on click before awaiting DB sync so Chrome opens the native prompt
         try {
           const res = await enablePushNotifications('worker');
-          if (!res.granted) {
+          if (!res.granted || (!isFlutterWebView() && !res.token)) {
             setSettings(settings);
             toastManager.error(res.permission === 'denied'
               ? 'Notifications are blocked in browser settings.'
-              : 'Notification permission was not granted.');
+              : (!res.granted ? 'Notification permission was not granted.' : 'Could not register browser push notifications.'));
             return;
           }
           toastManager.success('Notifications enabled');
