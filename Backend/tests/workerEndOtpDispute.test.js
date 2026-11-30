@@ -178,3 +178,62 @@ test('admin resolve endpoint: FULL_REFUND_TO_FARMER on one job = worker 0%, refu
   assert.equal(await walletOf(s.farmerId), 1500);
   assert.equal(await walletOf(s.worker._id), 0);
 });
+
+// ── Started jobs left open: never stopped, or stopped with no End OTP ────────────────────────────────────────────────
+const Notification = require('../models/Notification');
+const hoursAgo = (h) => new Date(Date.now() - h * 3600000);
+
+test('never stopped (hourly): reminded once 2 h after the booked time; URGENT dispute 24 h after; support can decide', async () => {
+  // booked 4 h, started 7 h ago → should have ended 3 h ago
+  const s = await seed({ bookingType: 'HOURLY', gross: 400, assignment: { workStatus: 'IN_PROGRESS', workSubmittedAt: null, workedMinutes: null, workStartedAt: hoursAgo(7) } });
+  await svc.checkUnfinishedJobs();
+  let a = await IndWorkerAssignment.findById(s.id);
+  assert.ok(a.overdueCheck.remindedAt);
+  assert.equal(a.overdueCheck.disputeId, null);
+  assert.equal(await Notification.countDocuments({ workerId: s.worker._id, title: 'Is the work done?' }), 1);
+  await svc.checkUnfinishedJobs();
+  assert.equal(await Notification.countDocuments({ workerId: s.worker._id, title: 'Is the work done?' }), 1);
+
+  await IndWorkerAssignment.updateOne({ _id: s.id }, { $set: { workStartedAt: hoursAgo(30) } });
+  await svc.checkUnfinishedJobs();
+  a = await IndWorkerAssignment.findById(s.id);
+  const d = await Dispute.findById(a.overdueCheck.disputeId);
+  assert.equal(d.priority, 'URGENT');
+  assert.ok(d.internalTags.includes('WORK_NOT_STOPPED'));
+  assert.equal(String(d.assignmentId), String(s.id));
+  await svc.checkUnfinishedJobs();
+  assert.equal(await Dispute.countDocuments({ assignmentId: s.id }), 1);
+
+  const res = makeRes();
+  await disputes.resolveDispute({ params: { id: String(d._id) }, user: admin, body: { resolutionType: 'PARTIAL_SETTLEMENT', resolutionNotes: 'Worked about half', workerPayoutPercent: 50 } }, res);
+  assert.equal(res.out.statusCode, 200, JSON.stringify(res.out.body));
+  assert.equal(await walletOf(s.farmerId), 200);
+});
+
+test('stopped but no End OTP and not reported: URGENT dispute 24 h after Stop Work (with the proof photo); a worker report reuses it', async () => {
+  const s = await seed({ assignment: { workSubmittedAt: hoursAgo(25) } });
+  await svc.checkUnfinishedJobs();
+  const a = await IndWorkerAssignment.findById(s.id);
+  const d = await Dispute.findById(a.overdueCheck.disputeId);
+  assert.ok(d.internalTags.includes('END_OTP_NOT_GIVEN'));
+  assert.equal(d.evidence[0].url, PHOTO);
+  // the worker reports it afterwards: the same dispute is used, not a second one
+  const { dispute } = await report(s);
+  assert.equal(String(dispute._id), String(d._id));
+  assert.equal(await Dispute.countDocuments({ assignmentId: s.id }), 1);
+});
+
+test('left alone: stopped recently, already reported, still within the booked time, or DAILY', async () => {
+  const recent = await seed({ assignment: { workSubmittedAt: hoursAgo(1) } });
+  const reported = await seed({ assignment: { workSubmittedAt: hoursAgo(30) } });
+  await report(reported);
+  const working = await seed({ bookingType: 'HOURLY', assignment: { workStatus: 'IN_PROGRESS', workSubmittedAt: null, workedMinutes: null, workStartedAt: hoursAgo(1) } });
+  const daily = await seed({ bookingType: 'DAILY', assignment: { workStatus: 'IN_PROGRESS', workStartedAt: hoursAgo(50) } });
+  await svc.checkUnfinishedJobs();
+  for (const s of [recent, reported, working, daily]) {
+    const a = await IndWorkerAssignment.findById(s.id);
+    assert.equal(a.overdueCheck?.disputeId ?? null, null);
+    assert.equal(a.overdueCheck?.remindedAt ?? null, null);
+  }
+  assert.equal(await Dispute.countDocuments({ assignmentId: reported.id }), 1); // only the worker's own report
+});

@@ -266,11 +266,13 @@ const WorkerRequestForm = () => {
   const location = useLocation();
   const targetedWorker = location.state?.worker;
   const targetedWorkerId = id || targetedWorker?._id;
+  // "Post again" from a closed request: the same work, the farmer only picks a new date (location = saved default)
+  const repost = !targetedWorker && !id ? (location.state?.repost || null) : null;
 
   const [loading, setLoading] = useState(false);
   const [skillInput, setSkillInput] = useState('');
-  const [hasUserEditedTitle, setHasUserEditedTitle] = useState(false);
-  const [hasUserEditedDesc, setHasUserEditedDesc] = useState(false);
+  const [hasUserEditedTitle, setHasUserEditedTitle] = useState(Boolean(repost?.workTitle));
+  const [hasUserEditedDesc, setHasUserEditedDesc] = useState(Boolean(repost?.workDescription));
 
   // City autocomplete state
   const [citySearchResults, setCitySearchResults] = useState([]);
@@ -410,37 +412,38 @@ const WorkerRequestForm = () => {
   const defaultStartTime = getDefaultStartTime();
   const defaultEndTime = calculateEndTime(defaultStartTime, 1);
 
-  const initialCat = canonical(targetedWorker?.skills?.[0] || targetedWorker?.primaryService || '');
+  const initialCat = canonical(repost?.workCategory || targetedWorker?.skills?.[0] || targetedWorker?.primaryService || '');
   const initialTemplate = WORK_CATEGORY_DATA[initialCat];
 
+  const repostHours = repost?.durationMinutes ? String(Math.max(1, Math.round(Number(repost.durationMinutes) / 60))) : '1';
   const [formData, setFormData] = useState({
-    bookingType:     'HOURLY', // 'HOURLY' | 'DAILY'
+    bookingType:     ['HOURLY', 'DAILY', 'THEKA'].includes(repost?.bookingType) ? repost.bookingType : 'HOURLY', // 'HOURLY' | 'DAILY' | 'THEKA'
     workCategory:    initialCat,
-    workTitle:       targetedWorker ? `Hire ${targetedWorker.name}` : (initialTemplate?.title || ''),
-    workDescription: initialTemplate?.description || (targetedWorker ? `Need farm assistance from ${targetedWorker.name} for farm work.` : ''),
-    requiredSkills:  targetedWorker?.skills?.length ? targetedWorker.skills : (initialTemplate?.skill ? [initialTemplate.skill] : []),
-    requiredWorkers: '1',
+    workTitle:       repost?.workTitle || (targetedWorker ? `Hire ${targetedWorker.name}` : (initialTemplate?.title || '')),
+    workDescription: repost?.workDescription || initialTemplate?.description || (targetedWorker ? `Need farm assistance from ${targetedWorker.name} for farm work.` : ''),
+    requiredSkills:  repost?.requiredSkills?.length ? repost.requiredSkills : (targetedWorker?.skills?.length ? targetedWorker.skills : (initialTemplate?.skill ? [initialTemplate.skill] : [])),
+    requiredWorkers: repost?.requiredWorkers ? String(repost.requiredWorkers) : '1',
     // HOURLY fields
     scheduledDate:   '',
-    startTime:       defaultStartTime,
-    durationHours:   '1',
-    endTime:         defaultEndTime,
+    startTime:       repost?.startTime || defaultStartTime,
+    durationHours:   repostHours,
+    endTime:         repost?.startTime ? calculateEndTime(repost.startTime, Number(repostHours)) : defaultEndTime,
     // DAILY fields
     startDate:       isLateEvening ? tomorrow : '',
-    numberOfDays:    '1',
+    numberOfDays:    repost?.numberOfDays ? String(repost.numberOfDays) : '1',
     reportingTime:   '09:00',
     // Rates
-    minRate:         targetedWorker?.dailyRate || targetedWorker?.hourlyRate || '',
-    maxRate:         targetedWorker?.dailyRate || targetedWorker?.hourlyRate || '',
+    minRate:         repost?.minRate || targetedWorker?.dailyRate || targetedWorker?.hourlyRate || '',
+    maxRate:         repost?.maxRate || targetedWorker?.dailyRate || targetedWorker?.hourlyRate || '',
     // THEKA: one total price for the whole task, split equally among the workers
-    contractTotal:   '',
+    contractTotal:   repost?.contractTotal ? String(repost.contractTotal) : '',
     // Location fields
     addressLine1:    '',
     city:            '',
     state:           '',
     lat:             '',
     lng:             '',
-    additionalInstructions: ''
+    additionalInstructions: repost?.additionalInstructions || ''
   });
 
   // Work location: the farmer's default saved address is used (no map, no Google calls).

@@ -72,7 +72,7 @@ const isPastScheduledTime = (req) => {
         }
       }
     }
-  } catch (e) {}
+  } catch { /* ignore parse errors */ }
   return false;
 };
 
@@ -106,7 +106,7 @@ const WorkerBookingRequests = () => {
       });
 
       setRequests(Array.from(map.values()));
-    } catch (err) {
+    } catch {
       toast.error('Failed to load requests');
     } finally {
       setLoading(false);

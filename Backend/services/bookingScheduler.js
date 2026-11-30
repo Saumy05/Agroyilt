@@ -173,6 +173,14 @@ class BookingScheduler {
     } catch (tlErr) {
       console.error('[BookingScheduler] TeamLeader wave/fallback error:', tlErr.message);
     }
+
+    // 4. Open independent requests: ask farther workers on schedule, and workers who came online since
+    try {
+      const { processIndependentRedispatches } = require('../controllers/workerControllers/farmerWorkerRequestController');
+      await processIndependentRedispatches();
+    } catch (rdErr) {
+      console.error('[BookingScheduler] Independent redispatch error:', rdErr.message);
+    }
   }
 
   /**

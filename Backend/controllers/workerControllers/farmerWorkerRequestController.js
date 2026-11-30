@@ -64,6 +64,21 @@ const getAcceptWindowMs = async () => {
   }
 };
 
+/** Admin: when an unanswered request stops searching (Settings > Worker settings). */
+const getSearchCloseRules = async () => {
+  try {
+    const s = await Settings.findOne({ type: 'global' }).select('workerSearchCloseMinutesBeforeJob workerMaxSearchHours').lean();
+    const close = Number(s?.workerSearchCloseMinutesBeforeJob);
+    const maxH = Number(s?.workerMaxSearchHours);
+    return {
+      closeBeforeJobMs: (Number.isFinite(close) && close >= 15 ? close : 180) * 60 * 1000,
+      maxSearchMs: (Number.isFinite(maxH) && maxH > 0 ? maxH : 0) * 60 * 60 * 1000
+    };
+  } catch (_) {
+    return { closeBeforeJobMs: 180 * 60 * 1000, maxSearchMs: 0 };
+  }
+};
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Parse "HH:mm" into minutes from midnight (0 to 1439) */
@@ -1340,8 +1355,8 @@ exports.createFarmerRequest = async (req, res) => {
     // Example: farmer posts at 13:31 with a 30-min window → TTL = 14:01.
     //          But if the job is at 14:15, the request silently expires at 14:01 before
     //          workers can respond, leaving dispatchedTo=[] and status='expired'.
-    // Fix: expiresAt = max(now + acceptWindowMs, scheduledJobStart - 15min)
-    //      so workers always have at least 5 min to see and accept the request.
+    // Fix: expiresAt = max(now + acceptWindowMs, scheduledJobStart - admin cut-off), capped by the admin's longest
+    //      search, never below the minimum wait (and at least 5 min).
     const acceptWindowMs = await getAcceptWindowMs();
     const ttlExpiry = new Date(Date.now() + acceptWindowMs);
 
@@ -1360,17 +1375,22 @@ exports.createFarmerRequest = async (req, res) => {
       } catch (_) {}
     }
 
+    // Search until the admin's cut-off before the job (default 3 h, so the farmer can still arrange someone else),
+    // optionally capped by a longest search time, and never shorter than the minimum wait. At that time a request
+    // nobody accepted is closed and the farmer is told once (workerBookingExpiryService).
+    const searchRules = await getSearchCloseRules();
     let requestExpiresAt = ttlExpiry;
     if (scheduledJobStart && !isNaN(scheduledJobStart.getTime())) {
-      // Keep request open until at least 15 min before the job starts (min floor: 5 min from now)
-      const jobMinus15 = new Date(scheduledJobStart.getTime() - 15 * 60 * 1000);
-      const floorExpiry = new Date(Date.now() + 5 * 60 * 1000);
-      if (jobMinus15 > ttlExpiry) {
-        requestExpiresAt = jobMinus15; // extend TTL to cover time until the job
-      }
-      // Never set expiresAt in the past or < 5 min from now
-      if (requestExpiresAt < floorExpiry) requestExpiresAt = floorExpiry;
+      const closeBeforeJob = new Date(scheduledJobStart.getTime() - searchRules.closeBeforeJobMs);
+      if (closeBeforeJob > requestExpiresAt) requestExpiresAt = closeBeforeJob;
     }
+    if (searchRules.maxSearchMs > 0) {
+      const cap = new Date(Date.now() + searchRules.maxSearchMs);
+      if (cap < requestExpiresAt) requestExpiresAt = cap;
+    }
+    if (requestExpiresAt < ttlExpiry) requestExpiresAt = ttlExpiry; // the minimum wait always applies
+    const floorExpiry = new Date(Date.now() + 5 * 60 * 1000);
+    if (requestExpiresAt < floorExpiry) requestExpiresAt = floorExpiry;
     console.log(`[createFarmerRequest] expiresAt: ${requestExpiresAt.toISOString()} | ttlExpiry: ${ttlExpiry.toISOString()} | scheduledJobStart: ${scheduledJobStart?.toISOString() || 'N/A'}`);
 
     const resolvedLocation = await resolveLocationHierarchy(location, farmerId);
@@ -1762,9 +1782,9 @@ function sortIntoWaves(workers, farmLat, farmLng, requestLocation = {}, radiusKm
  * @param {boolean} isSubsequentWave — if true, appends to existing dispatchedTo
  */
 async function dispatchWave(request, workers, farmerName, isSubsequentWave = false) {
-  if (!workers.length) return;
+  if (!workers.length) return 0;
 
-  const workerDistances = workers.map(w => {
+  let workerDistances = workers.map(w => {
     const d = (w._distKm !== undefined && w._distKm !== null && Number.isFinite(Number(w._distKm)) && Number(w._distKm) < 999)
       ? Number(Number(w._distKm).toFixed(1))
       : computeWorkerDistanceKm(w.location, request.location);
@@ -1777,10 +1797,17 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
   }));
 
   if (isSubsequentWave) {
-    await WorkerBookingRequest.findByIdAndUpdate(request._id, {
-      $push: { dispatchedTo: { $each: newEntries } },
-      $inc:  { dispatchedWorkersCount: workers.length, eligibleWorkersCount: workers.length }
-    });
+    // one entry per worker, even if two senders run at once: a worker already asked is skipped (and not notified again)
+    const added = new Set();
+    for (const e of newEntries) {
+      const r = await WorkerBookingRequest.updateOne(
+        { _id: request._id, 'dispatchedTo.workerId': { $ne: e.workerId } },
+        { $push: { dispatchedTo: e }, $inc: { dispatchedWorkersCount: 1, eligibleWorkersCount: 1 } }
+      );
+      if (r.modifiedCount) added.add(String(e.workerId));
+    }
+    workerDistances = workerDistances.filter(x => added.has(String(x.worker._id)));
+    if (!workerDistances.length) return 0;
   } else {
     await WorkerBookingRequest.findByIdAndUpdate(request._id, {
       $set: {
@@ -1860,6 +1887,7 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
       data:          { ...notifData, distanceKm }
     });
   }
+  return workerDistances.length;
 }
 
 /**
@@ -2043,27 +2071,9 @@ async function dispatchToIndependentWorkers({
     }
     await dispatchWave(request, firstWave, farmerName, false);
 
-    // Wave 1 after 10 minutes (only if wave0 ran first)
-    if (wave0.length && wave1.length) {
-      setTimeout(async () => {
-        const fresh = await WorkerBookingRequest.findById(request._id).lean();
-        if (!fresh || ['confirmed', 'awaiting_farmer_confirmation', 'cancelled', 'expired', 'rejected'].includes(fresh.status)) return;
-        if ((fresh.dispatchedTo || []).filter(d => d.status === 'accepted').length >= request.requiredWorkers) return;
-        console.log(`[HOURLY DISPATCH] Wave1 — dispatching ${wave1.length} more for request ${request._id}`);
-        await dispatchWave(request, wave1, farmerName, true);
-      }, 10 * 60 * 1000);
-    }
-
-    // Wave 2 after 20 minutes
-    if (wave2.length && (wave0.length || wave1.length)) {
-      setTimeout(async () => {
-        const fresh = await WorkerBookingRequest.findById(request._id).lean();
-        if (!fresh || ['confirmed', 'awaiting_farmer_confirmation', 'cancelled', 'expired', 'rejected'].includes(fresh.status)) return;
-        if ((fresh.dispatchedTo || []).filter(d => d.status === 'accepted').length >= request.requiredWorkers) return;
-        console.log(`[HOURLY DISPATCH] Wave2 — dispatching ${wave2.length} more for request ${request._id}`);
-        await dispatchWave(request, wave2, farmerName, true);
-      }, 20 * 60 * 1000);
-    }
+    // Farther rings (10 / 20 min) and workers who come online later are asked by the scheduler
+    // (processIndependentRedispatches), never by an in-memory timer a restart would lose.
+    await WorkerBookingRequest.updateOne({ _id: request._id }, { $set: { nextDispatchAt: nextDispatchTime(request) } });
 
   } catch (err) {
     console.error('[dispatchToIndependentWorkers]', err);
@@ -2126,30 +2136,118 @@ async function dispatchToIndependentWorkersForDaily({
       firstWave = [...wave2];
     }
     await dispatchWave(request, firstWave, farmerName, false);
-
-    if (wave0.length && wave1.length) {
-      setTimeout(async () => {
-        const fresh = await WorkerBookingRequest.findById(request._id).lean();
-        if (!fresh || ['confirmed', 'awaiting_farmer_confirmation', 'cancelled', 'expired', 'rejected'].includes(fresh.status)) return;
-        if ((fresh.dispatchedTo || []).filter(d => d.status === 'accepted').length >= request.requiredWorkers) return;
-        await dispatchWave(request, wave1, farmerName, true);
-      }, 10 * 60 * 1000);
-    }
-
-    if (wave2.length && (wave0.length || wave1.length)) {
-      setTimeout(async () => {
-        const fresh = await WorkerBookingRequest.findById(request._id).lean();
-        if (!fresh || ['confirmed', 'awaiting_farmer_confirmation', 'cancelled', 'expired', 'rejected'].includes(fresh.status)) return;
-        if ((fresh.dispatchedTo || []).filter(d => d.status === 'accepted').length >= request.requiredWorkers) return;
-        await dispatchWave(request, wave2, farmerName, true);
-      }, 20 * 60 * 1000);
-    }
+    await WorkerBookingRequest.updateOne({ _id: request._id }, { $set: { nextDispatchAt: nextDispatchTime(request) } });
 
   } catch (err) {
     console.error('[dispatchToIndependentWorkersForDaily]', err);
     await WorkerBookingRequest.findByIdAndUpdate(request._id, { status: 'pending' });
   }
 }
+
+// ─── Asking more workers on an open (independent) request ─────────────────────
+// Distance rings open with time since the request was posted: nearby first, then up to 15 km after 10 min,
+// then the whole search radius after 20 min. While a request is open it is re-scanned every few minutes, so a
+// worker who comes online later still gets it. A decline that leaves nobody waiting opens the whole radius at once.
+const RING1_AFTER_MS = 10 * 60 * 1000;
+const RING2_AFTER_MS = 20 * 60 * 1000;
+const RESCAN_MS      = 5 * 60 * 1000;
+
+/** When the scheduler should next look for more workers for this request. */
+function nextDispatchTime(request, now = new Date()) {
+  const created = new Date(request.createdAt || now).getTime();
+  const nextRing = [created + RING1_AFTER_MS, created + RING2_AFTER_MS].find(t => t > now.getTime());
+  return new Date(Math.min(now.getTime() + RESCAN_MS, nextRing || Infinity));
+}
+
+/**
+ * Send an open independent request to eligible workers who have not been asked yet.
+ * widen=true asks everyone within the search radius now (used when every worker asked so far declined).
+ * Returns the number of workers newly asked. Direct hires (a chosen worker) are never widened.
+ */
+async function redispatchIndependent(requestId, { widen = false } = {}) {
+  const request = await WorkerBookingRequest.findById(requestId).lean();
+  if (!request || request.bookingMode !== 'INDEPENDENT_WORKERS' || request.requestType !== 'independent_broadcast' || request.workerId) return 0;
+  if (!['pending', 'matching'].includes(request.status) || ['processing', 'success'].includes(request.paymentStatus)) return 0;
+  if (isBookingExpired(request).isExpired) return 0;
+  const accepted = (request.dispatchedTo || []).filter(d => d.status === 'accepted').length;
+  if (accepted >= (request.requiredWorkers || 1)) return 0;
+
+  const isDaily = request.bookingType === 'DAILY';
+  const skip = new Set([
+    ...(request.excludeWorkerIds || []).map(String),
+    ...(request.dispatchedTo || []).map(d => String(d.workerId))
+  ]);
+  let candidates = await Worker.find(buildSkillQuery(normalizeSkills(request.requiredSkills)))
+    .select('_id name workerType skills primaryService serviceCategory serviceCategories location address status fcmTokens approvalStatus isActive teamId stateId stateName districtId districtName subDistrictId subDistrictName')
+    .lean();
+  candidates = candidates.filter(w => !skip.has(String(w._id)));
+
+  const available = [];
+  for (const w of candidates) {
+    try {
+      const conflict = isDaily
+        ? await hasDailyConflict(w._id, new Date(request.startDate), new Date(request.endDate), request._id)
+        : await hasTimeConflict(w._id, new Date(request.scheduledDate), request.startTime, request.endTime, request._id);
+      if (!conflict) available.push(w);
+    } catch (_) {}
+  }
+
+  const radiusKm = request.routingSnapshot?.workerSearchRadiusKm || 50;
+  const [wave0, wave1, wave2] = sortIntoWaves(available, request.location?.lat, request.location?.lng, request.location, radiusKm);
+  const elapsed = Date.now() - new Date(request.createdAt || Date.now()).getTime();
+  let pick;
+  if (widen || elapsed >= RING2_AFTER_MS) {
+    pick = [...wave0, ...wave1, ...wave2];
+  } else if (elapsed >= RING1_AFTER_MS) {
+    pick = [...wave0, ...wave1];
+  } else {
+    // the same first-wave rule as at posting time
+    pick = [...wave0];
+    if (pick.length < Math.max(5, (request.requiredWorkers || 1) * 2)) pick.push(...wave1);
+    // nobody nearby at all (no one asked yet either): the far ring is all there is
+    if (!pick.length && !(request.dispatchedTo || []).length) pick = [...wave2];
+  }
+
+  let farmerName = 'Farmer';
+  try {
+    const f = await User.findById(request.farmerId).select('name').lean();
+    if (f?.name) farmerName = f.name;
+  } catch (_) {}
+
+  const sent = await dispatchWave(request, pick, farmerName, true);
+  await WorkerBookingRequest.updateOne(
+    { _id: request._id, status: { $in: ['pending', 'matching'] } },
+    { $set: { nextDispatchAt: nextDispatchTime(request), ...(sent > 0 ? { status: 'pending' } : {}) } }
+  );
+  if (sent > 0) console.log(`[REDISPATCH] Request ${request._id}: asked ${sent} more worker(s)${widen ? ' (widened after declines)' : ''}.`);
+  return sent;
+}
+
+/** Scheduler: ask more workers on open requests whose next look is due. */
+exports.processIndependentRedispatches = async () => {
+  try {
+    const due = await WorkerBookingRequest.find({
+      bookingMode: 'INDEPENDENT_WORKERS',
+      requestType: 'independent_broadcast',
+      status: { $in: ['pending', 'matching'] },
+      nextDispatchAt: { $ne: null, $lte: new Date() },
+      expiresAt: { $gt: new Date() }
+    }).select('_id nextDispatchAt').limit(50).lean();
+
+    for (const r of due) {
+      // claim it: a second scheduler instance (or an overlapping tick) skips it
+      const claimed = await WorkerBookingRequest.updateOne(
+        { _id: r._id, nextDispatchAt: r.nextDispatchAt },
+        { $set: { nextDispatchAt: new Date(Date.now() + RESCAN_MS) } }
+      );
+      if (!claimed.modifiedCount) continue;
+      await redispatchIndependent(r._id);
+    }
+  } catch (err) {
+    console.error('[processIndependentRedispatches ERROR]', err.message);
+  }
+};
+exports.redispatchIndependent = redispatchIndependent;
 
 /** Shared Team Leader eligibility query + capacity/distance filter. */
 async function findEligibleTeamLeaders({
@@ -3898,12 +3996,25 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
     // Decide the next status from fresh state, then apply it ONLY if the request is still being filled.
     let nextStatus = updated.status;
     let kind = null;
+    // An open request (not a direct hire) that is still short and has nobody left to answer is never closed by a
+    // decline: it is sent to more workers first (whole search radius). Only if nobody else is free does it stop.
+    const canWiden = !isTeamLeader && !updated.workerId && updated.requestType === 'independent_broadcast';
+    const short = acceptedCount < updated.requiredWorkers;
+    let widened = 0;
+    if (canWiden && short && pendingCount === 0) {
+      widened = await redispatchIndependent(updated._id, { widen: true });
+      pendingCount += widened;
+    }
     if (action === 'accept') {
       if (acceptedCount >= updated.requiredWorkers) { nextStatus = 'awaiting_farmer_confirmation'; kind = 'full'; }
+      else if (widened > 0) { nextStatus = 'pending'; } // more workers asked; the farmer can already book who accepted
       else if (pendingCount === 0 && !isTeamLeader) { nextStatus = 'awaiting_farmer_confirmation'; kind = 'partial'; }
     } else if (pendingCount === 0) {
       if (acceptedCount > 0) { nextStatus = 'awaiting_farmer_confirmation'; kind = 'partial'; }
+      else if (canWiden) { nextStatus = 'matching'; kind = 'searching'; } // stays open: the scheduler keeps looking until it expires
       else { nextStatus = 'rejected'; kind = 'none'; }
+    } else if (widened > 0) {
+      nextStatus = 'pending';
     }
 
     const moved = await WorkerBookingRequest.findOneAndUpdate(
@@ -3956,6 +4067,9 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
         relatedId: updated._id, relatedType: 'WorkerBookingRequest',
         data: progressData
       });
+    } else if (statusChanged && kind === 'searching') {
+      // Declines are not news for the farmer: the request stays open ("Searching") and they hear once,
+      // either when a worker accepts or when the search closes with no workers (workerBookingExpiryService).
     } else if (statusChanged && kind === 'none') {
       await notify({
         recipientType: 'user', recipientId: updated.farmerId, type: 'worker_request_no_match',
@@ -4998,7 +5112,12 @@ exports.decreaseWorker = async (req, res) => {
       });
       return res.json({
         success: true,
-        message: refund.refundAmount > 0 ? `Worker removed. ₹${refund.refundAmount} refunded to your wallet.` : 'Worker removed.',
+        message: refund.refundAmount > 0
+          ? `Worker removed. ₹${refund.refundAmount} refunded to your wallet.`
+          : (require('../../services/teamThekaService').isTeamContract(request)
+            // team THEKA: the total is for the whole task, which the rest of the team still does
+            ? 'Worker removed. This theka is one price for the whole task, so nothing is refunded: the rest of the team shares the full price.'
+            : 'Worker removed.'),
         data: cancelled
       });
     }

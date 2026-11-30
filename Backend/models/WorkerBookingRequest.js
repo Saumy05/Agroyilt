@@ -50,6 +50,9 @@ const workerBookingRequestSchema = new mongoose.Schema({
   // workers the farmer confirms (utils/workerBookingMath.splitContractPaise); a Team Leader team finishes it with one
   // End OTP and the total is re-split among those who actually started (services/teamThekaService.js).
   contractTotal:   { type: Number, default: null, min: 0 },
+  // team THEKA started but the leader never tapped Stop Work (teamThekaService.checkUnfinishedTeams)
+  teamStopReminderAt: { type: Date, default: null },
+  teamOverdueDisputeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Dispute', default: null },
 
   // Standard Shift & Break Definitions (Daily: 9h total = 8h work + 1h break)
   shiftDurationHours: { type: Number, default: 9 },
@@ -157,6 +160,9 @@ const workerBookingRequestSchema = new mongoose.Schema({
 
   // Persisted deadline to expand Team Leader dispatch from Wave 0 (0-5km) to Wave 1 (outer radius)
   teamLeaderWave2At: { type: Date, default: null },
+  // Open (independent) requests: when to ask more workers next — farther rings, and workers who came online since.
+  // Kept on the request (not a server timer) so a restart or deploy never drops it.
+  nextDispatchAt: { type: Date, default: null },
   // Persisted deadline after which an unfilled TEAM_LEADER request falls back to independent workers
   teamLeaderFallbackAt: { type: Date, default: null },
 
@@ -388,6 +394,7 @@ workerBookingRequestSchema.index({ workerId: 1, scheduledDate: 1, status: 1 });
 workerBookingRequestSchema.index({ bookingMode: 1, status: 1 });
 workerBookingRequestSchema.index({ bookingMode: 1, status: 1, teamLeaderFallbackAt: 1 });
 workerBookingRequestSchema.index({ bookingMode: 1, status: 1, teamLeaderId: 1, teamLeaderWave2At: 1 });
+workerBookingRequestSchema.index({ bookingMode: 1, status: 1, nextDispatchAt: 1 });
 workerBookingRequestSchema.index({ bookingType: 1, status: 1 });
 workerBookingRequestSchema.index({ startDate: 1, endDate: 1, status: 1 });  // DAILY conflict detection
 // NOT a TTL index: a TTL here hard-deleted confirmed / in-progress / multi-day bookings as soon as the

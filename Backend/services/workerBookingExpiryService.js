@@ -292,6 +292,13 @@ const expireWorkerBookingRequest = async (requestOrId, reason = 'Booking request
 
     console.log(`[ExpiryService] Expiring WorkerBookingRequest ${request._id} (Status was: ${request.status})`);
 
+    // Did anyone accept? Decides what the farmer is told (no workers at all vs. workers accepted but not booked).
+    const hadAcceptance =
+      (request.dispatchedTo || []).some(d => d.status === 'accepted') ||
+      (request.workerOffers || []).some(o => ['accepted', 'selected'].includes(o.status)) ||
+      Number(request.acceptedWorkersCount) > 0;
+    const isUnfilledBroadcast = !hadAcceptance && ['independent_broadcast', 'team_leader'].includes(request.requestType);
+
     // 1. Mark request as expired
     request.status = 'expired';
     request.rejectionReason = reason;
@@ -362,14 +369,21 @@ const expireWorkerBookingRequest = async (requestOrId, reason = 'Booking request
       emitSafe(`user:${farmerIdStr}`, 'userBookingsUpdated', {});
 
       const link = `/user/farmer-worker-request/${request._id}`;
+      const title = request.workTitle || 'Workers';
+      // The one message the farmer gets about an unanswered search (declines along the way are not notified).
+      const farmerNote = isUnfilledBroadcast
+        ? { title: '❌ No workers available', message: `No workers were available for "${title}". Your request has been closed and nothing was charged. You can post it again.` }
+        : hadAcceptance
+          ? { title: '🌾 Booking Request Expired', message: `Your request for "${title}" expired because the booking was not confirmed in time. Nothing was charged. You can post it again.` }
+          : { title: '🌾 Booking Request Expired', message: `Your booking request for "${title}" expired because no worker accepted before the scheduled time.` };
       Notification.create({
         userId: request.farmerId,
         type: 'worker_request_expired',
-        title: '🌾 Booking Request Expired',
-        message: `Your booking request for "${request.workTitle || 'Workers'}" expired because no worker accepted before the scheduled time.`,
+        title: farmerNote.title,
+        message: farmerNote.message,
         relatedId: request._id,
         relatedType: 'WorkerBookingRequest',
-        data: { requestId: request._id, link }
+        data: { requestId: request._id, link, noWorkers: isUnfilledBroadcast }
       }).then(notif => {
         const payload = notif.toObject ? notif.toObject() : notif;
         emitSafe(`user_${farmerIdStr}`, 'notification', { ...payload, link });
@@ -379,6 +393,14 @@ const expireWorkerBookingRequest = async (requestOrId, reason = 'Booking request
       }).catch(err => {
         console.warn('[Expiry Notification non-fatal]:', err?.message);
       });
+      // phone push too: this is the one message the farmer gets when a search ends, so it must reach a closed app
+      try {
+        require('./firebaseAdmin').sendNotificationToUser(request.farmerId, {
+          title: farmerNote.title,
+          body: farmerNote.message,
+          data: { type: 'worker_request_expired', requestId: String(request._id), link }
+        }).catch(e => { if (process.env.NODE_ENV !== 'test') console.warn('[Expiry push non-fatal]:', e?.message); });
+      } catch (e) { /* push is best effort */ }
     }
 
     // 9. Broadcast to shared booking request rooms
@@ -449,6 +471,14 @@ const checkAndExpireWorkerRequests = async () => {
     // 3a. Team THEKA: a leader who has not confirmed paying a member within 3 days → support dispute
     try { await require('./memberPayoutService').flagOverdue(); }
     catch (e) { console.error('[ExpiryService] member payout sweep failed:', e.message); }
+
+    // 3a-2. Team THEKA started but never stopped by the leader: remind (2 h after the end), then support (24 h)
+    try { await require('./teamThekaService').checkUnfinishedTeams(); }
+    catch (e) { console.error('[ExpiryService] unfinished team sweep failed:', e.message); }
+
+    // 3a-3. Started HOURLY / THEKA jobs left open (never stopped, or stopped with no End OTP): remind, then support
+    try { await require('./workerEndOtpDisputeService').checkUnfinishedJobs(); }
+    catch (e) { console.error('[ExpiryService] unfinished job sweep failed:', e.message); }
 
     // 3b. Extensions the farmer never paid for expire; a booking waiting for one is released (and settled)
     try { await require('./workerExtensionService').expireUnpaidExtensions(); }

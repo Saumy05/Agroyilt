@@ -82,6 +82,8 @@ const AdminSettings = () => {
     workerPenaltyPercentage: 5,
     extensionExpiryMinutes: 30,
     workerRequestAcceptMinutes: 30,
+    workerSearchCloseMinutesBeforeJob: 180,
+    workerMaxSearchHours: 0,
     maxWorkerDues: 500,
     supportMaxOpenClaims: 5,
     workerJourneyWindowMinutes: 120,
@@ -417,6 +419,8 @@ const AdminSettings = () => {
             workerPenaltyPercentage: res.settings.workerPenaltyPercentage ?? 5,
             extensionExpiryMinutes: res.settings.extensionExpiryMinutes ?? 30,
             workerRequestAcceptMinutes: res.settings.workerRequestAcceptMinutes ?? 30,
+            workerSearchCloseMinutesBeforeJob: res.settings.workerSearchCloseMinutesBeforeJob ?? 180,
+            workerMaxSearchHours: res.settings.workerMaxSearchHours ?? 0,
             maxWorkerDues: res.settings.maxWorkerDues ?? 500,
             supportMaxOpenClaims: res.settings.supportMaxOpenClaims ?? 5,
             workerJourneyWindowMinutes: res.settings.workerJourneyWindowMinutes ?? 120,
@@ -654,6 +658,8 @@ const AdminSettings = () => {
         workerSearchRadiusKm: Number(systemSettings.workerSearchRadiusKm) || 25,
         extensionExpiryMinutes: Number(systemSettings.extensionExpiryMinutes) || 30,
         workerRequestAcceptMinutes: Math.min(1440, Math.max(5, Math.floor(Number(systemSettings.workerRequestAcceptMinutes)) || 30)),
+        workerSearchCloseMinutesBeforeJob: Math.min(2880, Math.max(15, Math.floor(Number(systemSettings.workerSearchCloseMinutesBeforeJob)) || 180)),
+        workerMaxSearchHours: Math.min(168, Math.max(0, Math.floor(Number(systemSettings.workerMaxSearchHours)) || 0)),
         supportMaxOpenClaims: Math.min(50, Math.max(1, Math.floor(Number(systemSettings.supportMaxOpenClaims)) || 5)),
         workerJourneyWindowMinutes: Math.max(0, Number(systemSettings.workerJourneyWindowMinutes) || 0),
         workerEarlyStartMinutes: Math.max(0, Number(systemSettings.workerEarlyStartMinutes) || 0),
@@ -1966,7 +1972,21 @@ const AdminSettings = () => {
                         <input type="number" name="workerRequestAcceptMinutes" value={systemSettings.workerRequestAcceptMinutes} onChange={handleSystemChange}
                           min="5" max="1440"
                           className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
-                        <p className="text-[10px] text-gray-400 mt-1">A farmer's worker request expires if no worker accepts in this time. Once one accepts, the farmer gets longer to choose and pay.</p>
+                        <p className="text-[10px] text-gray-400 mt-1">The shortest time a request keeps searching. Once a worker accepts, the farmer gets longer to choose and pay.</p>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Stop Searching Before the Job (Mins)</label>
+                        <input type="number" name="workerSearchCloseMinutesBeforeJob" value={systemSettings.workerSearchCloseMinutesBeforeJob} onChange={handleSystemChange}
+                          min="15" max="2880"
+                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
+                        <p className="text-[10px] text-gray-400 mt-1">If no worker has accepted by this long before the job starts, the request is closed and the farmer is told "No workers available", leaving them time to arrange someone else. Declines along the way are not sent to the farmer.</p>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Longest Search (Hours, 0 = No Limit)</label>
+                        <input type="number" name="workerMaxSearchHours" value={systemSettings.workerMaxSearchHours} onChange={handleSystemChange}
+                          min="0" max="168"
+                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
+                        <p className="text-[10px] text-gray-400 mt-1">Close a request after this many hours of searching even if the job is further away, so the farmer can post again nearer the date. Applies to new requests.</p>
                       </div>
                     </div>
                   </div>

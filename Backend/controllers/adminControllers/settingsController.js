@@ -83,6 +83,8 @@ exports.updateSettings = async (req, res, next) => {
       workerPenaltyPercentage,
       extensionExpiryMinutes,
       workerRequestAcceptMinutes,
+      workerSearchCloseMinutesBeforeJob,
+      workerMaxSearchHours,
       // Worker dues & cash
       maxWorkerDues,
       workerCashPaymentEnabled,
@@ -298,6 +300,20 @@ exports.updateSettings = async (req, res, next) => {
           return res.status(400).json({ success: false, message: 'Time to wait for a worker to accept must be between 5 and 1440 minutes.' });
         }
         settings.workerRequestAcceptMinutes = val;
+      }
+      if (workerSearchCloseMinutesBeforeJob !== undefined) {
+        const val = Math.floor(Number(workerSearchCloseMinutesBeforeJob));
+        if (!Number.isFinite(val) || val < 15 || val > 2880) {
+          return res.status(400).json({ success: false, message: 'Stop searching before the job must be between 15 and 2880 minutes.' });
+        }
+        settings.workerSearchCloseMinutesBeforeJob = val;
+      }
+      if (workerMaxSearchHours !== undefined) {
+        const val = Math.floor(Number(workerMaxSearchHours));
+        if (!Number.isFinite(val) || val < 0 || val > 168) {
+          return res.status(400).json({ success: false, message: 'Longest search must be between 0 (no limit) and 168 hours.' });
+        }
+        settings.workerMaxSearchHours = val;
       }
       // Dues above this block a worker from new jobs (see services/workerDuesService.syncDuesRestriction)
       if (maxWorkerDues !== undefined) settings.maxWorkerDues = Math.max(0, Number(maxWorkerDues) || 0);

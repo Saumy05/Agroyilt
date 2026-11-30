@@ -357,6 +357,22 @@ const settingsSchema = new mongoose.Schema({
     min: 5,
     max: 1440
   },
+  // When an open worker request stops searching and is closed as "no workers available": this many minutes before
+  // the job starts, so the farmer still has time to arrange someone else. Never shorter than workerRequestAcceptMinutes.
+  workerSearchCloseMinutesBeforeJob: {
+    type: Number,
+    default: 180,
+    min: 15,
+    max: 2880
+  },
+  // Optional cap on how long a request searches at all (hours, 0 = no cap): a job far ahead is closed after this and
+  // the farmer can post again nearer the date. Never shorter than workerRequestAcceptMinutes.
+  workerMaxSearchHours: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 168
+  },
 
   // ==========================================
   // WORKER PENALTY SETTINGS (HOURLY ONLY)

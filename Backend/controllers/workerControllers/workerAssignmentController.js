@@ -965,7 +965,10 @@ exports.workerWithdraw = async (req, res) => {
       recipientType: 'user', recipientId: assignment.farmerId, type: 'worker_withdrew', title: 'A worker withdrew',
       message: bookingCancelled
         ? 'Your only worker withdrew, so the booking was cancelled and refunded. You can book again.'
-        : `A worker withdrew from your booking${refundAmount > 0 ? ` and ₹${refundAmount} was refunded to your wallet` : ''}. You can add a replacement worker.`,
+        : (await require('../../services/teamThekaService').teamContractOf(assignment))
+          // team THEKA: one price for the task; the rest of the team still does it (nothing to refund or replace)
+          ? 'A team member withdrew. The rest of the team still does the whole task for the same total price, shared among those who work.'
+          : `A worker withdrew from your booking${refundAmount > 0 ? ` and ₹${refundAmount} was refunded to your wallet` : ''}. You can add a replacement worker.`,
       relatedId: assignment.parentRequestId, relatedType: 'WorkerBookingRequest', data: { assignmentId: assignment._id, refundAmount }
     });
 

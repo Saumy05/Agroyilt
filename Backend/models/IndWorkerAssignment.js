@@ -295,6 +295,13 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
       uploadedAt: { type: Date,   default: null }
     },
 
+    // A started HOURLY / THEKA job left open (never stopped, or stopped with no End OTP): reminder, then support
+    // (services/workerEndOtpDisputeService.js → checkUnfinishedJobs)
+    overdueCheck: {
+      remindedAt: { type: Date, default: null },
+      disputeId:  { type: mongoose.Schema.Types.ObjectId, ref: 'Dispute', default: null }
+    },
+
     // Worker stopped work but the farmer will not give the End OTP: support decides the pay (services/workerEndOtpDisputeService.js)
     endOtpDispute: {
       isActive:   { type: Boolean, default: false },

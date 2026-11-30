@@ -88,7 +88,7 @@ const isPastScheduledTime = (data) => {
         }
       }
     }
-  } catch (e) {
+  } catch {
     // Fallback on error
   }
   return false;
@@ -220,7 +220,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
       if (!isExpired && !isMuted) {
         try {
           playAlertRing(true);
-        } catch (e) {}
+        } catch { /* ignore */ }
       } else {
         stopAlertRing();
       }
@@ -502,11 +502,11 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
     if (loadingAction) return;
     setLoadingAction('reject');
     try {
-      let res;
+      let _res;
       if (isTeamInvite) {
-        res = await workerRequestService.memberRespondToRequest(targetRequestId, 'reject');
+        _res = await workerRequestService.memberRespondToRequest(targetRequestId, 'reject');
       } else {
-        res = requestData.isFarmerBroadcast
+        _res = requestData.isFarmerBroadcast
           ? await workerService.respondToFarmerRequest(targetRequestId, 'reject')
           : await workerService.respondToRequest(targetRequestId, 'reject');
       }

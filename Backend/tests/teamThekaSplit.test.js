@@ -101,7 +101,7 @@ const seedTeam = async ({ cash = false, started = ['L', 'm1', 'm3'] } = {}) => {
   const farmerId = oid(); const parentId = oid();
   await WorkerBookingRequest.collection.insertOne({
     _id: parentId, farmerId, bookingType: 'THEKA', bookingMode: 'TEAM_LEADER', requestType: 'team_leader', teamLeaderId: L._id,
-    contractTotal: 8000, status: 'in_progress', workTitle: 'Harvest 2 acres', refundAmount: 0,
+    contractTotal: 8000, rateUnit: 'theka', status: 'in_progress', workTitle: 'Harvest 2 acres', refundAmount: 0,
     paymentMethod: cash ? 'cash' : 'online', paymentStatus: cash ? 'pending' : 'success',
     selectedWorkerIds: Object.values(people).map(p => p._id),
     financialSnapshot: { maximumWorkerAmount: 8000, totalPayable: 8000, commissionRate: 10, platformChargeRate: 0, selectedWorkerCount: 4,
@@ -408,4 +408,71 @@ test('fix: a settlement retried by the reconciler still records the member payou
   const p = await MemberPayout.findOne({ parentRequestId: t.parentId });
   assert.ok(p, 'payout recorded');
   assert.equal(String(p.memberId), String(t.people.m3._id));
+});
+
+// ── Open item: a team that started but whose leader never taps Stop Work ─────────────────────────────────────────────
+/** scheduled date + end time `hoursAgo` hours before now (IST date string, HH:mm) */
+const endedHoursAgo = (hoursAgo) => {
+  const ist = new Date(Date.now() - hoursAgo * 3600000 + 5.5 * 3600000);
+  return { scheduledDate: new Date(`${ist.toISOString().slice(0, 10)}T00:00:00+05:30`), startTime: '00:00', endTime: ist.toISOString().slice(11, 16) };
+};
+
+test('leader never stops: reminded once at 2 h; at 24 h an URGENT dispute on the leader\'s job, once; support can then decide', async () => {
+  const t = await seedTeam();
+  await WorkerBookingRequest.updateOne({ _id: t.parentId }, { $set: endedHoursAgo(3) });
+  const r1 = await teamSvc.checkUnfinishedTeams();
+  assert.ok(r1.reminded >= 1);
+  assert.ok((await WorkerBookingRequest.findById(t.parentId)).teamStopReminderAt);
+  assert.equal(await Notification.countDocuments({ workerId: t.people.L._id, title: 'Is the team task done?' }), 1);
+  await teamSvc.checkUnfinishedTeams();
+  assert.equal(await Notification.countDocuments({ workerId: t.people.L._id, title: 'Is the team task done?' }), 1); // once
+
+  await WorkerBookingRequest.updateOne({ _id: t.parentId }, { $set: { ...endedHoursAgo(30), scheduledDate: new Date(Date.now() - 2 * 86400000) } });
+  const r2 = await teamSvc.checkUnfinishedTeams();
+  assert.ok(r2.disputed >= 1);
+  const parent = await WorkerBookingRequest.findById(t.parentId);
+  const d = await Dispute.findById(parent.teamOverdueDisputeId);
+  assert.equal(d.priority, 'URGENT');
+  assert.equal(String(d.assignmentId), String(t.jobs.L));
+  assert.ok(d.internalTags.includes('TEAM_NOT_STOPPED'));
+  await teamSvc.checkUnfinishedTeams();
+  assert.equal(await Dispute.countDocuments({ workerRequestId: t.parentId, internalTags: 'TEAM_NOT_STOPPED' }), 1);
+
+  // support decides from the admin screen: team gets 50%
+  const res = makeRes();
+  await disputes.resolveDispute({ params: { id: String(d._id) }, user: { _id: oid(), role: 'super_admin', name: 'Asha' },
+    body: { resolutionType: 'PARTIAL_SETTLEMENT', resolutionNotes: 'Half done, leader left', workerPayoutPercent: 50 } }, res);
+  assert.equal(res.out.statusCode, 200, JSON.stringify(res.out.body));
+  assert.equal(await walletOf(t.farmerId), 4000);
+  assert.equal((await IndWorkerAssignment.findById(t.jobs.m2)).assignmentStatus, 'CANCELLED'); // never came
+});
+
+test('leader never stops: a team that already stopped, or never started, is left alone', async () => {
+  const stopped = await seedTeam();
+  await teamSvc.prepareTeamFinish(stopped.parentId);
+  const notStarted = await seedTeam({ started: [] });
+  for (const t of [stopped, notStarted]) await WorkerBookingRequest.updateOne({ _id: t.parentId }, { $set: { ...endedHoursAgo(30), scheduledDate: new Date(Date.now() - 2 * 86400000) } });
+  await teamSvc.checkUnfinishedTeams();
+  for (const t of [stopped, notStarted]) {
+    const p = await WorkerBookingRequest.findById(t.parentId);
+    assert.equal(p.teamOverdueDisputeId, null);
+    assert.equal(p.teamStopReminderAt, null);
+  }
+});
+
+test('team member withdraws or is removed before starting: no refund, and the farmer is told why', async () => {
+  const t = await seedTeam({ started: [] });
+  await WorkerBookingRequest.updateOne({ _id: t.parentId }, { $set: { status: 'confirmed' } });
+  const wd = makeRes();
+  await wac.workerWithdraw(as(t.people.m1, t.jobs.m1, { reason: 'sick' }), wd);
+  assert.equal(wd.out.statusCode, 200, JSON.stringify(wd.out.body));
+  const n = await Notification.findOne({ userId: t.farmerId, type: 'worker_withdrew' }).lean();
+  assert.match(n.message, /rest of the team still does the whole task/);
+  assert.equal(await walletOf(t.farmerId), 0);
+
+  const rm = makeRes();
+  await farmerCtl.decreaseWorker({ user: { _id: t.farmerId }, params: { id: String(t.parentId) }, body: { assignmentId: String(t.jobs.m2) } }, rm);
+  assert.equal(rm.out.statusCode, 200, JSON.stringify(rm.out.body));
+  assert.match(rm.out.body.message, /nothing is refunded/);
+  assert.equal(await walletOf(t.farmerId), 0);
 });

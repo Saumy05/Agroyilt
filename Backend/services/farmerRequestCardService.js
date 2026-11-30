@@ -63,7 +63,8 @@ const buildCard = (r, assignments, extensions) => {
       card = { label: 'No workers found', group: 'cancelled', detail: plural(required, 'worker') + ' needed' };
       break;
     case 'expired':
-      card = { label: 'Expired', group: 'cancelled', detail: plural(required, 'worker') + ' needed' };
+      // closed by time with nobody accepting reads as "No workers found" (someone accepted but it wasn't booked: "Expired")
+      card = { label: accepted === 0 && !(Number(r.acceptedWorkersCount) > 0) ? 'No workers found' : 'Expired', group: 'cancelled', detail: plural(required, 'worker') + ' needed' };
       break;
     default:
       card = { label: 'Cancelled', group: 'cancelled', detail: plural(required, 'worker') + ' needed' };

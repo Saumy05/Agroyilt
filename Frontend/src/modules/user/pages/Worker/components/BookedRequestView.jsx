@@ -548,7 +548,8 @@ const BookedRequestView = ({ request, onRefresh }) => {
                 <span className="block text-[11px] text-slate-500">Workers accept first</span>
               </button>
             )}
-            {!allDone && (
+            {/* a THEKA priced as one total is done by the people who took it: no extra workers (the server refuses it too) */}
+            {!allDone && !(request.bookingType === 'THEKA' && Number(request.contractTotal) > 0) && (
               <button type="button" onClick={() => setModal('add')} className="p-3 rounded-2xl border border-slate-200 text-left">
                 <FiUserPlus className="text-emerald-600 mb-1" />
                 <span className="block text-sm font-bold text-slate-900">Add workers</span>

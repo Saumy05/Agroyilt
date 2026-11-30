@@ -56,7 +56,7 @@ const FarmerRequestDetail = () => {
       if (!silent) setLoading(true);
       const res = await workerBookingService.getFarmerRequestById(id);
       setRequest(res.data);
-    } catch (err) {
+    } catch {
       if (!silent) toast.error('Failed to load request details.');
     } finally {
       if (!silent) setLoading(false);
@@ -134,6 +134,7 @@ const FarmerRequestDetail = () => {
     }
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleCancel = async () => {
     if (!(await confirmAction('Cancel this work request? Workers who were notified will be informed.', { type: 'danger' }))) return;
     try {
@@ -208,7 +209,10 @@ const FarmerRequestDetail = () => {
     return <BookedRequestView request={request} onRefresh={() => fetchRequest(true)} />;
   }
 
-  const statusConf = STATUS_CONFIG[request.status] || { color: 'bg-slate-100', label: request.status };
+  // a search that closed with nobody accepting reads "No Workers Available", not a bare "Expired"
+  const closedNoWorkers = request.status === 'expired' && Number(request.acceptedWorkersCount || 0) === 0 &&
+    !(request.workerOffers || []).some(o => ['accepted', 'selected'].includes(o.status));
+  const statusConf = (closedNoWorkers ? STATUS_CONFIG.rejected : STATUS_CONFIG[request.status]) || { color: 'bg-slate-100', label: request.status };
   const canCancel = ['pending', 'matching', 'awaiting_farmer_confirmation'].includes(request.status);
   // Once booked, the payment card is the backend's line-by-line bill (same figures the workers see)
   const bill = ['confirmed', 'in_progress', 'partially_completed', 'completed'].includes(request.status)
@@ -1059,15 +1063,39 @@ const FarmerRequestDetail = () => {
                 );
 
                 if (isTerminal && !wasPaid) {
+                  // the search ended with nobody accepting (closed by time, or a chosen worker declined)
+                  const noWorkers = (isExpired && Number(request.acceptedWorkersCount || 0) === 0 &&
+                    !(request.workerOffers || []).some(o => ['accepted', 'selected'].includes(o.status))) ||
+                    (request.status || '').toLowerCase() === 'rejected';
+                  const canPostAgain = isExpired || (request.status || '').toLowerCase() === 'rejected';
+                  const postAgain = () => navigate('/user/worker-request/new', {
+                    state: {
+                      repost: {
+                        bookingType: request.bookingType,
+                        workCategory: request.workCategory,
+                        workTitle: request.workTitle,
+                        workDescription: request.workDescription,
+                        requiredSkills: request.requiredSkills,
+                        requiredWorkers: request.requiredWorkers,
+                        startTime: request.bookingType === 'HOURLY' ? request.startTime : undefined,
+                        durationMinutes: request.durationMinutes,
+                        numberOfDays: request.numberOfDays,
+                        minRate: request.bookingType === 'DAILY' ? (request.minDailyRate || request.minRate) : request.minRate,
+                        maxRate: request.bookingType === 'DAILY' ? (request.maxDailyRate || request.maxRate) : request.maxRate,
+                        contractTotal: request.contractTotal,
+                        additionalInstructions: request.additionalInstructions
+                      }
+                    }
+                  });
                   return (
                     <div className="pt-2 space-y-2">
                       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
                         <div className="flex justify-between items-center">
                           <span className="font-bold text-xs text-slate-700 uppercase tracking-wide">
-                            {isExpired ? 'Request Expired' : 'Booking Cancelled'}
+                            {noWorkers ? 'No Workers Available' : (isExpired ? 'Request Expired' : 'Booking Cancelled')}
                           </span>
                           <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 border border-slate-300">
-                            {isExpired ? 'Expired' : 'Cancelled'}
+                            {noWorkers ? 'Closed' : (isExpired ? 'Expired' : 'Cancelled')}
                           </span>
                         </div>
                         <div className="flex justify-between items-center text-xs text-slate-600 pt-1.5 border-t border-slate-200/60">
@@ -1079,11 +1107,21 @@ const FarmerRequestDetail = () => {
                           <span className="font-bold text-slate-800">₹0 (Unpaid)</span>
                         </div>
                         <p className="text-[11px] text-slate-500 leading-relaxed pt-1.5 border-t border-slate-200/60">
-                          {isExpired
-                            ? 'This booking request expired before any workers were confirmed. No payment was deducted from your account or wallet.'
-                            : 'This booking was cancelled. No payment was deducted from your account or wallet.'}
+                          {noWorkers
+                            ? 'No workers were available for this request, so it has been closed. Nothing was charged. You can post it again for another date.'
+                            : isExpired
+                              ? 'This booking request expired before any workers were confirmed. No payment was deducted from your account or wallet.'
+                              : 'This booking was cancelled. No payment was deducted from your account or wallet.'}
                         </p>
                       </div>
+                      {canPostAgain && (
+                        <button
+                          onClick={postAgain}
+                          className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm shadow-sm active:scale-[0.98] transition-all"
+                        >
+                          Post Again
+                        </button>
+                      )}
                     </div>
                   );
                 }

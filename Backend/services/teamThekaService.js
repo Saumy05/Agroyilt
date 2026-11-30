@@ -194,4 +194,73 @@ const resolveTeamContract = async (parentId, { workerPercent, cashCollected = fa
   };
 };
 
-module.exports = { isTeamContract, teamContractOf, isLeaderJob, prepareTeamFinish, completeTeam, resolveTeamContract, contractPaise };
+const REMIND_AFTER_MS = 2 * 60 * 60 * 1000;   // 2 h after the scheduled end: remind the leader
+const DISPUTE_AFTER_MS = 24 * 60 * 60 * 1000; // 24 h after the scheduled end: hand it to support
+
+/**
+ * A team THEKA that started but the leader never tapped Stop Work would wait forever (only the leader can finish it).
+ * 2 h after the scheduled end the leader (and farmer) are reminded; 24 h after, an URGENT dispute is opened on the
+ * leader's job, so support decides the team's pay ("Decide the team's pay" on the admin Disputes page).
+ * Each step happens once per booking. Run by the worker booking scheduler.
+ * @returns {{ reminded: number, disputed: number }}
+ */
+const checkUnfinishedTeams = async () => {
+  const { getBookingScheduledExpiry } = require('./workerBookingExpiryService');
+  const Dispute = require('../models/Dispute');
+  const { createNotification } = require('../controllers/notificationControllers/notificationController');
+  const now = Date.now();
+  const out = { reminded: 0, disputed: 0 };
+  const cands = await WorkerBookingRequest.find({
+    bookingType: 'THEKA', contractTotal: { $gt: 0 }, teamLeaderId: { $ne: null },
+    status: { $in: ['confirmed', 'in_progress', 'partially_completed'] }, teamOverdueDisputeId: null
+  }).limit(100);
+
+  for (const r of cands) {
+    if (!isTeamContract(r)) continue;
+    // a THEKA is one scheduled day (date + end time): never let a stray rateUnit / startDate make it look like DAILY
+    const end = getBookingScheduledExpiry({ bookingType: 'THEKA', rateUnit: 'theka', scheduledDate: r.scheduledDate, startTime: r.startTime, endTime: r.endTime || '18:00' }).getTime();
+    if (!Number.isFinite(end)) continue;
+    if (now < end + REMIND_AFTER_MS) continue;
+    const lead = await IndWorkerAssignment.findOne({ parentRequestId: r._id, workerId: r.teamLeaderId, assignmentStatus: 'CONFIRMED' });
+    // only a team that started and is still running: not stopped, not finished
+    if (!lead || lead.visitOtpStatus !== 'VERIFIED' || lead.workStatus === 'SUBMITTED' || lead.completionStatus !== 'PENDING') continue;
+    const job = r.workTitle ? `"${r.workTitle}"` : 'the team theka';
+
+    if (now >= end + DISPUTE_AFTER_MS) {
+      const claimed = await WorkerBookingRequest.findOneAndUpdate({ _id: r._id, teamOverdueDisputeId: null }, { $set: { teamOverdueDisputeId: new (require('mongoose').Types.ObjectId)() } }, { new: true });
+      if (!claimed) continue;
+      try {
+        const d = await Dispute.create({
+          bookingDomain: 'WORKER_BOOKING', workerRequestId: r._id, assignmentId: lead._id,
+          raisedBy: lead.workerId, raisedByModel: 'Worker', raisedByRole: 'WORKER', reason: 'Work Not Completed',
+          description: `Automatic check: the team started ${job} but the Team Leader has not tapped Stop Work 24 hours after the scheduled end. Call the leader and the farmer, then decide the team's pay.`,
+          status: 'OPEN', priority: 'URGENT', internalTags: ['TEAM_NOT_STOPPED', 'THEKA']
+        });
+        await WorkerBookingRequest.updateOne({ _id: r._id }, { $set: { teamOverdueDisputeId: d._id }, $push: { auditLog: entry('team_not_stopped_dispute', 'system', null, { disputeId: d._id }) } });
+        try {
+          const io = require('../sockets').getIO();
+          if (io) io.to('admin_global').emit('new_dispute', { disputeId: d._id, bookingDomain: 'WORKER_BOOKING', reason: d.reason, priority: 'URGENT', raisedByRole: 'WORKER', createdAt: d.createdAt });
+        } catch { /* non-fatal */ }
+        await createNotification({ workerId: lead.workerId, type: 'dispute_update', priority: 'high', title: 'Support is checking your team job', message: `Stop Work was never tapped for ${job}. Support will call you and the farmer to settle the team's pay.`, relatedId: r._id, relatedType: 'WorkerBookingRequest' }).catch(() => {});
+        await createNotification({ userId: r.farmerId, type: 'dispute_update', priority: 'high', title: 'Support is checking your team job', message: `The team did not finish ${job} in the app. Support will call you and the Team Leader.`, relatedId: r._id, relatedType: 'WorkerBookingRequest' }).catch(() => {});
+        out.disputed++;
+      } catch (e) {
+        // nothing opened: release the claim so the next run tries again
+        await WorkerBookingRequest.updateOne({ _id: r._id }, { $set: { teamOverdueDisputeId: null } });
+        console.error('[checkUnfinishedTeams] dispute failed:', e.message);
+      }
+      continue;
+    }
+
+    if (!r.teamStopReminderAt) {
+      const claimed = await WorkerBookingRequest.findOneAndUpdate({ _id: r._id, teamStopReminderAt: null }, { $set: { teamStopReminderAt: new Date() } });
+      if (!claimed) continue;
+      await createNotification({ workerId: lead.workerId, type: 'dispute_update', priority: 'high', title: 'Is the team task done?', message: `The scheduled time for ${job} is over. If the task is done, tap Stop Work for the team and ask the farmer for the End OTP. If you need more time, tell the farmer.`, relatedId: r._id, relatedType: 'WorkerBookingRequest', data: { link: `/worker/job/${lead._id}` } }).catch(() => {});
+      await createNotification({ userId: r.farmerId, type: 'dispute_update', title: 'Team job still running', message: `The scheduled time for ${job} is over and the Team Leader has not stopped the work yet. If the task is done, ask them to tap Stop Work; then give them the End OTP.`, relatedId: r._id, relatedType: 'WorkerBookingRequest' }).catch(() => {});
+      out.reminded++;
+    }
+  }
+  return out;
+};
+
+module.exports = { checkUnfinishedTeams, isTeamContract, teamContractOf, isLeaderJob, prepareTeamFinish, completeTeam, resolveTeamContract, contractPaise };

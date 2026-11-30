@@ -2,7 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FiBriefcase, FiCheckCircle, FiClock, FiTrendingUp, FiChevronRight, FiUser, FiBell, FiMapPin, FiArrowRight, FiStar, FiUsers, FiLayers, FiArrowUpRight, FiAlertTriangle, FiTool, FiDollarSign } from 'react-icons/fi';
 import { FaWallet } from 'react-icons/fa';
-import { workerTheme as themeColors, vendorTheme } from '../../../../theme';
+import { workerTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
 import workerService from '../../../../services/workerService';
 import workerRequestService from '../../../../services/workerRequestService';
@@ -25,13 +25,7 @@ import { prewarmAudio } from '../../../../utils/notificationSound';
 const Dashboard = () => {
   const navigate = useNavigate();
 
-  // Helper function to convert hex to rgba
-  const hexToRgba = (hex, alpha) => {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  };
+
 
   // Helper function to get status label
   const getStatusLabel = (status) => {
@@ -93,7 +87,7 @@ const Dashboard = () => {
   }, []);
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [, setError] = useState(null);
   const socket = useSocket();
 
   const [alertJobId, setAlertJobId] = useState(null);

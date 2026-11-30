@@ -129,6 +129,7 @@ const notificationSchema = new mongoose.Schema({
       'team_member_left',
       'team_member_removed',
       'team_member_invitation',
+      'team_member_opted_out',
       'team_migration_request',
       // Worker Booking System
       'worker_booking_request',
@@ -140,6 +141,7 @@ const notificationSchema = new mongoose.Schema({
       'worker_booking_partial',
       'worker_booking_expired',
       'worker_request_no_match',
+      'worker_request_still_searching',
       'worker_request_cancelled',
       'worker_request_slot_lost',
       'worker_request_accepted',   // farmer: one worker accepted (per acceptance)

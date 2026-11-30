@@ -285,4 +285,112 @@ const closeOnOtp = async (assignmentId) => {
   }
 };
 
-module.exports = { REASONS, REASON_LABEL, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp };
+const HOUR = 60 * 60 * 1000;
+const REMIND_AFTER_MS = 2 * HOUR;    // never stopped: remind 2 h after the job should have ended
+const DISPUTE_AFTER_MS = 24 * HOUR;  // never stopped (24 h after the end) or stopped with no End OTP (24 h after Stop)
+
+/** When a started HOURLY / THEKA job should have ended (the later of the schedule and start + booked time + breaks). */
+const expectedEnd = (a, parent) => {
+  const { getBookingScheduledExpiry } = require('./workerBookingExpiryService');
+  // (the shared helper falls back to "a day from now" without a date: only trust it when the booking has one)
+  const scheduled = !parent.scheduledDate ? NaN : getBookingScheduledExpiry({
+    bookingType: a.bookingType, rateUnit: a.bookingType === 'THEKA' ? 'theka' : 'hourly',
+    scheduledDate: parent.scheduledDate, startTime: parent.startTime, endTime: parent.endTime || (a.bookingType === 'THEKA' ? '18:00' : null)
+  }).getTime();
+  let end = Number.isFinite(scheduled) ? scheduled : 0;
+  if (a.bookingType !== 'THEKA' && a.workStartedAt) {
+    const { bookedMinutes } = require('../utils/workerBookingMath'); // includes extension minutes
+    end = Math.max(end, new Date(a.workStartedAt).getTime() + (bookedMinutes(parent) + (Number(a.breakDurationMinutes) || 0)) * 60000);
+  }
+  return end || null;
+};
+
+/** Who hears about a worker's job: the worker, or the Team Leader for an offline member. */
+const workerRecipient = async (a) => {
+  const w = await require('../models/Worker').findById(a.workerId).select('name isOfflineMember managedByLeaderId').lean();
+  return { to: w?.isOfflineMember && w?.managedByLeaderId ? w.managedByLeaderId : a.workerId, name: w?.name || 'the worker', offline: !!w?.isOfflineMember };
+};
+
+/**
+ * Started HOURLY / THEKA jobs left open would never be paid or refunded:
+ *   never stopped        → 2 h after the expected end: remind worker + farmer; 24 h after: URGENT dispute (WORK_NOT_STOPPED)
+ *   stopped, no End OTP  → 24 h after Stop Work, if the worker did not report it: URGENT dispute (END_OTP_NOT_GIVEN)
+ * On a team THEKA only the leader's job is looked at for "no End OTP" (members follow the leader); a leader who never
+ * stops is handled by teamThekaService.checkUnfinishedTeams. Support decides the pay on the dispute (admin Disputes page).
+ * Each step happens once per job. Run by the worker booking scheduler.
+ */
+const checkUnfinishedJobs = async () => {
+  const teamSvc = require('./teamThekaService');
+  const now = Date.now();
+  const out = { reminded: 0, disputed: 0 };
+  const jobs = await IndWorkerAssignment.find({
+    bookingType: { $in: ['HOURLY', 'THEKA'] }, assignmentStatus: 'CONFIRMED', visitOtpStatus: 'VERIFIED',
+    completionStatus: 'PENDING', settlementStatus: { $in: ['PENDING', 'FAILED'] },
+    'endOtpDispute.isActive': { $ne: true }, 'overdueCheck.disputeId': null
+  }).limit(200);
+
+  for (const a of jobs) {
+    const parent = await WorkerBookingRequest.findById(a.parentRequestId)
+      .select('farmerId workTitle scheduledDate startTime endTime durationMinutes bookingType contractTotal bookingMode requestType teamLeaderId status');
+    if (!parent || !['confirmed', 'in_progress', 'partially_completed'].includes(parent.status)) continue;
+    const team = teamSvc.isTeamContract(parent) ? parent : null;
+    const job = parent.workTitle ? `"${parent.workTitle}"` : 'the job';
+
+    let kind = null;
+    if (a.workStatus === 'SUBMITTED') {
+      // stopped: members of a team follow their leader's job
+      if (team && !teamSvc.isLeaderJob(a, team)) continue;
+      const stoppedAt = new Date(a.workSubmittedAt || a.updatedAt).getTime();
+      if (now >= stoppedAt + DISPUTE_AFTER_MS) kind = 'END_OTP_NOT_GIVEN';
+    } else {
+      if (team) continue; // a team that is still working: checkUnfinishedTeams
+      const end = expectedEnd(a, parent);
+      if (!end) continue;
+      if (now >= end + DISPUTE_AFTER_MS) kind = 'WORK_NOT_STOPPED';
+      else if (now >= end + REMIND_AFTER_MS && !a.overdueCheck?.remindedAt) {
+        const claimed = await IndWorkerAssignment.findOneAndUpdate({ _id: a._id, 'overdueCheck.remindedAt': null }, { $set: { 'overdueCheck.remindedAt': new Date() } });
+        if (!claimed) continue;
+        const who = await workerRecipient(a);
+        await notifyUser({ workerId: who.to, type: 'dispute_update', priority: 'high', title: 'Is the work done?',
+          message: `The booked time for ${job} is over${who.offline ? ` (${who.name})` : ''}. If the work is done, tap Stop Work and ask the farmer for the End OTP.`,
+          relatedId: a._id, relatedType: 'IndWorkerAssignment', data: { link: `/worker/job/${a._id}` } });
+        await notifyUser({ userId: parent.farmerId, type: 'dispute_update', title: 'Work still running', priority: 'high',
+          message: `The booked time for ${job} is over and ${who.name} has not stopped the work yet. If it is done, ask them to tap Stop Work, then give the End OTP.`,
+          relatedId: parent._id, relatedType: 'WorkerBookingRequest' });
+        out.reminded++;
+      }
+    }
+    if (!kind) continue;
+
+    // open the dispute once: claim with a placeholder id first
+    const claim = await IndWorkerAssignment.findOneAndUpdate(
+      { _id: a._id, 'overdueCheck.disputeId': null, 'endOtpDispute.isActive': { $ne: true }, completionStatus: 'PENDING' },
+      { $set: { 'overdueCheck.disputeId': new (require('mongoose').Types.ObjectId)() } }
+    );
+    if (!claim) continue;
+    try {
+      const who = await workerRecipient(a);
+      const text = kind === 'WORK_NOT_STOPPED'
+        ? `Automatic check: ${who.name} started ${job} but never tapped Stop Work, 24 hours after it should have ended. Call the worker and the farmer, then decide the pay.`
+        : `Automatic check: ${who.name} stopped ${job} more than 24 hours ago but the job was never closed with the End OTP. Call the worker and the farmer, then decide the pay.`;
+      const d = await Dispute.create({
+        bookingDomain: 'WORKER_BOOKING', workerRequestId: parent._id, assignmentId: a._id,
+        raisedBy: a.workerId, raisedByModel: 'Worker', raisedByRole: 'WORKER',
+        reason: kind === 'WORK_NOT_STOPPED' ? 'Work Not Completed' : 'OTP Refusal', description: text,
+        evidence: a.completionProof?.fileUrl ? [{ url: a.completionProof.fileUrl, caption: 'Work proof photo (at Stop Work)', uploadedBy: a.workerId, uploaderModel: 'Worker', uploaderRole: 'WORKER', fileType: 'image' }] : [],
+        status: 'OPEN', priority: 'URGENT', internalTags: [kind, a.bookingType]
+      });
+      await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'overdueCheck.disputeId': d._id }, $push: { auditLog: entry(kind === 'WORK_NOT_STOPPED' ? 'overdue_not_stopped_dispute' : 'overdue_no_end_otp_dispute', 'system', null, { disputeId: d._id }) } });
+      emitAdmin({ disputeId: d._id, bookingDomain: 'WORKER_BOOKING', reason: d.reason, priority: 'URGENT', raisedByRole: 'WORKER', createdAt: d.createdAt });
+      await notifyUser({ workerId: who.to, type: 'dispute_update', priority: 'high', title: 'Support is checking your job', message: `${job} was not closed in the app. Support will call you and the farmer to settle the pay.`, relatedId: a._id, relatedType: 'IndWorkerAssignment' });
+      await notifyUser({ userId: parent.farmerId, type: 'dispute_update', priority: 'high', title: 'Support is checking your booking', message: `${job} was not closed in the app. Support will call you and the worker.`, relatedId: parent._id, relatedType: 'WorkerBookingRequest' });
+      out.disputed++;
+    } catch (e) {
+      await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'overdueCheck.disputeId': null } });
+      console.error('[checkUnfinishedJobs] dispute failed:', e.message);
+    }
+  }
+  return out;
+};
+
+module.exports = { REASONS, REASON_LABEL, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp, checkUnfinishedJobs };
