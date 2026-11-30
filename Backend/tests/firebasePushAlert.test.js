@@ -125,3 +125,18 @@ test('sendPushNotification treats new_job and job_request as urgent booking aler
   assert.equal(sentMessages[0].data.sound, 'booking_alert');
   assert.equal(sentMessages[0].android.notification.channelId, 'booking_alerts');
 });
+
+test('sendPushNotification keeps farmer/non-urgent notifications non-urgent even when highPriority is true', async () => {
+  await firebaseAdminSvc.sendPushNotification(['web-tok-3'], {
+    title: 'Booking Created',
+    body: 'Your booking has been created.',
+    highPriority: true,
+    dataOnly: true,
+    data: { type: 'booking_requested', bookingId: 'b-3' }
+  });
+
+  assert.equal(sentMessages.length, 1);
+  assert.equal(sentMessages[0].data.isUrgentBooking, 'false');
+  assert.equal(sentMessages[0].data.sound, 'default');
+  assert.equal(sentMessages[0].data.channelId, 'default');
+});

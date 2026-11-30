@@ -387,6 +387,12 @@ if (typeof window !== 'undefined') {
 
   const handleIncomingSwAlert = (payload) => {
     if (!payload || payload.type !== 'AGROYILT_INCOMING_ALERT') return;
+    const currentPath = window.location.pathname || '';
+    const isWorkerTab = currentPath.startsWith('/worker');
+    const isVendorTab = currentPath.startsWith('/vendor');
+    // Never ring worker/vendor booking sirens inside Farmer/User, Admin, or public tabs
+    if (!isWorkerTab && !isVendorTab) return;
+
     const rawData = payload.data || payload;
     const notifType = String(payload.notificationType || rawData.notificationType || rawData.type || '').toLowerCase();
     const targetId = rawData.requestId || rawData.bookingId || payload.requestId || payload.bookingId || '';
@@ -398,20 +404,17 @@ if (typeof window !== 'undefined') {
     lastSwAlertKey = dedupKey;
     lastSwAlertAt = now;
 
-    const isVendorAlert = (notifType === 'new_booking' || notifType === 'new_booking_request') &&
-      !window.location.pathname.startsWith('/worker');
+    const isVendorAlert = (notifType === 'new_booking' || notifType === 'new_booking_request');
 
-    if (isSoundEnabled(isVendorAlert ? 'vendor' : 'worker')) {
-      playAlertRing(true);
-    }
-
-    if (isVendorAlert) {
+    if (isVendorTab && isVendorAlert) {
+      if (isSoundEnabled('vendor')) playAlertRing(true);
       window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
         detail: { source: 'push', data: rawData, relatedId: targetId }
       }));
       window.dispatchEvent(new Event('vendorJobsUpdated'));
       window.dispatchEvent(new Event('vendorStatsUpdated'));
-    } else {
+    } else if (isWorkerTab && !isVendorAlert) {
+      if (isSoundEnabled('worker')) playAlertRing(true);
       window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
         detail: { source: 'push', data: rawData, relatedId: targetId }
       }));

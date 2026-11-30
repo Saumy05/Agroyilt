@@ -109,14 +109,12 @@ async function sendPushNotification(tokens, payload) {
     }
 
     // Ensure data values are strings (FCM requirement)
-    const channelId = payload.channelId || payload.data?.channelId || 'booking_alerts';
-
     const notifType = (payload.data?.type || payload.data?.notificationType || payload.type || '').toLowerCase();
-    const isUrgent = payload.highPriority === true ||
-      URGENT_NOTIFICATION_TYPES.has(notifType) ||
-      channelId === 'booking_alerts' ||
+    const isUrgent = payload.isUrgentBooking === true ||
       payload.data?.isUrgentBooking === 'true' ||
-      payload.isUrgentBooking === true;
+      (payload.isUrgentBooking !== false && URGENT_NOTIFICATION_TYPES.has(notifType));
+
+    const channelId = payload.channelId || payload.data?.channelId || (isUrgent ? 'booking_alerts' : 'default');
 
     const stringData = {
       // Always include title and body in data for data-only notifications and Service Worker access
@@ -430,6 +428,8 @@ async function sendNotificationToUser(userId, payload, includeMobile = true) {
     includeMobile,
     formatPayload: (localized) => ({
       ...localized,
+      channelId: localized.channelId || 'default',
+      isUrgentBooking: false,
       highPriority: true,
       dataOnly: localized.dataOnly === true
     })

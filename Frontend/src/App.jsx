@@ -89,18 +89,19 @@ function App() {
           }
         }
 
-        if (isUrgent && !currentPath.startsWith('/admin')) {
-          const isVendorUrgent = (type === 'new_booking' || type === 'new_booking_request') && !currentPath.startsWith('/worker');
-          const roleForSound = isVendorUrgent ? 'vendor' : 'worker';
-          if (isSoundEnabled(roleForSound)) {
-            playAlertRing(true);
-          }
+        if (isUrgent && (currentPath.startsWith('/worker') || currentPath.startsWith('/vendor'))) {
+          const isVendorUrgent = (type === 'new_booking' || type === 'new_booking_request');
+          const isWorkerTab = currentPath.startsWith('/worker');
+          const isVendorTab = currentPath.startsWith('/vendor');
           const targetId = payload.data?.requestId || payload.data?.bookingId || '';
-          if (isVendorUrgent) {
+
+          if (isVendorTab && isVendorUrgent) {
+            if (isSoundEnabled('vendor')) playAlertRing(true);
             window.dispatchEvent(new CustomEvent('vendorIncomingBooking', {
               detail: { source: 'push', data: payload.data, relatedId: targetId }
             }));
-          } else {
+          } else if (isWorkerTab && !isVendorUrgent) {
+            if (isSoundEnabled('worker')) playAlertRing(true);
             window.dispatchEvent(new CustomEvent('workerIncomingBooking', {
               detail: { source: 'push', data: payload.data, relatedId: targetId }
             }));

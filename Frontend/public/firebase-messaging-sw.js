@@ -136,9 +136,8 @@ messaging.onBackgroundMessage((payload) => {
     'new_booking_request',
     'job_assigned',
     'new_job',
-    'job_request',
-    'booking_requested'
-  ].includes(notificationType) || data.isUrgentBooking === 'true' || data.channelId === 'booking_alerts';
+    'job_request'
+  ].includes(notificationType) || (data.isUrgentBooking === 'true' && !notificationType.startsWith('booking_requested'));
 
   // Broadcast to any background open tab to start ringing immediately
   if (isUrgentBookingAlert) {
