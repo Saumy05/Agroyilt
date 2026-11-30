@@ -549,7 +549,14 @@ exports.getTrackingSnapshot = async (req, res) => {
 const resolveAssignmentForJob = async (id, workerId) => {
   const or = [{ legacyBookingId: id }];
   if (mongoose.Types.ObjectId.isValid(String(id))) or.push({ _id: id });
-  return IndWorkerAssignment.findOne({ workerId, $or: or }).select('_id');
+  const own = await IndWorkerAssignment.findOne({ workerId, $or: or }).select('_id');
+  if (own) return own;
+  // A Team Leader runs the jobs of the offline members they manage (no phone/login). The assignment handlers
+  // re-check that link via actingWorkerId, so widening the lookup here only lets the delegation happen.
+  // The caller's own assignment wins above: a team booking's legacyBookingId is shared by leader and members.
+  const members = await require('../../services/offlineMemberProxy').managedOfflineMembers(workerId);
+  if (!members.length) return null;
+  return IndWorkerAssignment.findOne({ workerId: { $in: members.map(m => m._id) }, $or: or }).select('_id');
 };
 const delegateToAssignment = async (handlerName, assignment, req, res) => {
   const wac = require('../workerControllers/workerAssignmentController');
@@ -977,12 +984,15 @@ exports.workerCompleteJob = async (req, res) => {
 
     // ── Step 1: Check if id is a direct IndWorkerAssignment (new unified flow) ──
     let directAssignment = null;
-    try {
+    if (mongoose.Types.ObjectId.isValid(String(id))) {
+      // the caller's own job, or the job of an offline member they manage (the Team Leader closes it for them;
+      // verifyCompletionOtp re-checks that link via actingWorkerId)
+      const members = await require('../../services/offlineMemberProxy').managedOfflineMembers(workerId);
       directAssignment = await IndWorkerAssignment.findOne({
         _id: id,
-        workerId
-      }).select('+completionOtpHash');
-    } catch (_) { /* id may not be a valid ObjectId — fine, fall through */ }
+        workerId: { $in: [workerId, ...members.map(m => m._id)] }
+      }).select('bookingType');
+    }
 
     if (directAssignment) {
       const workerAssignmentController = require('../workerControllers/workerAssignmentController');
