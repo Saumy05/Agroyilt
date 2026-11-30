@@ -116,7 +116,6 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
 
   const neededMembersCount = Math.max(0, (Number(requestData?.requiredWorkers) || 1) - 1);
   const isGroupReq = !isTeamInvite && (
-    Number(requestData?.requiredWorkers) > 1 ||
     requestData?.bookingMode === 'TEAM_LEADER' ||
     requestData?.requestType === 'team_leader'
   );
@@ -194,6 +193,14 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
     };
   }, [requestData]);
 
+  const distanceLabel = useMemo(() => {
+    const d = requestData?.distanceKm;
+    if (d === null || d === undefined || d === '') return null;
+    const num = Number(d);
+    if (!Number.isFinite(num) || num < 0) return null;
+    return `${num.toFixed(1)} km away`;
+  }, [requestData?.distanceKm]);
+
   useEffect(() => {
     if (isOpen && requestData) {
       const validId = requestData.requestId || requestData._id || requestData.id;
@@ -236,17 +243,18 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
               setIsTeamLeader(true);
               const rawMembers = res.data.members || [];
               
-              // STRICT FILTER: Only show ONLINE / ACTIVE members
-              const onlineOnlyMembers = rawMembers.filter(m => {
+              // Show online/active members plus leader-managed offline members
+              const availableMembers = rawMembers.filter(m => {
+                if (m.isOfflineMember) return true;
                 const st = String(m.status || '').trim().toUpperCase();
                 return ['ONLINE', 'ACTIVE', 'AVAILABLE', 'IDLE', 'FREE', 'ON_JOB'].includes(st);
               });
 
-              setTeamMembers(onlineOnlyMembers);
+              setTeamMembers(availableMembers);
 
-              // Auto-select up to neededMembersCount online members by default
-              if (onlineOnlyMembers.length > 0 && neededMembersCount > 0) {
-                const defaultSelected = onlineOnlyMembers.slice(0, neededMembersCount).map(m => m._id);
+              // Auto-select up to neededMembersCount deployable members by default
+              if (availableMembers.length > 0 && neededMembersCount > 0) {
+                const defaultSelected = availableMembers.slice(0, neededMembersCount).map(m => m._id);
                 setSelectedMemberIds(defaultSelected);
               }
             }
@@ -417,6 +425,11 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
 
     if (maxBudget > 0 && numericRate > maxBudget) {
       toastManager.error(`Offered rate cannot exceed farmer's maximum budget of ₹${maxBudget}`);
+      return;
+    }
+
+    if (isGroupReq && isTeamLeader && neededMembersCount > 0 && selectedMemberIds.length < neededMembersCount) {
+      toastManager.error(`Please select ${neededMembersCount} team member(s) for this ${requestData.requiredWorkers}-worker job.`);
       return;
     }
 
@@ -758,7 +771,14 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
-                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Location</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Location</p>
+                          {distanceLabel && (
+                            <span className="text-[9px] font-black text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.2 rounded-md">
+                              {distanceLabel}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={handleCopyAddress}
@@ -892,7 +912,14 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
-                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Location</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Location</p>
+                          {distanceLabel && (
+                            <span className="text-[9px] font-black text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.2 rounded-md">
+                              {distanceLabel}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={handleCopyAddress}
@@ -989,7 +1016,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                         {teamMembers.length > 0 ? (
                           <>
                             <p className="text-[11px] text-blue-700 mb-2.5 font-medium">
-                              Select {neededMembersCount} online member(s) to dispatch for this job:
+                              Select {neededMembersCount} available member(s) to dispatch for this job:
                             </p>
 
                             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
@@ -1016,9 +1043,15 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center gap-2 flex-wrap">
                                         <span className="text-xs font-black text-slate-900 truncate">{member.name}</span>
-                                        <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded">
-                                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Online
-                                        </span>
+                                        {member.isOfflineMember ? (
+                                          <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded">
+                                            Offline Member
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded">
+                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Online
+                                          </span>
+                                        )}
                                         {member.rating > 0 && (
                                           <span className="text-[10px] font-bold text-amber-600 flex items-center gap-0.5">
                                             <FiStar size={9} className="fill-amber-500" /> {member.rating.toFixed(1)}

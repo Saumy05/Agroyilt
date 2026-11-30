@@ -161,6 +161,18 @@ class BookingScheduler {
     } catch (error) {
       console.error('[BookingScheduler] Error processing timeouts:', error);
     }
+
+    // 3. Unfilled Team-Leader wave expansions & fallbacks to independent workers
+    try {
+      const {
+        processTeamLeaderWaveExpansions,
+        processTeamLeaderFallbacks
+      } = require('../controllers/workerControllers/farmerWorkerRequestController');
+      await processTeamLeaderWaveExpansions();
+      await processTeamLeaderFallbacks();
+    } catch (tlErr) {
+      console.error('[BookingScheduler] TeamLeader wave/fallback error:', tlErr.message);
+    }
   }
 
   /**

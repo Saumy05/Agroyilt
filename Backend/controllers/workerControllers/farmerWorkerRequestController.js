@@ -17,6 +17,8 @@ const Booking               = require('../../models/Booking');
 const WorkerGroupRequest    = require('../../models/WorkerGroupRequest');
 const Notification          = require('../../models/Notification');
 const Settings              = require('../../models/Settings');
+const District              = require('../../models/District');
+const SubDistrict           = require('../../models/SubDistrict');
 const Wallet                = require('../../models/Wallet');
 const WalletTransaction     = require('../../models/WalletTransaction');
 const mongoose              = require('mongoose');
@@ -283,6 +285,9 @@ const notify = async ({
       maxRate:         data?.maxRate          || 0,
       farmerOfferedRate: data?.farmerOfferedRate || data?.minRate || 0,
       rateUnit:        data?.rateUnit         || 'daily',
+      bookingMode:     data?.bookingMode      || null,
+      requestType:     data?.requestType      || null,
+      distanceKm:      data?.distanceKm ?? null,
       isFarmerBroadcast: data?.isFarmerBroadcast !== undefined ? data.isFarmerBroadcast : true,
       data: data || {}
     };
@@ -583,6 +588,142 @@ const hasTimeConflict = async (workerId, scheduledDate, startTime, endTime, excl
   }
 };
 
+/** Compute worker-to-farm distance in km (rounded to 1 decimal), or null if either lacks coordinates. */
+const computeWorkerDistanceKm = (workerLocation, farmLocation) => {
+  const coord = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+  const wLat = coord(workerLocation?.lat), wLng = coord(workerLocation?.lng);
+  const fLat = coord(farmLocation?.lat), fLng = coord(farmLocation?.lng);
+  if (![wLat, wLng, fLat, fLng].every(Number.isFinite)) return null;
+  if ((wLat === 0 && wLng === 0) || (fLat === 0 && fLng === 0)) return null;
+  const dist = calculateDistance({ lat: fLat, lng: fLng }, { lat: wLat, lng: wLng });
+  return Number.isFinite(dist) ? Number(dist.toFixed(1)) : null;
+};
+
+const normGeo = (v) => String(v || '').trim().toLowerCase();
+
+/**
+ * Resolve State / District / SubDistrict IDs & names on a request's location so
+ * non-GPS fallback can match neighboring sub-districts in the same district accurately.
+ */
+async function resolveLocationHierarchy(rawLoc = {}, farmerId = null) {
+  const out = {
+    addressLine1:    rawLoc?.addressLine1 || '',
+    city:            rawLoc?.city         || '',
+    state:           rawLoc?.state        || '',
+    pincode:         rawLoc?.pincode      || '',
+    lat:             (rawLoc?.lat !== undefined && rawLoc?.lat !== null && rawLoc?.lat !== '' && Number.isFinite(Number(rawLoc.lat))) ? Number(rawLoc.lat) : undefined,
+    lng:             (rawLoc?.lng !== undefined && rawLoc?.lng !== null && rawLoc?.lng !== '' && Number.isFinite(Number(rawLoc.lng))) ? Number(rawLoc.lng) : undefined,
+    stateId:         OID(rawLoc?.stateId) ? rawLoc.stateId : null,
+    stateName:       rawLoc?.stateName || null,
+    districtId:      OID(rawLoc?.districtId) ? rawLoc.districtId : null,
+    districtName:    rawLoc?.districtName || null,
+    subDistrictId:   OID(rawLoc?.subDistrictId) ? rawLoc.subDistrictId : null,
+    subDistrictName: rawLoc?.subDistrictName || null
+  };
+
+  try {
+    const cityNorm = normGeo(out.city);
+    const stateNorm = normGeo(out.stateName || out.state);
+
+    // 1. Resolve from city name against SubDistrict / District catalog if IDs were not passed
+    if (!out.districtId && cityNorm) {
+      const subMatches = await SubDistrict.find({ nameNormalized: cityNorm, isActive: { $ne: false } })
+        .select('_id name districtId districtName stateId stateName').lean();
+      const sub = (stateNorm ? subMatches.find(s => normGeo(s.stateName) === stateNorm) : null) || subMatches[0];
+      if (sub) {
+        out.subDistrictId   = out.subDistrictId || sub._id;
+        out.subDistrictName = out.subDistrictName || sub.name;
+        out.districtId      = out.districtId || sub.districtId || null;
+        out.districtName    = out.districtName || sub.districtName || null;
+        out.stateId         = out.stateId || sub.stateId || null;
+        out.stateName       = out.stateName || sub.stateName || null;
+      } else {
+        const distMatches = await District.find({ nameNormalized: cityNorm, isActive: { $ne: false } })
+          .select('_id name stateId stateName').lean();
+        const dist = (stateNorm ? distMatches.find(d => normGeo(d.stateName) === stateNorm) : null) || distMatches[0];
+        if (dist) {
+          out.districtId   = dist._id;
+          out.districtName = out.districtName || dist.name;
+          out.stateId      = out.stateId || dist.stateId || null;
+          out.stateName    = out.stateName || dist.stateName || null;
+        }
+      }
+    }
+
+    // 2. Fallback to farmer's registered geographic scope when request location matches or lacks district
+    if (!out.districtId && farmerId) {
+      const f = await User.findById(farmerId)
+        .select('stateId stateName districtId districtName subDistrictId subDistrictName').lean();
+      if (f?.districtId) {
+        const matchesFarmerCity = !cityNorm || [f.districtName, f.subDistrictName].some(n => normGeo(n) === cityNorm);
+        if (matchesFarmerCity) {
+          out.stateId         = out.stateId || f.stateId || null;
+          out.stateName       = out.stateName || f.stateName || null;
+          out.districtId      = f.districtId;
+          out.districtName    = out.districtName || f.districtName || null;
+          out.subDistrictId   = out.subDistrictId || f.subDistrictId || null;
+          out.subDistrictName = out.subDistrictName || f.subDistrictName || null;
+        }
+      }
+    }
+  } catch (geoErr) {
+    console.warn('[resolveLocationHierarchy] skipped:', geoErr.message);
+  }
+
+  return out;
+}
+
+/**
+ * Missing-GPS administrative fallback:
+ * Matches workers/leaders in the same Sub-district (highest priority) OR another Sub-district
+ * in the same District, so neighboring sub-districts can fulfill when local sub-district is empty.
+ */
+function matchesAdminAreaFallback(worker, requestLocation = {}) {
+  if (worker?.districtId && requestLocation?.districtId) {
+    if (worker.stateId && requestLocation.stateId && String(worker.stateId) !== String(requestLocation.stateId)) {
+      return { match: false, sameSubDistrict: false };
+    }
+    if (String(worker.districtId) !== String(requestLocation.districtId)) {
+      return { match: false, sameSubDistrict: false };
+    }
+    const sameSubDistrict = Boolean(
+      worker.subDistrictId && requestLocation.subDistrictId &&
+      String(worker.subDistrictId) === String(requestLocation.subDistrictId)
+    );
+    return { match: true, sameSubDistrict };
+  }
+
+  const wState = normGeo(worker?.stateName || worker?.address?.state);
+  const fState = normGeo(requestLocation?.stateName || requestLocation?.state);
+  if (wState && fState && wState !== fState) {
+    return { match: false, sameSubDistrict: false };
+  }
+
+  const wDistrict = normGeo(worker?.districtName);
+  const wCity     = normGeo(worker?.address?.city);
+  const wSub      = normGeo(worker?.subDistrictName);
+
+  const fDistrict = normGeo(requestLocation?.districtName);
+  const fCity     = normGeo(requestLocation?.city);
+  const fSub      = normGeo(requestLocation?.subDistrictName);
+  const fAddr     = normGeo(requestLocation?.addressLine1);
+
+  const sameSubDistrict = Boolean(
+    wSub && ((fSub && wSub === fSub) || (fCity && wSub === fCity) || (fAddr && fAddr.includes(wSub)))
+  );
+
+  let sameDistrict = false;
+  if (wDistrict && fDistrict) {
+    sameDistrict = wDistrict === fDistrict;
+  } else if (wDistrict && fCity) {
+    sameDistrict = wDistrict === fCity || sameSubDistrict;
+  } else if (wCity && (fDistrict || fCity)) {
+    sameDistrict = wCity === (fDistrict || fCity) || sameSubDistrict;
+  }
+
+  return { match: sameDistrict || sameSubDistrict, sameSubDistrict };
+}
+
 /** Load Admin settings from DB; never returns hardcoded defaults */
 const loadAdminSettings = async () => {
   let settings = await Settings.findOne({ type: 'global' });
@@ -590,6 +731,10 @@ const loadAdminSettings = async () => {
     settings = await Settings.create({ type: 'global' });
   }
   return {
+    workerRoutingMode:           settings.workerRoutingMode === 'threshold' ? 'threshold' : 'dynamic',
+    teamLeaderPriorityMinutes:   Math.min(30, Math.max(1, Number(settings.teamLeaderPriorityMinutes) || 3)),
+    teamLeaderWave1RadiusKm:     Math.min(500, Math.max(1, Number(settings.teamLeaderWave1RadiusKm) || 5)),
+    teamLeaderWaveDelaySeconds:  Math.min(600, Math.max(0, Number(settings.teamLeaderWaveDelaySeconds ?? 60))),
     maxIndependentWorkerRequest: settings.maxIndependentWorkerRequest ?? 5,
     workerSearchRadiusKm:        settings.workerSearchRadiusKm        ?? 50  // 50km default for rural India
   };
@@ -1081,6 +1226,9 @@ exports.createFarmerRequest = async (req, res) => {
     }
     const wantedWorkerId = req.body.targetedWorkerId || req.body.workerId;
     if (wantedWorkerId) {
+      if (workerQty > 1) {
+        return res.status(400).json({ success: false, message: 'Direct worker hire supports 1 worker. Use an open request to hire multiple workers.' });
+      }
       const target = OID(wantedWorkerId)
         ? await Worker.findById(wantedWorkerId).select('isActive isRestricted approvalStatus')
         : null;
@@ -1091,12 +1239,24 @@ exports.createFarmerRequest = async (req, res) => {
 
     // ── Load Admin settings ────────────────────────────────────────────────
     const adminSettings = await loadAdminSettings();
-    const { maxIndependentWorkerRequest, workerSearchRadiusKm } = adminSettings;
+    const {
+      workerRoutingMode,
+      teamLeaderPriorityMinutes,
+      teamLeaderWave1RadiusKm,
+      teamLeaderWaveDelaySeconds,
+      maxIndependentWorkerRequest,
+      workerSearchRadiusKm
+    } = adminSettings;
 
     // ── Routing decision (backend only) ────────────────────────────────────
-    const requestType = workerQty <= maxIndependentWorkerRequest
-      ? 'independent_broadcast'
-      : 'team_leader';
+    const useTeamLeader = !wantedWorkerId && workerQty >= 2 && (
+      workerRoutingMode === 'threshold'
+        ? workerQty > maxIndependentWorkerRequest
+        : true
+    );
+    const requestType = useTeamLeader
+      ? 'team_leader'
+      : 'independent_broadcast';
 
     // ── HOURLY duplicate guard ────────────────────────────────────────────
     if (bookingType === 'HOURLY') {
@@ -1183,6 +1343,8 @@ exports.createFarmerRequest = async (req, res) => {
     }
     console.log(`[createFarmerRequest] expiresAt: ${requestExpiresAt.toISOString()} | ttlExpiry: ${ttlExpiry.toISOString()} | scheduledJobStart: ${scheduledJobStart?.toISOString() || 'N/A'}`);
 
+    const resolvedLocation = await resolveLocationHierarchy(location, farmerId);
+
     // ── Build request document ─────────────────────────────────────────────
     let requestDoc = {
       farmerId,
@@ -1193,18 +1355,15 @@ exports.createFarmerRequest = async (req, res) => {
       requiredSkills:  normalSkills,
       additionalInstructions: additionalInstructions?.trim() || '',
       requiredWorkers: workerQty,
-      location: {
-        addressLine1: location?.addressLine1 || '',
-        city:         location?.city         || '',
-        state:        location?.state        || '',
-        pincode:      location?.pincode      || '',
-        lat:  (location?.lat !== undefined && !isNaN(Number(location.lat))) ? Number(location.lat) : undefined,
-        lng:  (location?.lng !== undefined && !isNaN(Number(location.lng))) ? Number(location.lng) : undefined
-      },
+      location: resolvedLocation,
       requestType,
-      bookingMode: workerQty <= maxIndependentWorkerRequest ? 'INDEPENDENT_WORKERS' : 'TEAM_LEADER',
+      bookingMode: useTeamLeader ? 'TEAM_LEADER' : 'INDEPENDENT_WORKERS',
       independentWorkerLimitSnapshot: maxIndependentWorkerRequest,
       routingSnapshot: {
+        workerRoutingMode,
+        teamLeaderPriorityMinutes,
+        teamLeaderWave1RadiusKm,
+        teamLeaderWaveDelaySeconds,
         maxIndependentWorkerRequest,
         workerSearchRadiusKm
       },
@@ -1327,7 +1486,7 @@ exports.createFarmerRequest = async (req, res) => {
           requiredSkills: normalSkills,
           startDate: new Date(newRequest.startDate),
           endDate:   new Date(newRequest.endDate),
-          workerLocation: location,
+          workerLocation: newRequest.location,
           radiusKm: workerSearchRadiusKm,
           excludeWorkerIds: newRequest.excludeWorkerIds
         });
@@ -1338,7 +1497,7 @@ exports.createFarmerRequest = async (req, res) => {
           scheduledDate: new Date(newRequest.scheduledDate),
           startTime: newRequest.startTime,
           endTime:   newRequest.endTime,
-          workerLocation: location,
+          workerLocation: newRequest.location,
           radiusKm: workerSearchRadiusKm,
           excludeWorkerIds: newRequest.excludeWorkerIds
         });
@@ -1351,8 +1510,11 @@ exports.createFarmerRequest = async (req, res) => {
         scheduledDate: newRequest.scheduledDate ? new Date(newRequest.scheduledDate) : null,
         startTime: newRequest.startTime,
         endTime:   newRequest.endTime,
-        workerLocation: location,
-        radiusKm: workerSearchRadiusKm
+        workerLocation: newRequest.location,
+        radiusKm: workerSearchRadiusKm,
+        priorityMinutes: teamLeaderPriorityMinutes,
+        wave1RadiusKm: teamLeaderWave1RadiusKm,
+        waveDelaySeconds: teamLeaderWaveDelaySeconds
       });
     }
 
@@ -1401,59 +1563,51 @@ exports.createFarmerRequest = async (req, res) => {
 
 /**
  * A3: Compute LIVE available member count for a team leader on a given date range.
- * "Available" means the member has no active assignment on that date.
+ * "Available" means active, unrestricted, eligible, skill-matched, online (or offline member),
+ * and free of any overlapping booking on that date/slot.
  * @returns {Promise<number>} — count of available members (NOT including the leader themselves)
  */
-async function getLiveTeamCapacity(leaderId, bookingType, schedule) {
+async function getLiveTeamCapacity(leaderId, bookingType, schedule, requiredSkills = []) {
   try {
     const leader = await Worker.findById(leaderId).select('teamId').lean();
     if (!leader?.teamId) return 0;
 
-    // All members of this team (excluding leader)
-    const members = await Worker.find({
-      teamId:   leader.teamId,
-      _id:      { $ne: leaderId },
-      isActive: { $ne: false }
-    }).select('_id').lean();
+    // Eligible members of this team (excluding leader)
+    const rawMembers = await Worker.find({
+      teamId:       leader.teamId,
+      _id:          { $ne: leaderId },
+      isActive:     { $ne: false },
+      isRestricted: { $ne: true },
+      $or: [
+        { approvalStatus: { $in: ['approved', 'APPROVED', 'pending', 'PENDING'] } },
+        { approvalStatus: { $exists: false } }
+      ]
+    }).select('_id status isOfflineMember skills serviceCategories').lean();
+
+    const members = rawMembers.filter(m => {
+      const mStatus = String(m.status || '').toUpperCase();
+      if (!m.isOfflineMember && !ONLINE_STATUSES.includes(mStatus)) return false;
+      return isWorkerSkillMatch(m.skills, requiredSkills, m.serviceCategories);
+    });
 
     if (!members.length) return 0;
-    const memberIds = members.map(m => m._id);
-    const busySet = new Set();
+    let availableCount = 0;
 
     if (bookingType === 'DAILY') {
       const { startDate, endDate } = schedule;
-      const busyRequests = await WorkerBookingRequest.find({
-        bookingType: 'DAILY',
-        startDate:   { $lte: new Date(endDate) },
-        endDate:     { $gte: new Date(startDate) },
-        status:      { $in: ['confirmed', 'in_progress', 'pending', 'awaiting_farmer_confirmation'] },
-        $or: [
-          { selectedWorkerIds: { $in: memberIds } },
-          { finalWorkers:      { $in: memberIds } },
-          { status: { $in: ['pending', 'awaiting_farmer_confirmation'] }, dispatchedTo: { $elemMatch: { workerId: { $in: memberIds }, status: 'accepted' } } }
-        ]
-      }).select('selectedWorkerIds finalWorkers dispatchedTo status').lean();
-
-      for (const r of busyRequests) {
-        for (const id of (r.selectedWorkerIds || [])) busySet.add(id.toString());
-        for (const id of (r.finalWorkers      || [])) busySet.add(id.toString());
-        // accepted-but-not-hired workers are busy only while the farmer is still choosing
-        if (['pending', 'awaiting_farmer_confirmation'].includes(r.status)) {
-          for (const d  of (r.dispatchedTo      || [])) {
-            if (d.status === 'accepted') busySet.add(d.workerId.toString());
-          }
-        }
+      for (const m of members) {
+        const conflict = await hasDailyConflict(m._id, startDate, endDate);
+        if (!conflict) availableCount++;
       }
     } else {
-      // HOURLY — individual time-conflict check per member
       const { scheduledDate, startTime, endTime } = schedule;
       for (const m of members) {
         const conflict = await hasTimeConflict(m._id, scheduledDate, startTime, endTime);
-        if (conflict) busySet.add(m._id.toString());
+        if (!conflict) availableCount++;
       }
     }
 
-    return Math.max(0, members.length - busySet.size);
+    return availableCount;
   } catch (err) {
     console.error('[getLiveTeamCapacity]', err);
     return 0;
@@ -1470,7 +1624,9 @@ function buildSkillQuery(requiredSkills, extra = {}) {
       { approvalStatus: { $in: ['approved', 'APPROVED', 'pending', 'PENDING'] } },
       { approvalStatus: { $exists: false } }
     ],
-    isActive: { $ne: false },
+    isActive:     { $ne: false },
+    isRestricted: { $ne: true },
+    isDeleted:    { $ne: true },
     ...extra
   };
 
@@ -1505,27 +1661,34 @@ function buildSkillQuery(requiredSkills, extra = {}) {
 
 /**
  * A2: Sort workers into 3 distance waves.
- * - Primary: Actual device GPS coordinates with Haversine distance
+ * - Primary: Actual device GPS coordinates with Haversine distance (crosses sub-district/district borders freely up to radiusKm)
  *   Wave 0: 0-5 km (Closest live GPS)
- *   Wave 1: 5-15 km (Live GPS) OR Same District/Sub-District (Administrative fallback when GPS is pending)
- *   Wave 2: 15+ km (Outer live GPS)
- * - Fallback: When device GPS is not available, workers matching the farm's district/sub-district
- *   are safely placed in Wave 1. Workers from different districts without nearby GPS are excluded.
+ *   Wave 1: 5-15 km (Live GPS) OR Same District / Sub-District fallback when GPS is missing
+ *   Wave 2: 15-radiusKm km (Outer live GPS within workerSearchRadiusKm)
+ * - Fallback: When device GPS is not available, same Sub-district is prioritized first, followed by
+ *   other Sub-districts in the same District. Workers outside radiusKm or from different districts without GPS are excluded.
  */
-function sortIntoWaves(workers, farmLat, farmLng, requestLocation = {}) {
-  const farmCity = (requestLocation.city || requestLocation.districtName || '').trim().toLowerCase();
-  const farmState = (requestLocation.state || requestLocation.stateName || '').trim().toLowerCase();
+function sortIntoWaves(workers, farmLat, farmLng, requestLocation = {}, radiusKm = 50) {
+  const maxRadius = Math.max(1, Number(radiusKm) || 50);
+  const fLat = Number(farmLat);
+  const fLng = Number(farmLng);
+  const farmHasCoords = farmLat !== undefined && farmLat !== null && farmLat !== '' &&
+    farmLng !== undefined && farmLng !== null && farmLng !== '' &&
+    Number.isFinite(fLat) && Number.isFinite(fLng) && !(fLat === 0 && fLng === 0);
 
   const wave0 = [], wave1 = [], wave2 = [];
 
   for (const w of workers) {
     const lat = Number(w.location?.lat);
     const lng = Number(w.location?.lng);
-    const hasValidCoords = !isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0;
+    const hasValidCoords = w.location?.lat !== undefined && w.location?.lat !== null && w.location?.lat !== '' &&
+      w.location?.lng !== undefined && w.location?.lng !== null && w.location?.lng !== '' &&
+      Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
 
-    // 1. Primary: Actual Live Device GPS Location
-    if (hasValidCoords && farmLat !== undefined && farmLng !== undefined && !isNaN(Number(farmLat)) && !isNaN(Number(farmLng))) {
-      const dist = calculateDistance({ lat: Number(farmLat), lng: Number(farmLng) }, { lat, lng });
+    // 1. Primary: Actual Live Device GPS Location (sub-district borders do not block nearby workers)
+    if (hasValidCoords && farmHasCoords) {
+      const dist = calculateDistance({ lat: fLat, lng: fLng }, { lat, lng });
+      if (dist > maxRadius) continue;
       w._distKm = dist;
       if (dist <= 5) {
         wave0.push(w);
@@ -1537,32 +1700,22 @@ function sortIntoWaves(workers, farmLat, farmLng, requestLocation = {}) {
       continue;
     }
 
-    // 2. Fallback: District / Sub-district matching when device GPS has not yet reported
-    const workerCity = (w.districtName || w.address?.city || '').trim().toLowerCase();
-    const workerState = (w.stateName || w.address?.state || '').trim().toLowerCase();
-    const workerSubDistrict = (w.subDistrictName || '').trim().toLowerCase();
-
-    const isSameDistrict = workerCity && farmCity && (workerCity === farmCity || farmCity.includes(workerCity) || workerCity.includes(farmCity));
-    const isSameState = (!farmState || !workerState) || workerState === farmState;
-
-    if (isSameDistrict && isSameState) {
-      // Worker is verified in the same district/sub-district!
+    // 2. Fallback: Same Sub-district first, then other Sub-districts in the same District
+    const areaMatch = matchesAdminAreaFallback(w, requestLocation);
+    if (areaMatch.match) {
       w._isDistrictFallback = true;
+      w._sameSubDistrict = areaMatch.sameSubDistrict;
       w._distKm = 999;
-      // Prioritize same subdistrict near front of Wave 1
-      if (workerSubDistrict && requestLocation.addressLine1 && requestLocation.addressLine1.toLowerCase().includes(workerSubDistrict)) {
-        wave1.unshift(w);
-      } else {
-        wave1.push(w);
-      }
+      wave1.push(w);
     }
-    // Workers with different districts and no GPS near the farm are safely excluded
   }
 
   wave0.sort((a, b) => (a._distKm || 0) - (b._distKm || 0));
   wave1.sort((a, b) => {
     if (a._isDistrictFallback && !b._isDistrictFallback) return 1;
     if (!a._isDistrictFallback && b._isDistrictFallback) return -1;
+    if (a._sameSubDistrict && !b._sameSubDistrict) return -1;
+    if (!a._sameSubDistrict && b._sameSubDistrict) return 1;
     return (a._distKm || 0) - (b._distKm || 0);
   });
   wave2.sort((a, b) => (a._distKm || 0) - (b._distKm || 0));
@@ -1580,7 +1733,17 @@ function sortIntoWaves(workers, farmLat, farmLng, requestLocation = {}) {
 async function dispatchWave(request, workers, farmerName, isSubsequentWave = false) {
   if (!workers.length) return;
 
-  const newEntries = workers.map(w => ({ workerId: w._id, status: 'pending' }));
+  const workerDistances = workers.map(w => {
+    const d = (w._distKm !== undefined && w._distKm !== null && Number.isFinite(Number(w._distKm)) && Number(w._distKm) < 999)
+      ? Number(Number(w._distKm).toFixed(1))
+      : computeWorkerDistanceKm(w.location, request.location);
+    return { worker: w, distanceKm: d };
+  });
+  const newEntries = workerDistances.map(({ worker, distanceKm }) => ({
+    workerId: worker._id,
+    status: 'pending',
+    distanceKm
+  }));
 
   if (isSubsequentWave) {
     await WorkerBookingRequest.findByIdAndUpdate(request._id, {
@@ -1615,6 +1778,8 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
     requiredWorkers:  request.requiredWorkers,
     location:         request.location,
     rateUnit:         request.rateUnit,
+    bookingMode:      request.bookingMode || null,
+    requestType:      request.requestType || null,
     isFarmerBroadcast: true
   };
 
@@ -1649,7 +1814,7 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
     });
   }
 
-  for (const w of workers) {
+  for (const { worker: w, distanceKm } of workerDistances) {
     const isLeader = ['TEAM_LEADER', 'team_leader', 'LEADER', 'leader'].includes(w.workerType);
     await notify({
       recipientType: 'worker',
@@ -1661,63 +1826,133 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
         : `A farmer needs ${request.requiredWorkers} worker(s) for ${request.workTitle}`,
       relatedId:     request._id,
       relatedType:   'WorkerBookingRequest',
-      data:          notifData
+      data:          { ...notifData, distanceKm }
     });
   }
 }
 
 /**
- * A7: After delayMs, if no Team Leader has accepted, auto-fall back to independent worker pool.
+ * Fall back a TEAM_LEADER request to the independent worker pool (idempotent & crash-safe).
+ * Triggered when:
+ *  - No eligible Team Leader is found at dispatch time
+ *  - All eligible Team Leaders declined
+ *  - A Team Leader's member declined making the crew < requiredWorkers
+ *  - teamLeaderFallbackAt passes with acceptedWorkersCount < requiredWorkers
  */
-async function scheduleTeamLeaderFallback(request, normalSkills, radiusKm, delayMs = 30 * 60 * 1000) {
-  // the fallback must happen well before the request expires (half of the admin's wait-for-acceptance time at most)
-  delayMs = Math.min(delayMs, Math.floor((await getAcceptWindowMs()) / 2));
-  setTimeout(async () => {
-    try {
-      const fresh = await WorkerBookingRequest.findById(request._id).lean();
-      if (!fresh) return;
+async function fallbackToIndependentWorkers(requestId, { reason = 'fallback' } = {}) {
+  try {
+    const fresh = await WorkerBookingRequest.findById(requestId).lean();
+    if (!fresh) return false;
+    if (fresh.bookingMode !== 'TEAM_LEADER') return false;
+    if (!['pending', 'matching'].includes(fresh.status)) return false;
+    if ((fresh.acceptedWorkersCount || 0) >= (fresh.requiredWorkers || 1)) return false;
+    if (isBookingExpired(fresh).isExpired) return false;
 
-      const terminalStatuses = ['accepted', 'awaiting_farmer_confirmation', 'confirmed', 'cancelled', 'expired', 'rejected', 'completed'];
-      if (terminalStatuses.includes(fresh.status)) return;
+    const declinedIds = [
+      ...(fresh.dispatchedTo || []).filter(d => d.status === 'rejected').map(d => d.workerId),
+      ...(fresh.memberInvitations || []).filter(m => m.status === 'member_rejected').map(m => m.workerId)
+    ].filter(Boolean);
 
-      const anyAccepted = (fresh.dispatchedTo || []).some(d => d.status === 'accepted');
-      if (anyAccepted) return;
-
-      console.log(`[FALLBACK A7] No TL accepted request ${request._id} after ${delayMs / 60000}min — re-dispatching to independent workers.`);
-
-      // Whoever already declined must not be asked again when the request falls back to the independent pool
-      const declinedIds = (fresh.dispatchedTo || []).filter(d => d.status === 'rejected').map(d => d.workerId);
-
-      await WorkerBookingRequest.findByIdAndUpdate(request._id, {
-        bookingMode:  'INDEPENDENT_WORKERS',
-        requestType:  'independent_broadcast',
-        dispatchedTo: [],
-        status:       'matching',
+    const switched = await WorkerBookingRequest.findOneAndUpdate(
+      {
+        _id: requestId,
+        bookingMode: 'TEAM_LEADER',
+        status: { $in: ['pending', 'matching'] },
+        acceptedWorkersCount: { $lt: fresh.requiredWorkers || 1 }
+      },
+      {
+        $set: {
+          bookingMode:          'INDEPENDENT_WORKERS',
+          requestType:          'independent_broadcast',
+          teamLeaderId:         null,
+          teamLeaderWave2At:    null,
+          teamLeaderFallbackAt: null,
+          dispatchedTo:         [],
+          memberInvitations:    [],
+          workerOffers:         [],
+          acceptedWorkersCount: 0,
+          rejectedWorkersCount: 0,
+          status:               'matching'
+        },
         ...(declinedIds.length ? { $addToSet: { excludeWorkerIds: { $each: declinedIds } } } : {})
-      });
+      },
+      { new: true }
+    );
+    if (!switched) return false;
 
-      const updatedReq = await WorkerBookingRequest.findById(request._id);
-      if (!updatedReq) return;
+    console.log(`[FALLBACK A7] Request ${requestId} switched to INDEPENDENT_WORKERS (${reason}).`);
 
-      if (updatedReq.bookingType === 'DAILY') {
-        await dispatchToIndependentWorkersForDaily({
-          request: updatedReq, requiredSkills: normalSkills,
-          startDate: updatedReq.startDate, endDate: updatedReq.endDate,
-          workerLocation: updatedReq.location, radiusKm
-        });
-      } else {
-        await dispatchToIndependentWorkers({
-          request: updatedReq, requiredSkills: normalSkills,
-          scheduledDate: updatedReq.scheduledDate,
-          startTime: updatedReq.startTime, endTime: updatedReq.endTime,
-          workerLocation: updatedReq.location, radiusKm
-        });
-      }
-    } catch (err) {
-      console.error('[scheduleTeamLeaderFallback ERROR]', err);
+    // Close stale alerts for any previously notified Team Leaders or invited members
+    const staleWorkerIds = new Set([
+      ...(fresh.dispatchedTo || []).map(d => d.workerId?.toString()),
+      ...(fresh.memberInvitations || []).map(m => m.workerId?.toString())
+    ].filter(Boolean));
+    for (const wId of staleWorkerIds) {
+      emitSafe(`worker_${wId}`, 'booking_request_taken', { requestId: switched._id });
+      emitSafe(`worker_${wId}`, 'workerJobsUpdated', {});
     }
-  }, delayMs);
+    if (switched.farmerId) {
+      emitSafe(`user_${switched.farmerId}`, 'userBookingsUpdated', {});
+    }
+
+    const radiusKm = switched.routingSnapshot?.workerSearchRadiusKm || 50;
+    const normalSkills = normalizeSkills(switched.requiredSkills);
+    if (switched.bookingType === 'DAILY') {
+      await dispatchToIndependentWorkersForDaily({
+        request: switched,
+        requiredSkills: normalSkills,
+        startDate: switched.startDate,
+        endDate: switched.endDate,
+        workerLocation: switched.location,
+        radiusKm,
+        excludeWorkerIds: switched.excludeWorkerIds
+      });
+    } else {
+      await dispatchToIndependentWorkers({
+        request: switched,
+        requiredSkills: normalSkills,
+        scheduledDate: switched.scheduledDate,
+        startTime: switched.startTime,
+        endTime: switched.endTime,
+        workerLocation: switched.location,
+        radiusKm,
+        excludeWorkerIds: switched.excludeWorkerIds
+      });
+    }
+    return true;
+  } catch (err) {
+    console.error('[fallbackToIndependentWorkers ERROR]', err);
+    return false;
+  }
 }
+
+/**
+ * Persistent scanner called by BookingScheduler: moves expired Team-Leader priority
+ * requests to independent broadcast when teamLeaderFallbackAt has elapsed.
+ */
+exports.processTeamLeaderFallbacks = async () => {
+  try {
+    const now = new Date();
+    const due = await WorkerBookingRequest.find({
+      bookingMode:          'TEAM_LEADER',
+      status:               { $in: ['pending', 'matching'] },
+      teamLeaderFallbackAt: { $ne: null, $lte: now }
+    }).select('_id acceptedWorkersCount requiredWorkers').limit(50).lean();
+
+    for (const r of due) {
+      if ((r.acceptedWorkersCount || 0) < (r.requiredWorkers || 1)) {
+        await fallbackToIndependentWorkers(r._id, { reason: 'priority_window_elapsed' });
+      } else {
+        await WorkerBookingRequest.updateOne(
+          { _id: r._id },
+          { $set: { teamLeaderFallbackAt: null } }
+        );
+      }
+    }
+  } catch (err) {
+    console.error('[processTeamLeaderFallbacks ERROR]', err.message);
+  }
+};
 
 // ─── A1+A2: Dispatch to Independent Workers (HOURLY) ──────────────────────────
 async function dispatchToIndependentWorkers({
@@ -1737,7 +1972,7 @@ async function dispatchToIndependentWorkers({
       .lean();
 
     if (!candidates.length) {
-      candidates = await Worker.find({ isActive: { $ne: false } })
+      candidates = await Worker.find({ isActive: { $ne: false }, isRestricted: { $ne: true }, isDeleted: { $ne: true } })
         .select('_id name workerType skills primaryService serviceCategory serviceCategories location address status fcmTokens approvalStatus isActive teamId stateId stateName districtId districtName subDistrictId subDistrictName')
         .lean();
     }
@@ -1763,8 +1998,8 @@ async function dispatchToIndependentWorkers({
       if (f?.name) farmerName = f.name;
     } catch (_) {}
 
-    // A2: Wave-wise dispatch by proximity (GPS primary, District/Sub-district fallback)
-    const [wave0, wave1, wave2] = sortIntoWaves(available, workerLocation?.lat, workerLocation?.lng, workerLocation || request.location);
+    // A2: Wave-wise dispatch by proximity (GPS primary within radiusKm, District/Sub-district fallback)
+    const [wave0, wave1, wave2] = sortIntoWaves(available, workerLocation?.lat, workerLocation?.lng, request.location || workerLocation, radiusKm);
     console.log(`[HOURLY DISPATCH] Wave0(0-5km): ${wave0.length} | Wave1(5-15km): ${wave1.length} | Wave2(15km+): ${wave2.length}`);
 
     // Proactive dispatch: ensure enough workers receive the job immediately without 10-20m wait
@@ -1822,7 +2057,7 @@ async function dispatchToIndependentWorkersForDaily({
       .lean();
 
     if (!candidates.length) {
-      candidates = await Worker.find({ isActive: { $ne: false } })
+      candidates = await Worker.find({ isActive: { $ne: false }, isRestricted: { $ne: true }, isDeleted: { $ne: true } })
         .select('_id name workerType skills primaryService serviceCategory serviceCategories location address status fcmTokens approvalStatus isActive teamId stateId stateName districtId districtName subDistrictId subDistrictName')
         .lean();
     }
@@ -1847,8 +2082,8 @@ async function dispatchToIndependentWorkersForDaily({
       if (f?.name) farmerName = f.name;
     } catch (_) {}
 
-    // A2: Wave-wise dispatch (GPS primary, District/Sub-district fallback)
-    const [wave0, wave1, wave2] = sortIntoWaves(available, workerLocation?.lat, workerLocation?.lng, workerLocation || request.location);
+    // A2: Wave-wise dispatch (GPS primary within radiusKm, District/Sub-district fallback)
+    const [wave0, wave1, wave2] = sortIntoWaves(available, workerLocation?.lat, workerLocation?.lng, request.location || workerLocation, radiusKm);
     console.log(`[DAILY DISPATCH] Wave0(0-5km): ${wave0.length} | Wave1(5-15km): ${wave1.length} | Wave2(15km+): ${wave2.length}`);
 
     // Proactive dispatch: ensure enough workers receive the job immediately without 10-20m wait
@@ -1885,11 +2120,96 @@ async function dispatchToIndependentWorkersForDaily({
   }
 }
 
-// ─── A3+A4+A7: Dispatch to Team Leaders ───────────────────────────────────────
+/** Shared Team Leader eligibility query + capacity/distance filter. */
+async function findEligibleTeamLeaders({
+  request, requiredSkills, requiredWorkers,
+  scheduledDate, startTime, endTime,
+  workerLocation, radiusKm, excludeIds = new Set()
+}) {
+  const leaderQuery = {
+    $or: [
+      { approvalStatus: { $in: ['approved', 'APPROVED', 'pending', 'PENDING'] } },
+      { approvalStatus: { $exists: false } }
+    ],
+    isActive:     { $ne: false },
+    isRestricted: { $ne: true },
+    workerType:   { $in: ['TEAM_LEADER', 'team_leader', 'LEADER', 'leader'] }
+  };
+
+  const leaders = await Worker.find(leaderQuery)
+    .select('_id name skills workerType location address status teamId fcmTokens stateId stateName districtId districtName subDistrictId subDistrictName')
+    .populate('teamId', 'name memberCount status')
+    .lean();
+
+  const fLat = Number(workerLocation?.lat);
+  const fLng = Number(workerLocation?.lng);
+  const farmHasCoords = workerLocation?.lat !== undefined && workerLocation?.lat !== null && workerLocation?.lat !== '' &&
+    workerLocation?.lng !== undefined && workerLocation?.lng !== null && workerLocation?.lng !== '' &&
+    Number.isFinite(fLat) && Number.isFinite(fLng) && !(fLat === 0 && fLng === 0);
+  const reqLocation = request?.location || workerLocation || {};
+  const bType    = request.bookingType || 'HOURLY';
+  const schedule = bType === 'DAILY'
+    ? { startDate: request.startDate, endDate: request.endDate }
+    : { scheduledDate, startTime, endTime };
+
+  const eligibleLeaders = [];
+
+  for (const leader of leaders) {
+    if (excludeIds.has(String(leader._id))) continue;
+    if (!leader.teamId || leader.teamId.status !== 'ACTIVE') continue;
+
+    // Leader themselves must be online and free of schedule conflicts
+    const leaderStatus = String(leader.status || '').toUpperCase();
+    if (!ONLINE_STATUSES.includes(leaderStatus)) continue;
+
+    const leaderConflict = bType === 'DAILY'
+      ? await hasDailyConflict(leader._id, request.startDate, request.endDate, request._id)
+      : await hasTimeConflict(leader._id, scheduledDate, startTime, endTime, request._id);
+    if (leaderConflict) continue;
+
+    // A3: Live capacity check (free, skill-matched, online/offline deployable members)
+    const liveCapacity    = await getLiveTeamCapacity(leader._id, bType, schedule, requiredSkills);
+    const totalDeployable = liveCapacity + 1;
+    if (totalDeployable < requiredWorkers) continue;
+
+    // Location check: GPS primary (ignores sub-district borders within radiusKm); District/Sub-district fallback if GPS missing
+    const lLat = Number(leader.location?.lat);
+    const lLng = Number(leader.location?.lng);
+    const leaderHasCoords = leader.location?.lat !== undefined && leader.location?.lat !== null && leader.location?.lat !== '' &&
+      leader.location?.lng !== undefined && leader.location?.lng !== null && leader.location?.lng !== '' &&
+      Number.isFinite(lLat) && Number.isFinite(lLng) && !(lLat === 0 && lLng === 0);
+
+    if (farmHasCoords && leaderHasCoords) {
+      const dist = calculateDistance({ lat: fLat, lng: fLng }, { lat: lLat, lng: lLng });
+      if (dist > radiusKm) continue;
+      leader._distKm = dist;
+    } else {
+      const areaMatch = matchesAdminAreaFallback(leader, reqLocation);
+      if (!areaMatch.match) continue;
+      leader._isDistrictFallback = true;
+      leader._sameSubDistrict = areaMatch.sameSubDistrict;
+    }
+
+    leader._liveCapacity = totalDeployable;
+    eligibleLeaders.push(leader);
+  }
+
+  eligibleLeaders.sort((a, b) => {
+    if (a._isDistrictFallback && !b._isDistrictFallback) return 1;
+    if (!a._isDistrictFallback && b._isDistrictFallback) return -1;
+    if (a._sameSubDistrict && !b._sameSubDistrict) return -1;
+    if (!a._sameSubDistrict && b._sameSubDistrict) return 1;
+    return (a._distKm ?? 999) - (b._distKm ?? 999);
+  });
+  return eligibleLeaders;
+}
+
+// ─── A3+A4+A7: Dispatch to Team Leaders (Configurable Distance Waves) ─────────
 async function dispatchToTeamLeaders({
   request, requiredSkills, requiredWorkers,
   scheduledDate, startTime, endTime,
-  workerLocation, radiusKm
+  workerLocation, radiusKm,
+  priorityMinutes = 3, wave1RadiusKm = 5, waveDelaySeconds = 60
 }) {
   try {
     if (isBookingExpired(request).isExpired) {
@@ -1898,73 +2218,14 @@ async function dispatchToTeamLeaders({
       return;
     }
 
-    const leaderQuery = {
-      $or: [
-        { approvalStatus: { $in: ['approved', 'APPROVED', 'pending', 'PENDING'] } },
-        { approvalStatus: { $exists: false } }
-      ],
-      isActive:   { $ne: false },
-      workerType: { $in: ['TEAM_LEADER', 'team_leader', 'LEADER', 'leader'] }
-    };
+    const eligibleLeaders = await findEligibleTeamLeaders({
+      request, requiredSkills, requiredWorkers,
+      scheduledDate, startTime, endTime,
+      workerLocation, radiusKm,
+      excludeIds: new Set((request.excludeWorkerIds || []).map(String))
+    });
 
-    let leaders = await Worker.find(leaderQuery)
-      .select('_id name skills workerType location status teamId fcmTokens')
-      .populate('teamId', 'name memberCount status')
-      .lean();
-
-    if (!leaders.length) {
-      console.warn(`[DISPATCH] No Team Leaders found in DB for request ${request._id}`);
-    }
-
-    const farmLat    = workerLocation?.lat;
-    const farmLng    = workerLocation?.lng;
-    const bType      = request.bookingType || 'HOURLY';
-    const schedule   = bType === 'DAILY'
-      ? { startDate: request.startDate, endDate: request.endDate }
-      : { scheduledDate, startTime, endTime };
-
-    const eligibleLeaders = [];
-
-    for (const leader of leaders) {
-      if (!leader.teamId || leader.teamId.status !== 'ACTIVE') continue;
-
-      // A3: Live capacity check
-      const liveCapacity   = await getLiveTeamCapacity(leader._id, bType, schedule);
-      const totalDeployable = liveCapacity + 1; // +1 for the leader themselves
-
-      if (totalDeployable < requiredWorkers) {
-        console.log(`[TL DISPATCH] Leader ${leader._id}: live capacity ${totalDeployable} < needed ${requiredWorkers} — skipped`);
-        continue;
-      }
-
-      // A4: Right-sized matching — don't send small jobs to very large teams
-      const maxAllowed = Math.max(requiredWorkers * 2, requiredWorkers + 2);
-      if (totalDeployable > maxAllowed) {
-        console.log(`[TL DISPATCH] Leader ${leader._id}: team too large (${totalDeployable}) for ${requiredWorkers}-person job — skipped`);
-        continue;
-      }
-
-      // Radius check
-      if (farmLat !== undefined && farmLng !== undefined &&
-          !isNaN(Number(farmLat)) && !isNaN(Number(farmLng)) &&
-          leader.location?.lat && leader.location?.lng) {
-        const dist = calculateDistance(
-          { lat: Number(farmLat), lng: Number(farmLng) },
-          { lat: Number(leader.location.lat), lng: Number(leader.location.lng) }
-        );
-        if (dist > radiusKm) {
-          console.log(`[TL DISPATCH] Leader ${leader._id}: ${dist.toFixed(1)}km > radius ${radiusKm}km — skipped`);
-          continue;
-        }
-        leader._distKm = dist;
-      }
-
-      leader._liveCapacity = totalDeployable;
-      eligibleLeaders.push(leader);
-    }
-
-    eligibleLeaders.sort((a, b) => (a._distKm || 999) - (b._distKm || 999));
-    console.log(`[TL DISPATCH] Eligible leaders (live capacity, right-sized): ${eligibleLeaders.length}`);
+    console.log(`[TL DISPATCH] Eligible leaders (live capacity >= ${requiredWorkers}): ${eligibleLeaders.length}`);
 
     let farmerName = 'Farmer';
     try {
@@ -1974,41 +2235,118 @@ async function dispatchToTeamLeaders({
 
     if (eligibleLeaders.length === 0) {
       console.warn(`[TL DISPATCH] No eligible Team Leaders found for request ${request._id}. Falling back immediately to independent workers.`);
-      await WorkerBookingRequest.findByIdAndUpdate(request._id, {
-        bookingMode:  'INDEPENDENT_WORKERS',
-        requestType:  'independent_broadcast',
-        status:       'matching'
-      });
-      const freshReq = await WorkerBookingRequest.findById(request._id);
-      if (freshReq) {
-        if (freshReq.bookingType === 'DAILY') {
-          await dispatchToIndependentWorkersForDaily({
-            request: freshReq, requiredSkills,
-            startDate: freshReq.startDate, endDate: freshReq.endDate,
-            workerLocation: freshReq.location, radiusKm
-          });
-        } else {
-          await dispatchToIndependentWorkers({
-            request: freshReq, requiredSkills,
-            scheduledDate: freshReq.scheduledDate,
-            startTime: freshReq.startTime, endTime: freshReq.endTime,
-            workerLocation: freshReq.location, radiusKm
-          });
-        }
-      }
+      await fallbackToIndependentWorkers(request._id, { reason: 'no_eligible_team_leaders' });
       return;
     }
 
-    await dispatchWave(request, eligibleLeaders, farmerName, false);
+    const w1Radius = Math.max(1, Number(wave1RadiusKm) || 5);
+    const delaySec = Math.max(0, Number(waveDelaySeconds ?? 60));
 
-    // A7: Fallback to independent workers after 30 minutes if no TL accepts
-    scheduleTeamLeaderFallback(request, requiredSkills, radiusKm, 30 * 60 * 1000);
+    const acceptWindowMs = await getAcceptWindowMs();
+    const fallbackDelayMs = Math.min(Math.max(1, Number(priorityMinutes) || 3) * 60 * 1000, Math.floor(acceptWindowMs / 2));
+
+    const wave0Leaders = eligibleLeaders.filter(l => l._distKm !== undefined && l._distKm <= w1Radius);
+    const wave1Leaders = eligibleLeaders.filter(l => l._distKm === undefined || l._distKm > w1Radius);
+
+    // Send only Wave 0 first if both waves exist, delay > 0, and fallback window leaves >= 45s (>1 scheduler tick) for Wave 2
+    const useTwoWaves = delaySec > 0 && wave0Leaders.length > 0 && wave1Leaders.length > 0 && fallbackDelayMs >= 60000;
+    const initialWave = useTwoWaves ? wave0Leaders : eligibleLeaders;
+
+    await dispatchWave(request, initialWave, farmerName, false);
+
+    // Persisted Wave 2 & Fallback deadlines (checked by BookingScheduler)
+    const wave2At = useTwoWaves
+      ? new Date(Date.now() + Math.min(delaySec * 1000, Math.max(10000, fallbackDelayMs - 45000)))
+      : null;
+
+    await WorkerBookingRequest.updateOne(
+      { _id: request._id, bookingMode: 'TEAM_LEADER' },
+      {
+        $set: {
+          teamLeaderWave2At:    wave2At,
+          teamLeaderFallbackAt: new Date(Date.now() + fallbackDelayMs)
+        }
+      }
+    );
 
   } catch (err) {
     console.error('[dispatchToTeamLeaders]', err);
     await WorkerBookingRequest.findByIdAndUpdate(request._id, { status: 'pending' });
   }
 }
+
+/**
+ * Claim teamLeaderWave2At and dispatch to outer Team Leaders (beyond wave1RadiusKm).
+ * Used both by the scheduler timer and when all Wave 0 leaders decline early.
+ * @returns {Promise<number>} number of outer Team Leaders newly dispatched
+ */
+async function expandToWave2TeamLeaders(requestId, { requireElapsed = true } = {}) {
+  const now = new Date();
+  const claimed = await WorkerBookingRequest.findOneAndUpdate(
+    {
+      _id:               requestId,
+      bookingMode:       'TEAM_LEADER',
+      status:            { $in: ['pending', 'matching'] },
+      teamLeaderId:      null,
+      teamLeaderWave2At: requireElapsed ? { $ne: null, $lte: now } : { $ne: null }
+    },
+    { $set: { teamLeaderWave2At: null } },
+    { new: true }
+  );
+  if (!claimed || isBookingExpired(claimed).isExpired) return 0;
+
+  const alreadySentIds = new Set([
+    ...(claimed.dispatchedTo || []).map(d => String(d.workerId)),
+    ...(claimed.excludeWorkerIds || []).map(String)
+  ]);
+  const radiusKm = claimed.routingSnapshot?.workerSearchRadiusKm || 50;
+  const normalSkills = normalizeSkills(claimed.requiredSkills);
+  const wave1Leaders = await findEligibleTeamLeaders({
+    request: claimed,
+    requiredSkills: normalSkills,
+    requiredWorkers: claimed.requiredWorkers || 1,
+    scheduledDate: claimed.scheduledDate,
+    startTime: claimed.startTime,
+    endTime: claimed.endTime,
+    workerLocation: claimed.location,
+    radiusKm,
+    excludeIds: alreadySentIds
+  });
+
+  if (!wave1Leaders.length) return 0;
+
+  let farmerName = 'Farmer';
+  try {
+    const f = await User.findById(claimed.farmerId).select('name').lean();
+    if (f?.name) farmerName = f.name;
+  } catch (_) {}
+
+  console.log(`[TL WAVE 2] Request ${claimed._id}: expanding to ${wave1Leaders.length} outer Team Leader(s).`);
+  await dispatchWave(claimed, wave1Leaders, farmerName, true);
+  return wave1Leaders.length;
+}
+
+/**
+ * Expand unclaimed TEAM_LEADER requests from Wave 0 (0-wave1RadiusKm) to outer Team Leaders.
+ * Called by BookingScheduler alongside processTeamLeaderFallbacks.
+ */
+exports.processTeamLeaderWaveExpansions = async () => {
+  try {
+    const now = new Date();
+    const due = await WorkerBookingRequest.find({
+      bookingMode:       'TEAM_LEADER',
+      status:            { $in: ['pending', 'matching'] },
+      teamLeaderId:      null,
+      teamLeaderWave2At: { $ne: null, $lte: now }
+    }).select('_id').limit(50).lean();
+
+    for (const item of due) {
+      await expandToWave2TeamLeaders(item._id, { requireElapsed: true });
+    }
+  } catch (err) {
+    console.error('[processTeamLeaderWaveExpansions ERROR]', err.message);
+  }
+};
 
 
 // â”€â”€â”€ Controller: getMyFarmerRequests â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -2237,6 +2575,7 @@ exports.getWorkerPendingFarmerRequests = async (req, res) => {
     // Server-side authoritative expiry validation:
     // Filter out and auto-expire any request whose scheduled window has already completely elapsed
     const now = new Date();
+    const workerDoc = await Worker.findById(workerId).select('location').lean();
     const validPendingRequests = [];
 
     for (const reqDoc of pendingRequests) {
@@ -2245,7 +2584,10 @@ exports.getWorkerPendingFarmerRequests = async (req, res) => {
         // Asynchronously transition to expired in database
         expireWorkerBookingRequest(reqDoc, evalResult.reason).catch(e => console.warn('[AutoExpire Error]:', e.message));
       } else {
-        validPendingRequests.push(reqDoc);
+        const plain = reqDoc.toObject ? reqDoc.toObject() : { ...reqDoc };
+        const disp = (plain.dispatchedTo || []).find(d => String(d.workerId) === String(workerId));
+        plain.distanceKm = disp?.distanceKm ?? computeWorkerDistanceKm(workerDoc?.location, plain.location);
+        validPendingRequests.push(plain);
       }
     }
 
@@ -2299,6 +2641,7 @@ exports.getMemberInvites = async (req, res) => {
 
     const normalizedInvites = [];
     const now = new Date();
+    const workerLocDoc = await Worker.findById(workerId).select('location').lean();
 
     // Map bookingRequests (filtering out expired)
     for (const br of bookingRequests) {
@@ -2351,6 +2694,7 @@ exports.getMemberInvites = async (req, res) => {
         },
         offeredRate:  invite.offeredRate || br.farmerOfferedRate || br.minRate || 0,
         rateUnit:     invite.rateUnit || br.rateUnit || (br.bookingType === 'DAILY' ? 'daily' : 'hourly'),
+        distanceKm:   computeWorkerDistanceKm(workerLocDoc?.location, br.location),
         createdAt:    invite.invitedAt || br.createdAt
       });
     }
@@ -2564,11 +2908,23 @@ exports.memberRespondToRequest = async (req, res) => {
       // Everyone needed has accepted? Count from fresh state and move the request forward (only while still open).
       const fresh = await WorkerBookingRequest.findById(bookingReq._id);
       const acceptedMembersCount = (fresh.memberInvitations || []).filter(m => m.status === 'member_accepted').length;
+      const pendingMembersCount = (fresh.memberInvitations || []).filter(m => m.status === 'member_pending').length;
       const totalAccepted = 1 + acceptedMembersCount; // Leader + accepted members
       await WorkerBookingRequest.updateOne(
         { _id: fresh._id, status: { $in: ['pending', 'matching', 'awaiting_farmer_confirmation'] } },
-        { $set: { acceptedWorkersCount: totalAccepted, ...(totalAccepted >= fresh.requiredWorkers ? { status: 'awaiting_farmer_confirmation' } : {}) } }
+        {
+          $set: {
+            acceptedWorkersCount: totalAccepted,
+            ...(totalAccepted >= fresh.requiredWorkers ? { status: 'awaiting_farmer_confirmation', teamLeaderFallbackAt: null } : {})
+          }
+        }
       );
+
+      // If a member declined and the remaining team invitations can no longer fulfill requiredWorkers,
+      // fall back to independent workers immediately instead of leaving the request stuck.
+      if (action === 'reject' && ['pending', 'matching'].includes(fresh.status) && (totalAccepted + pendingMembersCount) < fresh.requiredWorkers) {
+        await fallbackToIndependentWorkers(fresh._id, { reason: 'team_member_declined' });
+      }
 
       const rawLeaderId = invite.leaderId || bookingReq.teamLeaderId;
       const leaderId = (rawLeaderId?._id || rawLeaderId)?.toString();
@@ -2869,7 +3225,14 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
 
         const isTeamLeaderReq = request.requestType === 'team_leader' || request.bookingMode === 'TEAM_LEADER';
         acceptingWorker = await Worker.findById(workerId);
+        const isLeaderRole = ['TEAM_LEADER', 'team_leader', 'LEADER', 'leader'].includes(String(acceptingWorker?.workerType || ''));
         if (isTeamLeaderReq) {
+            if (!isLeaderRole || !acceptingWorker?.teamId) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Only a Team Leader with an active team can accept a Team Leader request.'
+                });
+            }
             // Atomic claim: exactly one leader can win the group booking, however many accept at once.
             const claim = await WorkerBookingRequest.updateOne(
                 { _id: request._id, status: { $in: RESPONDABLE }, $or: [{ teamLeaderId: null }, { teamLeaderId: workerId }] },
@@ -2883,7 +3246,7 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
             }
         }
 
-        if (isTeamLeaderReq && acceptingWorker && acceptingWorker.workerType === 'TEAM_LEADER' && acceptingWorker.teamId) {
+        if (isTeamLeaderReq && acceptingWorker && isLeaderRole && acceptingWorker.teamId) {
             // Include Leader himself in workerOffers as accepted
             offersToAdd.push({
                 workerId: workerId,
@@ -2899,23 +3262,27 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
             if (Array.isArray(req.body.memberIds) && req.body.memberIds.length > 0) {
                 memberIdsToProcess = req.body.memberIds;
             } else {
-                // Fallback: Find active members from leader's team
+                // Fallback: Find all active team members so online/skill/conflict filter picks the right ones
                 const neededMembersCount = Math.max(0, (request.requiredWorkers || 1) - 1);
                 if (neededMembersCount > 0) {
                     const fallbackMembers = await Worker.find({
                         teamId: acceptingWorker.teamId,
                         _id: { $ne: workerId },
-                        isActive: { $ne: false }
-                    }).limit(neededMembersCount).select('_id');
+                        isActive: { $ne: false },
+                        isRestricted: { $ne: true },
+                        isDeleted: { $ne: true }
+                    }).select('_id');
                     memberIdsToProcess = fallbackMembers.map(m => m._id);
                 }
             }
 
             if (memberIdsToProcess.length > 0) {
                 const candidates = await Worker.find({
-                    _id: { $in: memberIdsToProcess },
+                    _id: { $in: memberIdsToProcess, $ne: workerId },
                     teamId: acceptingWorker.teamId,
-                    isActive: { $ne: false }
+                    isActive: { $ne: false },
+                    isRestricted: { $ne: true },
+                    isDeleted: { $ne: true }
                 });
 
                 for (const tm of candidates) {
@@ -2944,6 +3311,14 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
                     }
 
                     eligibleMembers.push(tm);
+                    if (tm.isOfflineMember) {
+                        offersToAdd.push({
+                            workerId: tm._id,
+                            offeredRate: offeredRate,
+                            status: 'accepted',
+                            submittedAt: new Date()
+                        });
+                    }
                     invitationsToCreate.push({
                         workerId: tm._id,
                         leaderId: workerId,
@@ -2954,6 +3329,17 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
                         invitedAt: new Date()
                     });
                 }
+            }
+
+            if ((request.requiredWorkers || 1) > 1 && (1 + eligibleMembers.length) < request.requiredWorkers) {
+                await WorkerBookingRequest.updateOne(
+                    { _id: request._id, teamLeaderId: workerId, status: { $in: RESPONDABLE } },
+                    { $set: { teamLeaderId: null } }
+                );
+                return res.status(409).json({
+                    success: false,
+                    message: `Need ${request.requiredWorkers - 1} available team member(s), but only ${eligibleMembers.length} eligible.`
+                });
             }
 
             if (invitationsToCreate.length > 0) {
@@ -2986,13 +3372,13 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
     if (action === 'accept') {
       for (const o of offersToAdd) {
         const upd = await WorkerBookingRequest.updateOne(
-          { _id: request._id, 'workerOffers.workerId': workerId },
-          { $set: { 'workerOffers.$.offeredRate': o.offeredRate, 'workerOffers.$.status': o.status, 'workerOffers.$.submittedAt': new Date() } }
+          { _id: request._id, 'workerOffers.workerId': o.workerId },
+          { $set: { 'workerOffers.$.offeredRate': o.offeredRate, 'workerOffers.$.status': o.status, 'workerOffers.$.submittedAt': o.submittedAt || new Date() } }
         );
         if (upd.matchedCount === 0) {
           await WorkerBookingRequest.updateOne(
-            { _id: request._id, 'workerOffers.workerId': { $ne: workerId } },
-            { $push: { workerOffers: { workerId: o.workerId, offeredRate: o.offeredRate, status: o.status, submittedAt: new Date() } } }
+            { _id: request._id, 'workerOffers.workerId': { $ne: o.workerId } },
+            { $push: { workerOffers: { workerId: o.workerId, offeredRate: o.offeredRate, status: o.status, submittedAt: o.submittedAt || new Date() } } }
           );
         }
       }
@@ -3075,7 +3461,8 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
             requiredWorkers: request.requiredWorkers || 1
           },
           offeredRate:  offeredRate,
-          rateUnit:     request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : 'hourly')
+          rateUnit:     request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : 'hourly'),
+          distanceKm:   computeWorkerDistanceKm(tm.location, request.location)
         };
 
         // 1. Emit dedicated real-time socket events
@@ -3121,8 +3508,10 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
         requestId: request._id,
         dispatchedCount: invitationsToCreate.length
       });
+    }
 
-      // Withdraw request for other dispatched team leaders so their alerts update cleanly
+    // Whenever a Team Leader claims the request, withdraw it from all other dispatched Team Leaders
+    if (action === 'accept' && (request.requestType === 'team_leader' || request.bookingMode === 'TEAM_LEADER')) {
       await WorkerBookingRequest.updateOne(
         { _id: request._id },
         {
@@ -3164,6 +3553,29 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
       pendingCount  = updated.dispatchedTo.filter(d => d.status === 'pending').length;
     }
 
+    // If all dispatched Team Leaders in Wave 0 declined while Wave 2 outer Team Leaders are pending, expand immediately;
+    // otherwise fall back to independent workers right away.
+    if (action === 'reject' && isTeamLeader && pendingCount === 0 && acceptedCount === 0) {
+      if (updated.teamLeaderWave2At && !updated.teamLeaderId) {
+        const expandedCount = await expandToWave2TeamLeaders(updated._id, { requireElapsed: false });
+        if (expandedCount > 0) {
+          return res.json({
+            success: true,
+            message: 'Successfully rejected the request.',
+            data: { acceptedCount: 0, rejectedCount, pendingCount: expandedCount, requiredWorkers: updated.requiredWorkers }
+          });
+        }
+      }
+      const switched = await fallbackToIndependentWorkers(updated._id, { reason: 'all_team_leaders_declined' });
+      if (switched) {
+        return res.json({
+          success: true,
+          message: 'Successfully rejected the request.',
+          data: { acceptedCount: 0, rejectedCount, pendingCount: 0, requiredWorkers: updated.requiredWorkers }
+        });
+      }
+    }
+
     // Decide the next status from fresh state, then apply it ONLY if the request is still being filled.
     let nextStatus = updated.status;
     let kind = null;
@@ -3178,7 +3590,12 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
     const moved = await WorkerBookingRequest.findOneAndUpdate(
       { _id: updated._id, status: { $in: RESPONDABLE } },
       {
-        $set: { acceptedWorkersCount: acceptedCount, rejectedWorkersCount: rejectedCount, ...(nextStatus !== updated.status ? { status: nextStatus } : {}) },
+        $set: {
+          acceptedWorkersCount: acceptedCount,
+          rejectedWorkersCount: rejectedCount,
+          ...(nextStatus !== updated.status ? { status: nextStatus } : {}),
+          ...(nextStatus === 'awaiting_farmer_confirmation' ? { teamLeaderFallbackAt: null } : {})
+        },
         // someone accepted: the farmer now gets the longer time to choose and pay (never shortens an existing deadline)
         ...(action === 'accept' ? { $max: { expiresAt: new Date(Date.now() + REQUEST_TTL_MS) } } : {})
       },

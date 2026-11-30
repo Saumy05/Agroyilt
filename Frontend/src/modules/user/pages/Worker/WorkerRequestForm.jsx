@@ -823,7 +823,7 @@ const WorkerRequestForm = () => {
         workTitle:       formData.workTitle.trim(),
         workDescription: formData.workDescription.trim(),
         requiredSkills:  formData.requiredSkills,
-        requiredWorkers: parseInt(formData.requiredWorkers, 10),
+        requiredWorkers: targetedWorkerId ? 1 : parseInt(formData.requiredWorkers, 10),
         rateUnit:        isDaily ? 'daily' : (isTheka ? 'theka' : 'hourly'),
         location: {
           addressLine1: formData.addressLine1,
@@ -1163,17 +1163,20 @@ const WorkerRequestForm = () => {
                 <input
                   type="number"
                   name="requiredWorkers"
-                  value={formData.requiredWorkers}
+                  value={targetedWorkerId ? '1' : formData.requiredWorkers}
                   onChange={handleChange}
+                  disabled={Boolean(targetedWorkerId)}
                   min="1"
                   max="100"
                   step="1"
                   placeholder="e.g. 3"
-                  className={`w-full bg-slate-50/80 border rounded-xl px-3 py-2 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white ${errors.requiredWorkers ? 'border-red-300' : 'border-slate-200'}`}
+                  className={`w-full bg-slate-50/80 border rounded-xl px-3 py-2 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white disabled:opacity-60 ${errors.requiredWorkers ? 'border-red-300' : 'border-slate-200'}`}
                 />
                 <FieldError name="requiredWorkers" />
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  The system automatically decides whether to match individual workers or a Team Leader.
+                  {targetedWorkerId
+                    ? 'Direct worker hire sends this request to 1 selected worker.'
+                    : 'Requests for 2+ workers check eligible Team Leaders first, or broadcast immediately if none are available.'}
                 </p>
               </div>
 

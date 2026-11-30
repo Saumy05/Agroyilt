@@ -200,7 +200,14 @@ const WorkerBookingRequests = () => {
               </p>
             </div>
             <div className="col-span-2">
-              <p className="text-[10px] text-slate-400 font-bold uppercase mb-1 flex items-center gap-1"><FiMapPin /> Location</p>
+              <div className="flex items-center justify-between mb-1">
+                <p className="text-[10px] text-slate-400 font-bold uppercase flex items-center gap-1"><FiMapPin /> Location</p>
+                {req.distanceKm !== null && req.distanceKm !== undefined && Number.isFinite(Number(req.distanceKm)) && (
+                  <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full shrink-0">
+                    {Number(req.distanceKm).toFixed(1)} km away
+                  </span>
+                )}
+              </div>
               <p className="font-black text-slate-700 truncate">{req.location?.city || 'Not specified'}</p>
             </div>
             <div className="col-span-2 mt-2 pt-2 border-t border-slate-200">

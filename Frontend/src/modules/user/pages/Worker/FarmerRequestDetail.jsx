@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { confirmAction } from '../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -150,17 +150,26 @@ const FarmerRequestDetail = () => {
   const isTeamLeaderMode = Boolean(
     request && (request.bookingMode === 'TEAM_LEADER' || request.requestType === 'team_leader')
   );
+  const knownTeamOfferIdsRef = useRef(new Set());
 
   useEffect(() => {
-    if (request && isTeamLeaderMode && Array.isArray(request.workerOffers) && request.workerOffers.length > 0) {
-      const allIds = request.workerOffers.map(o => o.workerId?._id || o.workerId).filter(Boolean);
-      if (allIds.length > 0) {
+    if (!request || !isTeamLeaderMode) {
+      if (knownTeamOfferIdsRef.current.size > 0) {
+        knownTeamOfferIdsRef.current.clear();
+        setSelectedWorkerIds([]);
+      }
+      return;
+    }
+    if (Array.isArray(request.workerOffers) && request.workerOffers.length > 0) {
+      const cap = Number(request.requiredWorkers) || request.workerOffers.length;
+      const allIds = request.workerOffers.map(o => o.workerId?._id || o.workerId).filter(Boolean).slice(0, cap);
+      const newIds = allIds.filter(id => !knownTeamOfferIdsRef.current.has(String(id)));
+      newIds.forEach(id => knownTeamOfferIdsRef.current.add(String(id)));
+
+      if (allIds.length > 0 && newIds.length > 0) {
         setSelectedWorkerIds(prev => {
-          if (prev.length > 0) {
-            const validPrev = prev.filter(id => allIds.includes(id));
-            return validPrev.length > 0 ? validPrev : allIds;
-          }
-          return allIds;
+          const validPrev = prev.filter(id => allIds.includes(id));
+          return [...new Set([...validPrev, ...newIds])].slice(0, cap);
         });
       }
     }
@@ -204,6 +213,9 @@ const FarmerRequestDetail = () => {
 
   // Safely get available offers
   const offers = request.workerOffers || [];
+  const requiredCount = Number(request.requiredWorkers) || 1;
+  const teamReady = offers.length >= requiredCount && selectedWorkerIds.length >= requiredCount;
+  const canConfirmTeam = selectedWorkerIds.length > 0 && (teamReady || request.status === 'awaiting_farmer_confirmation');
   // a team of one has nothing to choose: its card is not a toggle (tapping it would only raise an error)
   const singleWorkerTeam = offers.length <= 1;
 
@@ -348,21 +360,27 @@ const FarmerRequestDetail = () => {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <h3 className="font-black text-slate-800 text-sm uppercase tracking-wide">
-                    {offers.length > 0 ? `Team Proposal (${selectedWorkerIds.length}/${offers.length} Selected)` : 'Team Leader Matching'}
+                    {offers.length > 0 ? `Team Proposal (${offers.length}/${requiredCount} Accepted)` : 'Team Leader Matching'}
                   </h3>
                   {offers.length > 0 && (
-                    <span className="text-[10px] font-black uppercase text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
-                      {selectedWorkerIds.length === offers.length ? 'Full Team Ready' : `${selectedWorkerIds.length} Selected`}
+                    <span className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                      teamReady
+                        ? 'text-emerald-700 bg-emerald-100'
+                        : 'text-amber-700 bg-amber-100'
+                    }`}>
+                      {teamReady ? 'Full Team Ready' : `${offers.length}/${requiredCount} Accepted`}
                     </span>
                   )}
                 </div>
 
                 <p className="text-xs text-slate-500 mb-4 font-medium">
-                  {offers.length > 1
+                  {offers.length >= requiredCount
                     ? `The Team Leader assembled ${offers.length} workers. You can tap on any worker to include or exclude them according to your need and budget:`
-                    : offers.length === 1
-                    ? 'The Team Leader assembled 1 worker for your request:'
-                    : `Searching for nearby Team Leaders who can provide a full team of ${request.requiredWorkers} workers...`}
+                    : offers.length > 0 && request.status === 'awaiting_farmer_confirmation'
+                    ? `${offers.length} of ${requiredCount} workers accepted. You can proceed with the available worker(s):`
+                    : offers.length > 0
+                    ? `${offers.length} of ${requiredCount} accepted so far. Waiting for ${requiredCount - offers.length} more team member(s) to confirm...`
+                    : `Searching for nearby Team Leaders who can provide a full team of ${requiredCount} workers...`}
                 </p>
 
                 {offers.length === 0 ? (
@@ -378,7 +396,9 @@ const FarmerRequestDetail = () => {
                     {offers.map((offer, idx) => {
                       const worker = offer.workerId || {};
                       const skills = Array.isArray(worker.skills) ? worker.skills : [];
-                      const isLeader = idx === 0;
+                      const isLeader = request.teamLeaderId
+                        ? String(worker._id) === String(request.teamLeaderId?._id || request.teamLeaderId)
+                        : idx === 0;
                       const isSelected = selectedWorkerIds.includes(worker._id);
 
                       return (
@@ -450,14 +470,16 @@ const FarmerRequestDetail = () => {
                     <div className="mt-5 pt-5 border-t border-slate-100">
                       <button
                         onClick={handleProceedToPayment}
-                        disabled={processing || selectedWorkerIds.length === 0}
+                        disabled={processing || !canConfirmTeam}
                         className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-2xl font-black text-sm shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                       >
                         {processing ? (
                           <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        ) : !canConfirmTeam ? (
+                          <span>Waiting for {Math.max(1, requiredCount - offers.length)} more member(s) to accept...</span>
                         ) : (
                           <>
-                            Confirm Team & Proceed to Payment ({selectedWorkerIds.length} Worker{selectedWorkerIds.length !== 1 ? 's' : ''})
+                            Confirm Team & Proceed to Payment ({selectedWorkerIds.length}/{requiredCount} Worker{selectedWorkerIds.length !== 1 ? 's' : ''})
                             <FiArrowLeft className="rotate-180" />
                           </>
                         )}
@@ -469,7 +491,14 @@ const FarmerRequestDetail = () => {
             ) : (
               /* ── INDEPENDENT WORKERS BROADCAST ── */
               <div>
-                <h3 className="font-black text-slate-700 text-sm uppercase tracking-wide mb-1">Select Workers to Book</h3>
+                <div className="flex items-center justify-between mb-1">
+                  <h3 className="font-black text-slate-700 text-sm uppercase tracking-wide">Select Workers to Book</h3>
+                  <span className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                    offers.length >= requiredCount ? 'text-emerald-700 bg-emerald-100' : 'text-blue-700 bg-blue-100'
+                  }`}>
+                    {offers.length}/{requiredCount} Accepted
+                  </span>
+                </div>
                 <p className="text-xs text-slate-500 mb-4 font-medium">
                   Select up to {request.requiredWorkers} workers. Their exact rates and contact details will be revealed after you lock in the payment for the maximum budget. Any unused amount (if they bid lower) is instantly refunded to your wallet!
                 </p>

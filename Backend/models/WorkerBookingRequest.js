@@ -80,12 +80,18 @@ const workerBookingRequestSchema = new mongoose.Schema({
 
   // Location
   location: {
-    addressLine1: String,
-    city:         String,
-    state:        String,
-    pincode:      String,
-    lat:          Number,
-    lng:          Number
+    addressLine1:    String,
+    city:            String,
+    state:           String,
+    pincode:         String,
+    lat:             Number,
+    lng:             Number,
+    stateId:         { type: mongoose.Schema.Types.ObjectId, ref: 'State', default: null },
+    stateName:       { type: String, default: null },
+    districtId:      { type: mongoose.Schema.Types.ObjectId, ref: 'District', default: null },
+    districtName:    { type: String, default: null },
+    subDistrictId:   { type: mongoose.Schema.Types.ObjectId, ref: 'SubDistrict', default: null },
+    subDistrictName: { type: String, default: null }
   },
 
   // Rate Negotiation (legacy / single-worker only)
@@ -137,9 +143,18 @@ const workerBookingRequestSchema = new mongoose.Schema({
 
   // Full routing snapshot (for audit)
   routingSnapshot: {
+    workerRoutingMode:           { type: String, default: null },
+    teamLeaderPriorityMinutes:   { type: Number, default: null },
+    teamLeaderWave1RadiusKm:     { type: Number, default: null },
+    teamLeaderWaveDelaySeconds:  { type: Number, default: null },
     maxIndependentWorkerRequest: { type: Number, default: null },
     workerSearchRadiusKm:        { type: Number, default: null }
   },
+
+  // Persisted deadline to expand Team Leader dispatch from Wave 0 (0-5km) to Wave 1 (outer radius)
+  teamLeaderWave2At: { type: Date, default: null },
+  // Persisted deadline after which an unfilled TEAM_LEADER request falls back to independent workers
+  teamLeaderFallbackAt: { type: Date, default: null },
 
   // ════════════════════════════════════════════════════════════════════════
   // DISPATCH — workers who were notified about this request
@@ -147,6 +162,7 @@ const workerBookingRequestSchema = new mongoose.Schema({
   dispatchedTo: [{
     workerId:    { type: mongoose.Schema.Types.ObjectId, ref: 'Worker', required: true },
     status:      { type: String, enum: ['pending', 'accepted', 'rejected', 'withdrawn', 'expired'], default: 'pending' },
+    distanceKm:  { type: Number, default: null },
     respondedAt: { type: Date, default: null }
   }],
 
@@ -362,6 +378,8 @@ workerBookingRequestSchema.index({ workerId: 1, status: 1 });
 workerBookingRequestSchema.index({ 'dispatchedTo.workerId': 1 });
 workerBookingRequestSchema.index({ workerId: 1, scheduledDate: 1, status: 1 });
 workerBookingRequestSchema.index({ bookingMode: 1, status: 1 });
+workerBookingRequestSchema.index({ bookingMode: 1, status: 1, teamLeaderFallbackAt: 1 });
+workerBookingRequestSchema.index({ bookingMode: 1, status: 1, teamLeaderId: 1, teamLeaderWave2At: 1 });
 workerBookingRequestSchema.index({ bookingType: 1, status: 1 });
 workerBookingRequestSchema.index({ startDate: 1, endDate: 1, status: 1 });  // DAILY conflict detection
 // NOT a TTL index: a TTL here hard-deleted confirmed / in-progress / multi-day bookings as soon as the

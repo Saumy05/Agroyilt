@@ -281,7 +281,35 @@ const settingsSchema = new mongoose.Schema({
   // ==========================================
   // WORKER HIRING ROUTING RULES
   // ==========================================
-  // Max workers that can be hired independently (without a Team Leader).
+  // 'dynamic': 1 worker → independent pool; 2+ workers → eligible Team Leaders first, immediate/timed fallback to independent pool.
+  // 'threshold': legacy static cutoff using maxIndependentWorkerRequest.
+  workerRoutingMode: {
+    type: String,
+    enum: ['dynamic', 'threshold'],
+    default: 'dynamic'
+  },
+  // Minutes eligible Team Leaders have before an unfilled request falls back to independent workers.
+  teamLeaderPriorityMinutes: {
+    type: Number,
+    default: 3,
+    min: 1,
+    max: 30
+  },
+  // Wave 1 radius (in km) for closest Team Leaders before expanding to outer Team Leaders.
+  teamLeaderWave1RadiusKm: {
+    type: Number,
+    default: 5,
+    min: 1,
+    max: 500
+  },
+  // Seconds to wait for Wave 1 Team Leaders before expanding to outer Team Leaders (0 = send to all at once).
+  teamLeaderWaveDelaySeconds: {
+    type: Number,
+    default: 60,
+    min: 0,
+    max: 600
+  },
+  // Max workers that can be hired independently (used when workerRoutingMode === 'threshold').
   // If requiredWorkers <= this value → Independent Worker Flow.
   // If requiredWorkers >  this value → Team Leader Flow.
   maxIndependentWorkerRequest: {

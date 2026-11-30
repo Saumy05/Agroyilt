@@ -65,6 +65,10 @@ exports.updateSettings = async (req, res, next) => {
       workerAutoApproval,
       workerPlatformChargePercentage,
       machineryPlatformFeePercentage,
+      workerRoutingMode,
+      teamLeaderPriorityMinutes,
+      teamLeaderWave1RadiusKm,
+      teamLeaderWaveDelaySeconds,
       maxIndependentWorkerRequest,
       workerSearchRadiusKm,
       workerAlertTimeoutSeconds,
@@ -114,7 +118,11 @@ exports.updateSettings = async (req, res, next) => {
         cloudinaryCloudName,
         cloudinaryApiKey,
         cloudinaryApiSecret,
-        appName, appTagline, appLogo, appFavicon
+        appName, appTagline, appLogo, appFavicon,
+        ...(workerRoutingMode !== undefined && ['dynamic', 'threshold'].includes(workerRoutingMode) ? { workerRoutingMode } : {}),
+        ...(teamLeaderPriorityMinutes !== undefined && !isNaN(parseInt(teamLeaderPriorityMinutes, 10)) && parseInt(teamLeaderPriorityMinutes, 10) >= 1 && parseInt(teamLeaderPriorityMinutes, 10) <= 30 ? { teamLeaderPriorityMinutes: parseInt(teamLeaderPriorityMinutes, 10) } : {}),
+        ...(teamLeaderWave1RadiusKm !== undefined && !isNaN(Number(teamLeaderWave1RadiusKm)) && Number(teamLeaderWave1RadiusKm) >= 1 && Number(teamLeaderWave1RadiusKm) <= 500 ? { teamLeaderWave1RadiusKm: Number(teamLeaderWave1RadiusKm) } : {}),
+        ...(teamLeaderWaveDelaySeconds !== undefined && !isNaN(parseInt(teamLeaderWaveDelaySeconds, 10)) && parseInt(teamLeaderWaveDelaySeconds, 10) >= 0 && parseInt(teamLeaderWaveDelaySeconds, 10) <= 600 ? { teamLeaderWaveDelaySeconds: parseInt(teamLeaderWaveDelaySeconds, 10) } : {})
       });
     } else {
       // Update fields if provided
@@ -217,6 +225,33 @@ exports.updateSettings = async (req, res, next) => {
         if (!isNaN(val) && val >= 0 && val <= 100) {
           settings.workerPlatformChargePercentage = val;
         }
+      }
+      if (workerRoutingMode !== undefined) {
+        if (!['dynamic', 'threshold'].includes(workerRoutingMode)) {
+          return res.status(400).json({ success: false, message: 'workerRoutingMode must be "dynamic" or "threshold"' });
+        }
+        settings.workerRoutingMode = workerRoutingMode;
+      }
+      if (teamLeaderPriorityMinutes !== undefined) {
+        const val = parseInt(teamLeaderPriorityMinutes, 10);
+        if (isNaN(val) || val < 1 || val > 30) {
+          return res.status(400).json({ success: false, message: 'teamLeaderPriorityMinutes must be between 1 and 30 minutes' });
+        }
+        settings.teamLeaderPriorityMinutes = val;
+      }
+      if (teamLeaderWave1RadiusKm !== undefined) {
+        const val = Number(teamLeaderWave1RadiusKm);
+        if (isNaN(val) || val < 1 || val > 500) {
+          return res.status(400).json({ success: false, message: 'teamLeaderWave1RadiusKm must be between 1 and 500 km' });
+        }
+        settings.teamLeaderWave1RadiusKm = val;
+      }
+      if (teamLeaderWaveDelaySeconds !== undefined) {
+        const val = parseInt(teamLeaderWaveDelaySeconds, 10);
+        if (isNaN(val) || val < 0 || val > 600) {
+          return res.status(400).json({ success: false, message: 'teamLeaderWaveDelaySeconds must be between 0 and 600 seconds' });
+        }
+        settings.teamLeaderWaveDelaySeconds = val;
       }
       if (maxIndependentWorkerRequest !== undefined) {
         const val = parseInt(maxIndependentWorkerRequest, 10);

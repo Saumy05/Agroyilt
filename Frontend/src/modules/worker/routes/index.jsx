@@ -192,9 +192,11 @@ const WorkerRoutes = () => {
       offeredRate:     raw.offeredRate || raw.minRate || raw.farmerOfferedRate || 0,
       farmerOfferedRate: raw.farmerOfferedRate || raw.minRate || 0,
       rateUnit:        raw.rateUnit || raw.job?.rateUnit || 'daily',
+      distanceKm:      raw.distanceKm ?? raw.job?.distanceKm ?? null,
       isFarmerBroadcast: raw.isFarmerBroadcast !== undefined ? raw.isFarmerBroadcast : !isTeam,
       isExpired:       isExpired,
-      // Team invite fields
+      // Team invite & routing mode fields
+      bookingMode:     raw.bookingMode || null,
       requestType:     isTeam ? 'TEAM_MEMBER_INVITATION' : (raw.requestType || null),
       isTeamInvite:    isTeam,
       bookingType:     raw.bookingType || raw.job?.bookingType || null,

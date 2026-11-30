@@ -66,6 +66,10 @@ const AdminSettings = () => {
   const [billingLoading, setBillingLoading] = useState(false);
 
   const [systemSettings, setSystemSettings] = useState({
+    workerRoutingMode: 'dynamic',
+    teamLeaderPriorityMinutes: 3,
+    teamLeaderWave1RadiusKm: 5,
+    teamLeaderWaveDelaySeconds: 60,
     maxIndependentWorkerRequest: 5,
     workerSearchRadiusKm: 25,
     workerPenaltyEnabled: false,
@@ -396,6 +400,10 @@ const AdminSettings = () => {
           });
           // Load system settings
           setSystemSettings({
+            workerRoutingMode: res.settings.workerRoutingMode || 'dynamic',
+            teamLeaderPriorityMinutes: res.settings.teamLeaderPriorityMinutes ?? 3,
+            teamLeaderWave1RadiusKm: res.settings.teamLeaderWave1RadiusKm ?? 5,
+            teamLeaderWaveDelaySeconds: res.settings.teamLeaderWaveDelaySeconds ?? 60,
             maxIndependentWorkerRequest: res.settings.maxIndependentWorkerRequest ?? 5,
             workerSearchRadiusKm: res.settings.workerSearchRadiusKm ?? 25,
             workerPenaltyEnabled: res.settings.workerPenaltyEnabled ?? false,
@@ -620,7 +628,7 @@ const AdminSettings = () => {
     const { name, value, type, checked } = e.target;
     if (type === 'checkbox') {
       setSystemSettings(prev => ({ ...prev, [name]: checked }));
-    } else if (name === 'workerPenaltyType') {
+    } else if (name === 'workerPenaltyType' || name === 'workerRoutingMode') {
       setSystemSettings(prev => ({ ...prev, [name]: value }));
     } else {
       setSystemSettings(prev => ({ ...prev, [name]: value === '' ? '' : Number(value) }));
@@ -631,7 +639,15 @@ const AdminSettings = () => {
     e.preventDefault();
     setSystemLoading(true);
     try {
+      const waveDelayVal = systemSettings.teamLeaderWaveDelaySeconds;
+      const parsedWaveDelay = (waveDelayVal !== '' && waveDelayVal !== null && waveDelayVal !== undefined && Number.isFinite(Number(waveDelayVal)))
+        ? Math.min(600, Math.max(0, Math.floor(Number(waveDelayVal))))
+        : 60;
       const payload = {
+        workerRoutingMode: systemSettings.workerRoutingMode === 'threshold' ? 'threshold' : 'dynamic',
+        teamLeaderPriorityMinutes: Math.min(30, Math.max(1, Math.floor(Number(systemSettings.teamLeaderPriorityMinutes)) || 3)),
+        teamLeaderWave1RadiusKm: Math.min(500, Math.max(1, Number(systemSettings.teamLeaderWave1RadiusKm) || 5)),
+        teamLeaderWaveDelaySeconds: parsedWaveDelay,
         maxIndependentWorkerRequest: Number(systemSettings.maxIndependentWorkerRequest) || 5,
         workerSearchRadiusKm: Number(systemSettings.workerSearchRadiusKm) || 25,
         extensionExpiryMinutes: Number(systemSettings.extensionExpiryMinutes) || 30,
@@ -1876,12 +1892,44 @@ const AdminSettings = () => {
                     <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-3">Worker Dispatch & Routing</h3>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Max Independent Workers / Req</label>
-                        <input type="number" name="maxIndependentWorkerRequest" value={systemSettings.maxIndependentWorkerRequest} onChange={handleSystemChange}
-                          min="1" max="100"
-                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
-                        <p className="text-[10px] text-gray-400 mt-1">Requests above this go to Team Leaders.</p>
+                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Worker Routing Mode</label>
+                        <select name="workerRoutingMode" value={systemSettings.workerRoutingMode} onChange={handleSystemChange}
+                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800">
+                          <option value="dynamic">Dynamic (Team Leader first if eligible)</option>
+                          <option value="threshold">Threshold (Above Max Independent limit)</option>
+                        </select>
+                        <p className="text-[10px] text-gray-400 mt-1">Dynamic routes 2+ worker jobs to eligible Team Leaders first, then broadcasts if none.</p>
                       </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Team Leader Priority (Mins)</label>
+                        <input type="number" name="teamLeaderPriorityMinutes" value={systemSettings.teamLeaderPriorityMinutes} onChange={handleSystemChange}
+                          min="1" max="30"
+                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
+                        <p className="text-[10px] text-gray-400 mt-1">Wait before falling back to independent workers.</p>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">TL Wave 1 Radius (km)</label>
+                        <input type="number" name="teamLeaderWave1RadiusKm" value={systemSettings.teamLeaderWave1RadiusKm} onChange={handleSystemChange}
+                          min="1" max="500"
+                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
+                        <p className="text-[10px] text-gray-400 mt-1">Closest Team Leaders notified first (0–N km).</p>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">TL Wave 2 Delay (Secs)</label>
+                        <input type="number" name="teamLeaderWaveDelaySeconds" value={systemSettings.teamLeaderWaveDelaySeconds} onChange={handleSystemChange}
+                          min="0" max="600"
+                          className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
+                        <p className="text-[10px] text-gray-400 mt-1">Wait before expanding to outer Team Leaders (0 = all at once).</p>
+                      </div>
+                      {systemSettings.workerRoutingMode === 'threshold' && (
+                        <div>
+                          <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Max Independent Workers / Req</label>
+                          <input type="number" name="maxIndependentWorkerRequest" value={systemSettings.maxIndependentWorkerRequest} onChange={handleSystemChange}
+                            min="1" max="100"
+                            className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-gray-500 transition-all font-bold text-gray-800" />
+                          <p className="text-[10px] text-gray-400 mt-1">Requests above this go to Team Leaders.</p>
+                        </div>
+                      )}
                       <div>
                         <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Search Radius (km)</label>
                         <input type="number" name="workerSearchRadiusKm" value={systemSettings.workerSearchRadiusKm} onChange={handleSystemChange}
