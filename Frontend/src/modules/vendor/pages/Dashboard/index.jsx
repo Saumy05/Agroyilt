@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, memo, useRef } from 'react';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import { useNavigate } from 'react-router-dom';
-import { FiBriefcase, FiUsers, FiBell, FiArrowRight, FiUser, FiClock, FiMapPin, FiCheckCircle, FiTrendingUp, FiChevronRight, FiAlertTriangle, FiCalendar, FiBarChart2, FiActivity, FiTruck } from 'react-icons/fi';
+import { FiBriefcase, FiUsers, FiBell, FiArrowRight, FiUser, FiClock, FiMapPin, FiCheckCircle, FiTrendingUp, FiChevronRight, FiAlertTriangle, FiCalendar, FiBarChart2, FiActivity, FiTruck, FiTag } from 'react-icons/fi';
 import { FaWallet } from 'react-icons/fa';
 import { vendorTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
@@ -90,6 +90,14 @@ const Dashboard = memo(() => {
       bgLight: '#D1FAE5',
       path: '/vendor/maintenance',
       subtitle: stats.machinesInMaintenance > 0 ? `${stats.machinesInMaintenance} in care` : 'Maintenance',
+    },
+    {
+      title: 'My Offers',
+      icon: FiTag,
+      color: '#EA580C', // Orange
+      bgLight: '#FFEDD5',
+      path: '/vendor/offers',
+      subtitle: 'Discounts',
     },
     {
       title: 'Analytics',
@@ -375,7 +383,7 @@ const Dashboard = memo(() => {
               <div
                 key={index}
                 onClick={() => navigate(action.path)}
-                className="bg-white p-2.5 rounded-xl shadow-xs border border-emerald-100/60 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2.5 hover:border-emerald-200 hover:shadow-sm"
+                className={`bg-white p-2.5 rounded-xl shadow-xs border border-emerald-100/60 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2.5 hover:border-emerald-200 hover:shadow-sm ${quickActions.length % 2 === 1 && index === quickActions.length - 1 ? 'col-span-2' : ''}`}
               >
                 <div
                   className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"

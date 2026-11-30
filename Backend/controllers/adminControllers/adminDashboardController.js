@@ -430,7 +430,8 @@ const getSidebarCounts = async (req, res) => {
       withdrawals,
       settlements,
       notifications,
-      bookingNotifications
+      bookingNotifications,
+      vendorOffers
     ] = await Promise.all([
       // Applications waiting for review: accounts are created as pending before the MPIN step,
       // so only count the ones that finished sign-up (an abandoned sign-up is not a review item)
@@ -480,7 +481,9 @@ const getSidebarCounts = async (req, res) => {
           { relatedType: { $in: ['Booking', 'booking', 'WorkerBookingRequest'] } }
         ],
         isRead: false
-      })
+      }),
+      // Vendor offers waiting for approval
+      require('../../models/VendorOffer').countDocuments({ status: 'pending', isDeleted: { $ne: true } })
     ]);
 
     // Parent bookings badge: priority to pending/unaccepted bookings (urgent action), then openBookings, then bookingNotifications
@@ -497,6 +500,7 @@ const getSidebarCounts = async (req, res) => {
         pendingBookings,
         acceptedBookings,
         machinery,
+        vendorOffers,
         disputes,
         support,
         withdrawals,

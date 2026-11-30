@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBrand } from '../../../../context/BrandContext';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   FiMapPin, FiTruck, FiCalendar, FiClock, 
@@ -33,6 +34,7 @@ const loadRazorpay = () => {
 };
 
 const MachineryCheckout = () => {
+  const { appName } = useBrand();
     const location = useLocation();
     const navigate = useNavigate();
 
@@ -214,7 +216,18 @@ const MachineryCheckout = () => {
         }
         return Math.min(appliedCoupon.discountValue || appliedCoupon.discountAmount || 0, base);
     })() : 0;
-    const payableTotal = Math.max(0, Math.round((calculatedTotal + travelCharge - couponDiscount) * 100) / 100); // what the farmer actually pays
+    // The vendor's own offer (from the vendor search). Offers and coupons are never combined: the bigger discount
+    // applies, exactly as the server decides when the booking is made. GST and the platform fee are on the price after it.
+    const vendorOffer = bookingData.vendorOffer || null;
+    const offerDiscount = Number(vendorOffer?.discount) || 0;
+    const couponWins = couponDiscount > 0 && couponDiscount >= offerDiscount;
+    const chosenDiscount = couponWins ? couponDiscount : offerDiscount;
+    const discountedBase = Math.max(0, (calculatedBasePrice || 0) - chosenDiscount);
+    const shownTax = chosenDiscount > 0 ? Math.round((discountedBase * activeGstPercentage) / 100) : calculatedTax;
+    const shownPlatformFee = chosenDiscount > 0 ? Math.round(discountedBase * platformFeePct) / 100 : platformFee;
+    const payableTotal = chosenDiscount > 0
+        ? Math.max(0, Math.round((discountedBase + shownTax + (visitingCharges || 0) + shownPlatformFee + travelCharge) * 100) / 100)
+        : Math.max(0, Math.round((calculatedTotal + travelCharge) * 100) / 100); // what the farmer actually pays
     // Per-km jobs: approx final bill for the farmer's estimated distance (the real bill uses the GPS-measured distance)
     const approxBill = rateType === 'distance_based'
         ? estimateDistanceBill(bookingData.distancePricing, estimatedKm, activeGstPercentage, platformFeePct)
@@ -224,7 +237,7 @@ const MachineryCheckout = () => {
     const payAfterTrip = rateType === 'distance_based';
     const effectivePaymentMethod = payAfterTrip ? 'cash' : paymentMethod;
     const total = payableTotal;
-    const tax = calculatedTax;
+    const tax = shownTax;
     const basePrice = calculatedBasePrice;
 
     const formatToDDMMYYYY = (dateStr) => {
@@ -341,7 +354,7 @@ const MachineryCheckout = () => {
                 basePrice: calculatedBasePrice,
                 discount: couponDiscount,
                 couponCode: appliedCoupon?.code || undefined,
-                tax: calculatedTax,
+                tax: shownTax,
                 visitingCharges: visitingCharges || 0,
                 gstPercentage: activeGstPercentage,
                 // Selected implements
@@ -374,6 +387,8 @@ const MachineryCheckout = () => {
                 setSubmitting(false);
                 return;
             }
+            // the server tells the farmer if the vendor's offer ran out or a coupon lost to the offer
+            if (res.offerNotice) toastManager.info(res.offerNotice);
 
             // A place picked on the map is added to the farmer's saved addresses as the new default. A failure never blocks the booking.
             if (isCustomAddress && saveAsDefault && !addressBookFull && selectedAddress.lat != null && selectedAddress.lng != null) {
@@ -815,27 +830,47 @@ const MachineryCheckout = () => {
                           <span className="font-bold text-slate-500 text-[11px]">
                             GST ({activeGstPercentage}%)
                           </span>
-                          <span className="font-bold text-slate-700 text-xs">+ ₹{payAfterTrip ? (approxBill?.tax ?? 0) : (calculatedTax || 0)}</span>
+                          <span className="font-bold text-slate-700 text-xs">+ ₹{payAfterTrip ? (approxBill?.tax ?? 0) : (shownTax || 0)}</span>
                         </div>
 
                         {/* Platform fee */}
-                        {(payAfterTrip ? (approxBill?.platformFee ?? 0) : platformFee) > 0 && (
+                        {(payAfterTrip ? (approxBill?.platformFee ?? 0) : shownPlatformFee) > 0 && (
                           <div className="flex justify-between items-center text-xs pt-0.5">
                             <span className="font-bold text-slate-500 text-[11px]">
                               Platform Fee ({platformFeePct}%)
                             </span>
-                            <span className="font-bold text-slate-700 text-xs">+ ₹{payAfterTrip ? approxBill.platformFee : platformFee}</span>
+                            <span className="font-bold text-slate-700 text-xs">+ ₹{payAfterTrip ? approxBill.platformFee : shownPlatformFee}</span>
                           </div>
                         )}
 
-                        {/* Promo / Festival Coupon Discount */}
-                        {appliedCoupon && appliedCoupon.discountAmount > 0 && (
-                          <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-emerald-200 text-emerald-800">
+                        {/* Discount: the vendor's offer OR a coupon (never both) */}
+                        {!payAfterTrip && chosenDiscount > 0 && (
+                          <div className="flex justify-between items-start text-xs pt-1 border-t border-dashed border-emerald-200 text-emerald-800">
+                            <span className="font-black flex items-start gap-1 text-[11px]">
+                              <FiTag className="w-3 h-3 text-orange-500 mt-0.5" />
+                              <span>
+                                {couponWins
+                                  ? `${appName} coupon (${appliedCoupon.code})`
+                                  : `Offer by ${vendorOffer.vendorName || 'the vendor'}: ${vendorOffer.title}`}
+                                {appliedCoupon && offerDiscount > 0 && (
+                                  <span className="block text-[9.5px] font-semibold text-slate-500">
+                                    {couponWins
+                                      ? `Better than ${vendorOffer.vendorName || 'the vendor'}'s ₹${offerDiscount} offer. Only one discount per booking.`
+                                      : `Better than your ${appName} coupon (₹${couponDiscount}). Only one discount per booking.`}
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                            <span className="font-black text-xs text-emerald-700 shrink-0">- ₹{chosenDiscount}</span>
+                          </div>
+                        )}
+                        {payAfterTrip && vendorOffer && (
+                          <div className="flex justify-between items-start text-xs pt-1 border-t border-dashed border-emerald-200 text-emerald-800">
                             <span className="font-black flex items-center gap-1 text-[11px]">
                               <FiTag className="w-3 h-3 text-orange-500" />
-                              <span>Promo Code ({appliedCoupon.code})</span>
+                              <span>Offer by {vendorOffer.vendorName || 'the vendor'}: {vendorOffer.title}</span>
                             </span>
-                            <span className="font-black text-xs text-emerald-700">- ₹{appliedCoupon.discountAmount}</span>
+                            <span className="font-bold text-[10px] text-emerald-700 shrink-0">on the final bill</span>
                           </div>
                         )}
 

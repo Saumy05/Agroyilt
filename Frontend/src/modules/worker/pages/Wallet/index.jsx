@@ -9,6 +9,7 @@ import { workerTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
 import BottomNav from '../../components/layout/BottomNav';
 import workerWalletService from '../../../../services/workerWalletService';
+import workerService from '../../../../services/workerService';
 import { toastManager } from '../../../../utils/toastManager';
 import LogoLoader from '../../../../components/common/LogoLoader';
 import WithdrawalModal from '../../../../components/common/WithdrawalModal';
@@ -75,6 +76,13 @@ const Wallet = () => {
 
   const socket = useSocket();
   const navigate = useNavigate();
+  // team theka payments (to / from a Team Leader) still waiting for confirmation
+  const [teamPayoutsOpen, setTeamPayoutsOpen] = useState(0);
+  useEffect(() => {
+    workerService.getMemberPayouts()
+      .then((res) => setTeamPayoutsOpen((res?.data?.payouts || []).filter((p) => p.status === 'HELD').length))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     loadWalletData();
@@ -559,6 +567,17 @@ const Wallet = () => {
                 );
               })}
             </div>
+          )}
+
+          {/* Team theka: payments to / from a Team Leader still to confirm */}
+          {teamPayoutsOpen > 0 && (
+            <button
+              onClick={() => navigate('/worker/team-payouts')}
+              className="w-full mt-3 py-3 rounded-xl font-black text-xs sm:text-sm text-amber-900 bg-amber-50 border border-amber-300 flex items-center justify-center gap-1.5 transition-all active:scale-95"
+            >
+              Team payments to confirm ({teamPayoutsOpen})
+              <FiArrowRight className="w-3.5 h-3.5" />
+            </button>
           )}
 
           {/* View Complete History Link */}

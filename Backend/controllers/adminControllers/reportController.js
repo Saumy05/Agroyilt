@@ -58,6 +58,20 @@ const getFinanceOverview = async (req, res) => {
       totalVendorEarnings += Number(b.vendorEarnings || (amount - (b.platformFee || 0)));
     });
 
+    // Discounts on completed bookings, by who paid for them (never both on one booking — no stacking):
+    //  platform: coupons (couponCode) and plan benefits — the platform's promo cost; vendor: vendors' own offers
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const discounts = { platformCoupons: { amount: 0, count: 0 }, platformPlans: { amount: 0, count: 0 }, vendorOffers: { amount: 0, count: 0 } };
+    completedBookings.forEach(b => {
+      const d = Number(b.discount) || 0;
+      if (!(d > 0)) return;
+      const bucket = b.discountFundedBy === 'vendor' ? discounts.vendorOffers : (b.couponCode ? discounts.platformCoupons : discounts.platformPlans);
+      bucket.amount += d; bucket.count += 1;
+    });
+    Object.values(discounts).forEach(x => { x.amount = r2(x.amount); });
+    discounts.platformTotal = r2(discounts.platformCoupons.amount + discounts.platformPlans.amount);
+    discounts.vendorTotal = discounts.vendorOffers.amount;
+
     const totalRegFeeRevenue = paidRegFees.reduce((sum, r) => sum + (r.amount || 0), 0);
     const regFeeGST = paidRegFees.reduce((sum, r) => sum + (r.gstAmount || 0), 0);
     totalGST += regFeeGST;
@@ -165,6 +179,7 @@ const getFinanceOverview = async (req, res) => {
       success: true,
       data: {
         revenue: revenueStats,
+        discounts,
         pendingSettlements: pendingSettlements[0] || { totalPendingAmount: 0, count: 0 },
         paymentMethods,
         dailyRevenue: formattedDaily
@@ -317,7 +332,8 @@ const getGSTRReport = async (req, res) => {
 
       // Use VendorBill GST data if available, otherwise fallback
       let taxAmount = bill?.totalGST || 0;
-      let taxableValue = (bill?.totalServiceBase || 0) + (bill?.totalPartsBase || 0);
+      // GST is charged on the price after the discount (totalServiceBase is the full price before it)
+      let taxableValue = Math.max(0, (bill?.totalServiceBase || 0) - (Number(bill?.discount) || 0)) + (bill?.totalPartsBase || 0);
 
       // Fallback if no bill exists
       if (!bill && b.finalAmount > 0) {

@@ -53,7 +53,8 @@ const computeTotals = async (ext) => {
   const platformRate = Number(settings.workerPlatformChargePercentage) || 0;
   const accepted = ext.workerExtensions.filter(w => w.status === 'ACCEPTED');
   const servicePaise = accepted.reduce((sum, w) => sum + toP(w.extensionGrossAmount), 0);
-  const platformPaise = Math.round((servicePaise * platformRate) / 100);
+  // per worker, summed: equals what each worker collects in cash and the per-worker refund if one cannot be applied
+  const platformPaise = require('../utils/workerBookingMath').platformFeeForWorkersPaise(accepted.map(w => toP(w.extensionGrossAmount)), platformRate);
   return { acceptedCount: accepted.length, platformRate, servicePaise, platformPaise, totalPaise: servicePaise + platformPaise };
 };
 

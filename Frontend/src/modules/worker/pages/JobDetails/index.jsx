@@ -13,6 +13,7 @@ import { importOrReload } from '../../../../utils/importOrReload';
 const CashCollectionModal = lazy(() => importOrReload(() => import('../../components/common/CashCollectionModal')));
 const VisitVerificationModal = lazy(() => importOrReload(() => import('../../components/common/VisitVerificationModal')));
 const WorkCompletionModal = lazy(() => importOrReload(() => import('../../components/common/WorkCompletionModal')));
+const EndOtpUnavailableModal = lazy(() => importOrReload(() => import('../../../../components/common/EndOtpUnavailableModal')));
 import ExtensionResponseCard from '../../components/ExtensionResponseCard';
 import workerService from '../../../../services/workerService';
 import api from '../../../../services/api';
@@ -57,12 +58,17 @@ const ActiveWorkStopwatch = ({ job }) => {
   }, [job, currentDayLog]);
 
   // Determine break state
-  const doneBreakMinutes = Number(currentDayLog?.breakDurationMinutes ?? job?.breakDurationMinutes) || 0;
+  // The job-level break fields come from the server's breakView (the same numbers the farmer's screen gets). The raw day log can
+  // still say ON_BREAK after the allowance ran out, so it is only a fallback for payloads without them.
+  const hasBreakView = job?.breakStatus !== undefined && job?.breakStatus !== null;
+  const doneBreakMinutes = Number(hasBreakView ? job?.breakDurationMinutes : (currentDayLog?.breakDurationMinutes ?? job?.breakDurationMinutes)) || 0;
   const doneBreakMs = doneBreakMinutes * 60 * 1000;
-  const currentBreakStatus = currentDayLog?.breakStatus || job?.breakStatus;
-  const currentBreakStartedAt = currentDayLog?.breakStartedAt || job?.breakStartedAt;
+  const currentBreakStatus = hasBreakView ? job.breakStatus : currentDayLog?.breakStatus;
+  const currentBreakStartedAt = hasBreakView ? job?.breakStartedAt : currentDayLog?.breakStartedAt;
   const onBreak = currentBreakStatus === 'ON_BREAK' && Boolean(currentBreakStartedAt);
   const breakStartMs = onBreak ? new Date(currentBreakStartedAt).getTime() : null;
+  // a running break resumes by itself when the day's allowance is used up: never count more break than is left
+  const breakLeftMs = Math.max(0, (Number(job?.breakMaxMinutes) || 60) * 60000 - doneBreakMs);
 
   // Stopped state (worker tapped Stop Work / Stop Today)
   const statusLower = (job?.status || '').toLowerCase();
@@ -80,7 +86,7 @@ const ActiveWorkStopwatch = ({ job }) => {
   useEffect(() => {
     const updateTimer = () => {
       const now = stopTimestamp || nowMs();
-      const runningBreakMs = onBreak && !stopTimestamp && breakStartMs ? Math.max(0, now - breakStartMs) : 0;
+      const runningBreakMs = onBreak && !stopTimestamp && breakStartMs ? Math.min(breakLeftMs, Math.max(0, now - breakStartMs)) : 0;
       const totalBreakMs = doneBreakMs + runningBreakMs;
       const diffMs = Math.max(0, now - startTimestamp - totalBreakMs);
       setWork(fmtClock(diffMs));
@@ -92,7 +98,7 @@ const ActiveWorkStopwatch = ({ job }) => {
     if (isStopped && stopTimestamp) return undefined;
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [startTimestamp, stopTimestamp, isStopped, doneBreakMs, onBreak, breakStartMs]);
+  }, [startTimestamp, stopTimestamp, isStopped, doneBreakMs, onBreak, breakStartMs, breakLeftMs]);
 
   const startDisplay = useMemo(() => {
     try {
@@ -205,6 +211,11 @@ const ActiveWorkStopwatch = ({ job }) => {
 const WorkerBreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinutes = 0, onComplete }) => {
   const [remainingSecs, setRemainingSecs] = useState(0);
 
+  // the end of a break is reported once: ticking on at 00:00 must not call resume again every second
+  const firedFor = useRef(null);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
   useEffect(() => {
     if (!breakStartedAt) return;
     const startMs = new Date(breakStartedAt).getTime();
@@ -215,13 +226,16 @@ const WorkerBreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinute
       const leftMs = Math.max(0, totalMs - elapsedMs);
       const secs = Math.floor(leftMs / 1000);
       setRemainingSecs(secs);
-      if (secs <= 0 && onComplete) onComplete();
+      if (secs <= 0 && firedFor.current !== breakStartedAt) {
+        firedFor.current = breakStartedAt;
+        if (onCompleteRef.current) onCompleteRef.current();
+      }
     };
 
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [breakStartedAt, breakMaxMinutes, usedMinutes, onComplete]);
+  }, [breakStartedAt, breakMaxMinutes, usedMinutes]);
 
   const mins = String(Math.floor(remainingSecs / 60)).padStart(2, '0');
   const secs = String(remainingSecs % 60).padStart(2, '0');
@@ -354,6 +368,7 @@ const JobDetails = () => {
   const [isCompletionModalOpen, setIsCompletionModalOpen] = useState(false);
   const [isVisitModalOpen, setIsVisitModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [isOtpReportOpen, setIsOtpReportOpen] = useState(false);
   const [otpInput, setOtpInput] = useState(['', '', '', '']); 
   const [workPhotos, setWorkPhotos] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -522,10 +537,16 @@ const JobDetails = () => {
   );
   // Farmer-worker bookings are driven by the IndWorkerAssignment lifecycle (Start OTP → Stop → End OTP)
   const isAssignmentJob = Boolean(job?.assignmentId);
+  // team THEKA: one price for the task; only the Team Leader stops the work and enters the one End OTP
+  const teamContract = job?.teamContract || null;
+  const isTeamMemberOnly = Boolean(teamContract && !teamContract.isLeader);
 
   const handleStopWork = async () => {
     if (actionLoadingRef.current) return;
-    if (!(await confirmAction(isDaily ? "Stop today's work? The farmer will then give you the End OTP." : 'Stop work? The farmer will then give you the End OTP.', { type: 'warning' }))) return;
+    const stopQuestion = teamContract?.isLeader
+      ? `Is the whole task done? This stops the work for the whole team. Members who have not started are taken off, and the ₹${Number(teamContract.total || 0).toLocaleString('en-IN')} is shared equally by everyone who started. The farmer then gives you ONE End OTP.`
+      : (isDaily ? "Stop today's work? The farmer will then give you the End OTP." : 'Stop work? The farmer will then give you the End OTP.');
+    if (!(await confirmAction(stopQuestion, { type: 'warning' }))) return;
     actionLoadingRef.current = true;
     try {
       setActionLoading(true);
@@ -581,7 +602,9 @@ const JobDetails = () => {
         toastManager.error(response?.message || 'Failed to resume work');
       }
     } catch (error) {
-      toastManager.error(error.response?.data?.message || 'Failed to resume work');
+      // 409: the break already ended (the farmer resumed it, or it ran out on the server) -> just show the fresh state
+      if (error.response?.status === 409) fetchJobDetails();
+      else toastManager.error(error.response?.data?.message || 'Failed to resume work');
     } finally {
       setActionLoading(false);
       actionLoadingRef.current = false;
@@ -956,6 +979,14 @@ const JobDetails = () => {
         );
       }
 
+      if (isTeamMemberOnly) {
+        return (
+          <p className={`text-center text-xs text-emerald-800 font-bold bg-emerald-50 py-3 px-3 rounded-xl border border-emerald-200 ${isSticky ? '' : 'mb-4'}`}>
+            Team theka: your Team Leader taps Stop Work for the whole team when the task is done.
+          </p>
+        );
+      }
+
       return (
         <div className={`space-y-2.5 ${isSticky ? '' : 'mb-4'}`}>
           <div className="flex gap-2.5">
@@ -977,7 +1008,7 @@ const JobDetails = () => {
               className="flex-1 py-3.5 rounded-xl font-bold text-white shadow-xl active:scale-95 transition-all text-sm flex items-center justify-center gap-2"
               style={{ background: 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)' }}
             >
-              {actionLoading ? 'Loading...' : (isDaily ? <>STOP TODAY <FiXCircle className="w-4 h-4" /></> : <>STOP WORK <FiXCircle className="w-4 h-4" /></>)}
+              {actionLoading ? 'Loading...' : (isDaily ? <>STOP TODAY <FiXCircle className="w-4 h-4" /></> : <>{teamContract?.isLeader ? 'STOP WORK FOR TEAM' : 'STOP WORK'} <FiXCircle className="w-4 h-4" /></>)}
             </button>
           </div>
         </div>
@@ -985,6 +1016,14 @@ const JobDetails = () => {
     }
 
     // work_done = worker pressed Stop → waiting for farmer's End OTP (Cash) OR Admin QR (Online)
+    if (statusLower === 'work_done' && (isAssignmentJob || job?.workStatus === 'SUBMITTED') && isTeamMemberOnly) {
+      return (
+        <p className={`text-center text-xs text-emerald-800 font-bold bg-emerald-50 py-3 px-3 rounded-xl border border-emerald-200 ${isSticky ? '' : 'mb-4'}`}>
+          The task is stopped. The farmer gives one End OTP to your Team Leader, then your share is paid.
+        </p>
+      );
+    }
+
     if (statusLower === 'work_done' && (isAssignmentJob || job?.workStatus === 'SUBMITTED')) {
       const isCashJob = job.paymentMethod === 'cash' || Boolean(job.isCashBooking) || Boolean(job.cashCollection?.isCashBooking);
       // A UPI QR only makes sense for a cash booking, and on a daily job only on the last day (earlier days are collected in cash)
@@ -997,7 +1036,7 @@ const JobDetails = () => {
             className="w-full py-4 rounded-xl font-bold text-white flex items-center justify-center gap-2 shadow-xl active:scale-95 transition-all text-lg"
             style={{ background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)' }}
           >
-            {actionLoading ? 'Loading...' : <>{isCashJob ? 'ENTER END OTP (CASH)' : 'ENTER END OTP'} <FiCheckCircle className="w-5 h-5" /></>}
+            {actionLoading ? 'Loading...' : <>{teamContract?.isLeader ? 'ENTER TEAM END OTP' : (isCashJob ? 'ENTER END OTP (CASH)' : 'ENTER END OTP')} <FiCheckCircle className="w-5 h-5" /></>}
           </button>
           {isCashJob && !qrNotToday && (
             <button
@@ -1017,6 +1056,21 @@ const JobDetails = () => {
               UPI QR is available on the last day only. Collect today's pay in cash.
             </p>
           )}
+          {/* Farmer will not give the End OTP (hourly / theka): hand it to support with the work photos */}
+          {!isDaily && isAssignmentJob && (job.endOtpDispute?.isActive ? (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-900 font-medium leading-relaxed">
+              <span className="font-black block mb-0.5"><FiAlertTriangle className="inline w-3.5 h-3.5 mr-1" />Reported to support</span>
+              Support is reviewing your photos and will decide your pay. If the farmer gives the End OTP now, you can still enter it above.
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsOtpReportOpen(true)}
+              className="w-full py-2.5 rounded-xl font-bold text-red-700 bg-white border border-red-200 hover:bg-red-50 flex items-center justify-center gap-1.5 active:scale-95 transition-all text-xs"
+            >
+              <FiAlertTriangle className="w-3.5 h-3.5" /> Farmer not giving the End OTP?
+            </button>
+          ))}
         </div>
       );
     }
@@ -1995,6 +2049,17 @@ const JobDetails = () => {
             setIsVisitModalOpen(false);
             fetchJobDetails();
           }}
+        />
+      </Suspense>
+
+      {/* Farmer will not give the End OTP: worker reports it to support */}
+      <Suspense fallback={null}>
+        <EndOtpUnavailableModal
+          isOpen={isOtpReportOpen}
+          mode="worker"
+          assignmentId={job?.assignmentId}
+          onClose={() => setIsOtpReportOpen(false)}
+          onSubmitted={() => fetchJobDetails()}
         />
       </Suspense>
 

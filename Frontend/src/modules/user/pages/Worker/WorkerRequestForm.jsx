@@ -432,6 +432,8 @@ const WorkerRequestForm = () => {
     // Rates
     minRate:         targetedWorker?.dailyRate || targetedWorker?.hourlyRate || '',
     maxRate:         targetedWorker?.dailyRate || targetedWorker?.hourlyRate || '',
+    // THEKA: one total price for the whole task, split equally among the workers
+    contractTotal:   '',
     // Location fields
     addressLine1:    '',
     city:            '',
@@ -798,8 +800,17 @@ const WorkerRequestForm = () => {
 
     if (!formData.city.trim() && !formData.addressLine1.trim())
       e.city = 'Please enter at least a city name.';
+    if (formData.bookingType === 'THEKA') {
+      const total = Number(formData.contractTotal);
+      const crew = targetedWorkerId ? 1 : parseInt(formData.requiredWorkers, 10) || 1;
+      if (!formData.contractTotal || isNaN(total) || total <= 0)
+        e.contractTotal = 'Enter the total price for the whole task.';
+      else if (Math.floor((total * 100) / crew) < 100)
+        e.contractTotal = 'The total is too small for this many workers.';
+      return e;
+    }
     if (!formData.minRate || isNaN(Number(formData.minRate)) || Number(formData.minRate) <= 0)
-      e.minRate = `Enter a valid minimum ${formData.bookingType === 'DAILY' ? 'daily' : (formData.bookingType === 'THEKA' ? 'contract' : 'hourly')} rate (> 0).`;
+      e.minRate = `Enter a valid minimum ${formData.bookingType === 'DAILY' ? 'daily' : 'hourly'} rate (> 0).`;
     if (formData.maxRate && !isNaN(Number(formData.maxRate)) && Number(formData.minRate) > Number(formData.maxRate))
       e.maxRate = 'Max rate cannot be less than min rate.';
     return e;
@@ -851,8 +862,8 @@ const WorkerRequestForm = () => {
         payload.endTime       = formData.endTime || calculateEndTime(formData.startTime || '08:00', 8);
         payload.durationMinutes = 480;
         payload.durationHours = 8;
-        payload.minRate       = minR;
-        payload.maxRate       = maxR;
+        // one total for the whole task: the server works out each worker's equal share
+        payload.contractTotal = Number(formData.contractTotal);
       } else {
         payload.scheduledDate = formData.scheduledDate;
         payload.startTime     = formData.startTime;
@@ -1726,6 +1737,35 @@ const WorkerRequestForm = () => {
 
           {/* ── Budget ────────────────────────────────────────────────────────── */}
           <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-100 shadow-xs">
+            {formData.bookingType === 'THEKA' ? (() => {
+              const crew = targetedWorkerId ? 1 : parseInt(formData.requiredWorkers, 10) || 1;
+              const total = Number(formData.contractTotal) || 0;
+              const share = total > 0 ? Math.floor((total * 100) / crew) / 100 : 0;
+              return (
+                <>
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5 mb-1">
+                    <FiDollarSign size={14} className="text-emerald-600" /> Total price for the whole task
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mb-2.5">
+                    One price for finishing the task, however long it takes. It is shared equally by the workers who do it.
+                  </p>
+                  <div className="relative">
+                    <span className="absolute left-3 top-2 text-slate-400 text-xs sm:text-sm font-bold">₹</span>
+                    <input
+                      type="number" name="contractTotal" id="theka-contract-total" min="1" placeholder="8000"
+                      value={formData.contractTotal} onChange={handleChange}
+                      className={`w-full bg-slate-50/80 border rounded-xl pl-7 pr-3 py-2 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white ${errors.contractTotal ? 'border-red-300' : 'border-slate-200'}`}
+                    />
+                  </div>
+                  <FieldError name="contractTotal" />
+                  {share > 0 && (
+                    <p className="text-[11px] text-emerald-700 font-bold mt-1.5">
+                      ≈ ₹{share.toLocaleString('en-IN')} per worker for {crew} worker{crew > 1 ? 's' : ''}. If fewer come, those who do the task share the full ₹{total.toLocaleString('en-IN')}.
+                    </p>
+                  )}
+                </>
+              );
+            })() : (<>
             <div className="flex items-center justify-between mb-1">
               <h3 className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5">
                 <FiDollarSign size={14} className="text-emerald-600" /> Budget / Rate per Worker
@@ -1787,6 +1827,7 @@ const WorkerRequestForm = () => {
                 Workers within radius will receive requests in this range.
               </p>
             </div>
+            </>)}
           </div>
 
           {/* Submit */}

@@ -115,6 +115,14 @@ const resumeExpiredBreaks = async () => {
     try {
       await a.save();
       resumed++;
+      // tell the open worker / farmer screens, the same event a manual resume sends
+      try {
+        require('../sockets').getIO().to(`booking_req:${a.parentRequestId}`).emit('assignment_break_resumed', {
+          requestId: a.parentRequestId, assignmentId: a._id, workerId: a.workerId, dayNumber: a.currentDayIndex || 1,
+          breakStatus: 'NOT_ON_BREAK', resumedBy: 'system', breakDurationMinutes: minutes,
+          totalBreakMinutes: a.breakDurationMinutes, serverTimestamp: new Date()
+        });
+      } catch (e) { /* sockets not ready: the screens pick it up on their next refresh */ }
     } catch (e) {
       console.error('[resumeExpiredBreaks]', e.message);
     }

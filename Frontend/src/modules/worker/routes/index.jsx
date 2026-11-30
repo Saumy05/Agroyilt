@@ -57,6 +57,7 @@ const JobMap = lazyLoad(() => import('../pages/JobMap'));
 const JobTimeline = lazyLoad(() => import('../pages/JobTimeline'));
 const Wallet = lazyLoad(() => import('../pages/Wallet'));
 const WalletHistory = lazyLoad(() => import('../pages/Wallet/WalletHistory'));
+const TeamPayouts = lazyLoad(() => import('../pages/TeamPayouts'));
 const Team = lazyLoad(() => import('../pages/Team'));
 const WorkerBookingRequests = lazyLoad(() => import('../pages/AssignedJobs/WorkerBookingRequests'));
 const WorkerGroupRequests = lazyLoad(() => import('../pages/AssignedJobs/WorkerGroupRequests'));
@@ -199,6 +200,8 @@ const WorkerRoutes = () => {
       bookingMode:     raw.bookingMode || null,
       requestType:     isTeam ? 'TEAM_MEMBER_INVITATION' : (raw.requestType || null),
       isTeamInvite:    isTeam,
+      // the leader already put this member on the crew: the alert informs and offers an opt-out
+      alreadyOnCrew:   isTeam && (raw.alreadyOnCrew === true || raw.alreadyOnCrew === 'true'),
       bookingType:     raw.bookingType || raw.job?.bookingType || null,
       numberOfDays:    raw.numberOfDays || raw.job?.numberOfDays || null,
       startDate:       raw.startDate || raw.job?.startDate || null,
@@ -372,6 +375,7 @@ const WorkerRoutes = () => {
               <Route path="/notifications" element={<ProtectedRoute userType="worker"><Notifications /></ProtectedRoute>} />
               <Route path="/wallet" element={<ProtectedRoute userType="worker"><Wallet /></ProtectedRoute>} />
               <Route path="/wallet/history" element={<ProtectedRoute userType="worker"><WalletHistory /></ProtectedRoute>} />
+              <Route path="/team-payouts" element={<ProtectedRoute userType="worker"><TeamPayouts /></ProtectedRoute>} />
               <Route path="/team" element={<ProtectedRoute userType="worker"><Team /></ProtectedRoute>} />
               <Route path="/referrals" element={<ProtectedRoute userType="worker"><WorkerReferrals /></ProtectedRoute>} />
               <Route path="/booking-requests" element={<ProtectedRoute userType="worker"><WorkerBookingRequests /></ProtectedRoute>} />

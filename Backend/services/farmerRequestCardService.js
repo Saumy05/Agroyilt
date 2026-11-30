@@ -11,7 +11,7 @@ const IndWorkerAssignment = require('../models/IndWorkerAssignment');
 const IndWorkerExtension = require('../models/IndWorkerExtension');
 const WorkerBookingRequest = require('../models/WorkerBookingRequest');
 const { buildFarmerBill } = require('./workerFinancialService');
-const { toP, toINR, bookedMinutes, platformFeePaise } = require('../utils/workerBookingMath');
+const { toP, toINR, bookedMinutes, platformFeePaise, workerGrossPaise } = require('../utils/workerBookingMath');
 
 const BOOKED = ['confirmed', 'in_progress', 'partially_completed', 'completed'];
 const PAID = ['success', 'paid', 'PAID', 'SUCCESS'];
@@ -22,9 +22,10 @@ const estimateRequestTotal = (r, required, snap) => {
   const isTheka = r.bookingType === 'THEKA';
   const rate = Number(isDaily ? (r.maxDailyRate || r.maxRate) : r.maxRate) || 0;
   if (!(rate > 0)) return 0;
-  const units = isDaily ? (Number(r.numberOfDays) || 1) : (isTheka ? 1 : (bookedMinutes(r) / 60));
-  const workerP = Math.round(toP(rate) * required * units);
-  const feeP = snap?.platformChargeRate != null ? platformFeePaise(workerP, snap.platformChargeRate) : 0;
+  // priced per worker exactly as the quote at selection does (gross per worker, fee per worker), then × workers
+  const perWorkerP = workerGrossPaise({ rate, bookingType: isDaily ? 'DAILY' : (isTheka ? 'THEKA' : 'HOURLY'), durationMinutes: bookedMinutes(r), numberOfDays: Number(r.numberOfDays) || 1 });
+  const workerP = perWorkerP * required;
+  const feeP = snap?.platformChargeRate != null ? platformFeePaise(perWorkerP, snap.platformChargeRate) * required : 0;
   return toINR(workerP + feeP);
 };
 

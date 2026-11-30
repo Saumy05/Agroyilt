@@ -54,9 +54,12 @@ const getBookingPlatformFeePercentage = (booking) => {
  * What the vendor is expected to earn on a booking that has no final bill yet: the commission split applies to the
  * service price before GST; the travel charge is the vendor's in full; GST and the platform fee are not the vendor's.
  */
-const estimateVendorEarning = (booking, payoutPct) => round2(
-  ((Number(booking?.basePrice) || 0) * (Number(payoutPct) || 0)) / 100 + (Number(booking?.travelCharge) || 0)
-);
+const estimateVendorEarning = (booking, payoutPct) => {
+  // a platform discount (coupon / plan) does not touch the vendor's share; the vendor's own offer does
+  const ownOffer = booking?.discountFundedBy === 'vendor' ? (Number(booking?.discount) || 0) : 0;
+  const base = Math.max(0, (Number(booking?.basePrice) || 0) - ownOffer);
+  return round2((base * (Number(payoutPct) || 0)) / 100 + (Number(booking?.travelCharge) || 0));
+};
 
 module.exports = {
   getVendorPayoutPercentage, getPlatformEarning, getVendorEarning, estimateVendorEarning,

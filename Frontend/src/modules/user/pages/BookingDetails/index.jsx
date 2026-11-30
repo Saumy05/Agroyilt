@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useBrand } from '../../../../context/BrandContext';
+import { discountLabel } from '../../../../utils/discountLabel';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import WorkerPaymentBill from '../../components/booking/WorkerPaymentBill';
 import { formatINR } from '../../../../utils/workerPayment';
@@ -58,6 +60,7 @@ import LiveServiceTimer from '../../../../components/common/LiveServiceTimer';
 import RentalHandoverCard from '../../../../components/rental/RentalHandoverCard';
 import rentalService from '../../../../services/rentalService';
 import { getPaymentState, getActualTimeRange, formatTimeOfDay, isRentalBooking, hasStartedServiceTimer, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
+import RentalTimer, { rentalUnitRate } from '../../../../components/common/RentalTimer';
 
 
 // The independent-worker amount cards are switched off; flip to bring them back.
@@ -73,167 +76,10 @@ const toAssetUrl = (url) => {
 };
 
 
-// Per-unit (hour/day) rate of a rental. basePrice is the booking TOTAL (rate × duration),
-// so it must be divided back by the duration when the equipment rate isn't populated.
-const getRentalUnitRate = (booking) => {
-  const type = booking.rental_type;
-  const equipRate = Number(booking.equipmentId?.pricing?.[type]?.price);
-  if (equipRate > 0) return equipRate;
-  const duration = Number(booking.estimatedDuration) || 1;
-  const total = Number(booking.basePrice) || 0;
-  return total > 0 ? Math.round(total / duration) : 25;
-};
 
-// Dynamic Countdown & Overdue/Overtime Timer for active machinery rentals (Customer side)
-const RentalTimer = ({ booking }) => {
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [isOverdue, setIsOverdue] = useState(false);
-  const [overdueMs, setOverdueMs] = useState(0);
-
-  useEffect(() => {
-    if (!booking) return;
-    const isTimeBased = booking.rental_type === 'hourly' || booking.rental_type === 'daily' || booking.rental_type === 'monthly';
-    const isActive = booking.status?.toLowerCase() === 'in_progress';
-
-    if (!isTimeBased || !isActive || !booking.startedAt) return;
-
-    const startedTime = new Date(booking.startedAt).getTime();
-    const duration = booking.estimatedDuration || 1;
-    // Calculate total duration in milliseconds
-    const durationMs = booking.rental_type === 'hourly'
-      ? duration * 60 * 60 * 1000
-      : duration * 24 * 60 * 60 * 1000;
-
-    const targetMs = startedTime + durationMs;
-
-    const updateTimer = () => {
-      const now = Date.now();
-      const remaining = targetMs - now;
-      if (remaining <= 0) {
-        setTimeLeft(0);
-        setIsOverdue(true);
-        setOverdueMs(Math.abs(remaining));
-      } else {
-        setTimeLeft(remaining);
-        setIsOverdue(false);
-        setOverdueMs(0);
-      }
-    };
-
-    updateTimer();
-    const timer = setInterval(updateTimer, 1000);
-
-    return () => clearInterval(timer);
-  }, [booking]);
-
-  if (!booking) return null;
-  const isTimeBased = booking.rental_type === 'hourly' || booking.rental_type === 'daily' || booking.rental_type === 'monthly';
-  const isActive = booking.status?.toLowerCase() === 'in_progress';
-
-  if (!isTimeBased || !isActive || !booking.startedAt) return null;
-
-  const rate = getRentalUnitRate(booking);
-  const unitLabel = booking.rental_type === 'hourly' ? 'hr' : booking.rental_type === 'daily' ? 'day' : 'month';
-
-  // Format timeLeft in HH:MM:SS or Days Hours Mins
-  const formatTime = (ms) => {
-    const totalSecs = Math.floor(ms / 1000);
-    const secs = totalSecs % 60;
-    const totalMins = Math.floor(totalSecs / 60);
-    const mins = totalMins % 60;
-    const hours = Math.floor(totalMins / 60);
-
-    if (hours >= 24) {
-      const days = Math.floor(hours / 24);
-      const remainingHours = hours % 24;
-      return `${days}d ${remainingHours}h ${mins}m ${secs}s`;
-    }
-    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  };
-
-  const overdueUnits = booking.rental_type === 'daily'
-    ? Math.max(1, Math.ceil(overdueMs / 86400000))
-    : Math.max(1, Math.ceil(overdueMs / 3600000));
-  const estimatedExtraCost = overdueUnits * rate;
-
-  if (isOverdue) {
-    return (
-      <div className="rounded-2xl border border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-4 text-amber-900 shadow-sm transition-all duration-300 space-y-2.5">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm animate-pulse">
-            <FiAlertTriangle className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <h4 className="text-xs font-black uppercase tracking-wider text-amber-900">
-                Rental Overdue — Extra Time
-              </h4>
-              <span className="text-[10px] font-black bg-amber-200/80 text-amber-900 px-1.5 py-0.2 rounded uppercase">
-                Active
-              </span>
-            </div>
-            <p className="text-base font-black text-amber-800 font-mono mt-0.5">
-              +{formatTime(overdueMs)} Overtime
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white/80 backdrop-blur-xs rounded-xl p-2.5 border border-amber-200/60 text-xs space-y-1">
-          <div className="flex justify-between items-center font-bold text-amber-900">
-            <span>Accruing Rate:</span>
-            <span className="font-mono">₹{rate}/{unitLabel}</span>
-          </div>
-          <div className="flex justify-between items-center text-amber-800 font-bold border-t border-amber-100 pt-1">
-            <span>Estimated Extra Charge:</span>
-            <span className="font-mono text-orange-700">+₹{estimatedExtraCost.toFixed(2)}</span>
-          </div>
-        </div>
-
-        <p className="text-[11px] text-amber-800/90 leading-relaxed font-medium">
-          The agreed rental return time has passed. Extra time will be charged upon return at the listed rate until the owner confirms your Return OTP.
-        </p>
-
-        {booking.vendorId?.phone && (
-          <div className="pt-0.5 flex items-center gap-2">
-            <a
-              href={`tel:${booking.vendorId.phone}`}
-              className="flex-1 py-2 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm transition-all"
-            >
-              <FiPhone className="w-3.5 h-3.5" />
-              <span>Call Owner ({booking.vendorId?.name || 'Owner'})</span>
-            </a>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-4 rounded-2xl border border-teal-100 bg-teal-50 text-teal-700 flex items-center gap-3.5 shadow-sm transition-all duration-300">
-      <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-teal-500 text-white">
-        <FiClock className="w-5 h-5 animate-spin" style={{ animationDuration: '8s' }} />
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <h4 className="text-xs font-black uppercase tracking-wider mb-0.5 text-teal-900">
-            Rental In-Progress (Active)
-          </h4>
-          <span className="text-[10px] font-bold bg-teal-100 text-teal-800 px-1.5 py-0.2 rounded uppercase">
-            ₹{rate}/{unitLabel}
-          </span>
-        </div>
-        <p className="text-sm font-black text-teal-800 font-mono">
-          Time Remaining: {formatTime(timeLeft)}
-        </p>
-        <p className="text-[11px] text-teal-700/80 font-medium mt-0.5">
-          Return equipment before deadline to avoid overtime charges.
-        </p>
-      </div>
-    </div>
-  );
-};
 
 const BookingDetails = () => {
+  const { appName } = useBrand();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -1034,7 +880,7 @@ const BookingDetails = () => {
           ) : isRental ? (
             booking.status?.toLowerCase() === 'in_progress' ? (
               <div className="mb-4">
-                <RentalTimer booking={booking} />
+                <RentalTimer booking={booking} role="farmer" />
               </div>
             ) : null
           ) : isTimerServiceBooking(booking) && (['RUNNING', 'PAUSED'].includes(booking.serviceTimer?.status) || (['in_progress', 'visited'].includes(booking.status?.toLowerCase()) && !['requested', 'searching'].includes(booking.status?.toLowerCase()))) ? (
@@ -1238,10 +1084,10 @@ const BookingDetails = () => {
                     {booking.equipmentId?.name || booking.serviceName || 'Rental Equipment'}
                   </h4>
                   <p className="text-xs text-gray-500 font-medium mt-0.5">
-                    Rate: <span className="font-bold text-gray-900">₹{getRentalUnitRate(booking)}</span> / {booking.rental_type === 'hourly' ? 'Hour' : booking.rental_type === 'daily' ? 'Day' : 'Slot'}
+                    Rate: <span className="font-bold text-gray-900">₹{rentalUnitRate(booking)}</span> / {booking.rental_type === 'hourly' ? 'Hour' : booking.rental_type === 'daily' ? 'Day' : booking.rental_type === 'monthly' ? 'Month' : 'Slot'}
                   </p>
                   <p className="text-[11px] text-teal-700 font-bold mt-0.5">
-                    Duration: {booking.estimatedDuration || 1} {booking.rental_type === 'hourly' ? 'Hour(s)' : 'Day(s)'}
+                    Duration: {booking.estimatedDuration || 1} {booking.rental_type === 'hourly' ? 'Hour(s)' : booking.rental_type === 'monthly' ? 'Month(s)' : 'Day(s)'}
                   </p>
                 </div>
               </div>
@@ -2269,7 +2115,7 @@ const BookingDetails = () => {
 
                         {Number(booking.discount) > 0 && (
                           <div className="flex justify-between items-center text-emerald-600 font-medium">
-                            <span>Discount{booking.couponCode ? ` (${booking.couponCode})` : ''}</span>
+                            <span>{discountLabel({ ...booking, vendorName: booking.vendorId?.businessName || booking.vendorId?.name }, appName)}</span>
                             <span className="font-mono text-xs">-₹{Number(booking.discount).toFixed(2)}</span>
                           </div>
                         )}
@@ -2741,7 +2587,7 @@ const BookingDetails = () => {
                     {booking.paymentMethod !== 'plan_benefit' && booking.discount > 0 && (
                       <div className="flex justify-between text-sm">
                         <span className="text-green-600 font-medium">
-                          {booking.couponCode ? `Promo Discount (${booking.couponCode})` : 'Discount'}
+                          {discountLabel({ ...booking, vendorName: booking.vendorId?.businessName || booking.vendorId?.name }, appName)}
                         </span>
                         <span className="font-bold text-green-600">-₹{booking.discount.toLocaleString('en-IN')}</span>
                       </div>

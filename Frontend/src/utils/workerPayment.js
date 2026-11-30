@@ -17,16 +17,16 @@ export const computeWorkerGross = ({ rate, bookingType, durationMinutes = 60, nu
   return toINR(Math.round(rateP * ((Number(durationMinutes) || 60) / 60)));
 };
 
-export const computeWorkerReserve = ({ rate, workerCount = 1, bookingType, durationMinutes = 60, numberOfDays = 1 }) => {
-  const rateP = toP(rate);
-  const count = Number(workerCount) || 1;
-  if (bookingType === 'DAILY') return toINR(rateP * count * (Number(numberOfDays) || 1));
-  if (bookingType === 'THEKA') return toINR(rateP * count);
-  return toINR(Math.round(rateP * count * ((Number(durationMinutes) || 60) / 60)));
-};
+// priced per worker, then × workers (as the backend quote does), so a preview never differs from the charge by a paisa
+export const computeWorkerReserve = ({ rate, workerCount = 1, bookingType, durationMinutes = 60, numberOfDays = 1 }) =>
+  toINR(toP(computeWorkerGross({ rate, bookingType, durationMinutes, numberOfDays })) * (Number(workerCount) || 1));
 
 export const computePlatformFee = (workerAmount, feeRate) =>
   toINR(Math.round((toP(workerAmount) * (Number(feeRate) || 0)) / 100));
+
+/** Platform fee for several workers: charged per worker and summed (Backend workerBookingMath.platformFeeForWorkersPaise). */
+export const computePlatformFeeForWorkers = (workerAmounts, feeRate) =>
+  toINR((workerAmounts || []).reduce((sum, amount) => sum + toP(computePlatformFee(amount, feeRate)), 0));
 
 /** "1 hr 30 min", "45 min", "3 days" */
 export const workLength = ({ minutes, days } = {}) => {

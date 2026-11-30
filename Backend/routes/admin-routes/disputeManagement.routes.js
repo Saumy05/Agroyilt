@@ -9,7 +9,8 @@ const {
   resolveDispute,
   dismissDispute,
   escalateDispute,
-  getDisputeStats
+  getDisputeStats,
+  markMemberPayoutPaid
 } = require('../../controllers/commonControllers/disputeController');
 const { adminMarkDuesPaid } = require('../../controllers/bookingControllers/paymentDefaultController');
 
@@ -31,6 +32,8 @@ router.patch('/:id/escalate', authenticate, isAdmin, requirePermission('disputes
 router.patch('/:id/resolve',  authenticate, isAdmin, requirePermission('disputes.manage'), resolveDispute);
 router.patch('/:id/dismiss',  authenticate, isAdmin, requirePermission('disputes.manage'), dismissDispute);
 router.patch('/:id/mark-dues-paid', authenticate, isAdmin, requirePermission('disputes.manage'), adminMarkDuesPaid);
+// team THEKA: support confirmed by phone that the Team Leader paid the member (closes the payment without the code)
+router.patch('/:id/member-payout-paid', authenticate, isAdmin, requirePermission('disputes.manage'), markMemberPayoutPaid);
 
 module.exports = router;
 

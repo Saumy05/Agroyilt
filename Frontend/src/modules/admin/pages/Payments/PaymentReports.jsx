@@ -15,6 +15,7 @@ import {
   FiX,
   FiCheck
 } from 'react-icons/fi';
+import { Link } from 'react-router-dom';
 import api from '../../../../services/api';
 import { toastManager } from '../../../../utils/toastManager';
 
@@ -484,6 +485,38 @@ const PaymentReports = () => {
           color="red"
         />
       </div>
+
+      {/* Discounts: who paid for them (completed bookings in the selected dates) */}
+      {overview?.discounts && (
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-4">
+            <div>
+              <h2 className="text-lg font-semibold text-gray-800">Discounts given</h2>
+              <p className="text-xs text-gray-500">Completed bookings in the selected dates. A booking gets either a platform discount or a vendor offer, never both.</p>
+            </div>
+            <Link to="/admin/vendor-offers" className="text-sm font-semibold text-orange-600 hover:underline">Manage vendor offers →</Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+              <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide">Paid by the platform</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">₹{(overview.discounts.platformTotal || 0).toLocaleString('en-IN')}</p>
+              <p className="text-xs text-gray-500 mb-3">Your promo cost: vendors were paid on the full price</p>
+              <div className="space-y-1 text-sm">
+                <div className="flex justify-between"><span className="text-gray-600">Coupons</span><span className="font-semibold">₹{(overview.discounts.platformCoupons?.amount || 0).toLocaleString('en-IN')} <span className="text-gray-400 font-normal">· {overview.discounts.platformCoupons?.count || 0} bookings</span></span></div>
+                <div className="flex justify-between"><span className="text-gray-600">Plan benefits</span><span className="font-semibold">₹{(overview.discounts.platformPlans?.amount || 0).toLocaleString('en-IN')} <span className="text-gray-400 font-normal">· {overview.discounts.platformPlans?.count || 0} bookings</span></span></div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-orange-100 bg-orange-50/50 p-4">
+              <p className="text-xs font-semibold text-orange-700 uppercase tracking-wide">Paid by vendors</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">₹{(overview.discounts.vendorTotal || 0).toLocaleString('en-IN')}</p>
+              <p className="text-xs text-gray-500 mb-3">Vendors' own offers: taken from the vendors' earnings, no cost to you</p>
+              <div className="space-y-1 text-sm">
+                <div className="flex justify-between"><span className="text-gray-600">Vendor offers</span><span className="font-semibold">₹{(overview.discounts.vendorOffers?.amount || 0).toLocaleString('en-IN')} <span className="text-gray-400 font-normal">· {overview.discounts.vendorOffers?.count || 0} bookings</span></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Quick Download Cards */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">

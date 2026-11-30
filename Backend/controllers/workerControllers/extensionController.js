@@ -218,6 +218,10 @@ exports.createExtension = async (req, res) => {
     if (!['confirmed', 'in_progress', 'partially_completed'].includes(request.status)) {
       return res.status(409).json({ success: false, message: `Extensions are only possible on active bookings (status: ${request.status}).` });
     }
+    // THEKA is a fixed price for the whole task, however long it takes: there is no time to extend or pay extra for
+    if (request.bookingType === 'THEKA') {
+      return res.status(400).json({ success: false, message: 'Extensions are not applicable to Theka contract bookings.' });
+    }
 
     const isDaily = request.bookingType === 'DAILY';
     let additionalDays = null; let extensionMinutes = null;

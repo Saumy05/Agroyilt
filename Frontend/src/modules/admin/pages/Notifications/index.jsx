@@ -320,7 +320,9 @@ const Notifications = () => {
     const relatedType = (notification.relatedType || '').toLowerCase();
     const title = (notification.title || '').toLowerCase();
 
-    if (relatedType === 'booking' || type.includes('booking')) {
+    if (relatedType === 'vendoroffer' || type.startsWith('vendor_offer_')) {
+      navigate('/admin/vendor-offers');
+    } else if (relatedType === 'booking' || type.includes('booking')) {
       navigate('/admin/bookings');
     } else if (relatedType === 'soil' || type.includes('soil') || title.includes('soil')) {
       navigate('/admin/soil-tests');

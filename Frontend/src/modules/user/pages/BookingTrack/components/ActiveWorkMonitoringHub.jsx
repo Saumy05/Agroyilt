@@ -84,12 +84,16 @@ const ActiveWorkMonitoringHub = ({
   const breakStartMs = clockWorker.breakStatus === 'ON_BREAK' && clockWorker.breakStartedAt
     ? new Date(clockWorker.breakStartedAt).getTime() : null;
   const onBreak = Boolean(breakStartMs) && !isNaN(breakStartMs);
+  // a running break resumes by itself when the day's allowance is used up: never count more break than is left
+  const breakLeftMs = Math.max(0, (Number(clockWorker.breakMaxMinutes) || 60) * 60000 - doneBreakMs);
   const [breakUsed, setBreakUsed] = useState('00:00:00');
   const [breakTotalMs, setBreakTotalMs] = useState(0);
 
   // Duration in minutes (defaults to 60 for hourly, or derived from durationMinutes)
   const durationMinutes = Number(trackingData?.durationMinutes) || 60;
   const isDaily = trackingData?.bookingType === 'DAILY';
+  // THEKA is one fixed price for the task however long it takes: no booked time, no overtime, nothing to extend
+  const isTheka = trackingData?.bookingType === 'THEKA';
 
   // When work has stopped, freeze the clock at the latest Stop Work time
   const stopTimestamp = useMemo(() => {
@@ -102,7 +106,7 @@ const ActiveWorkMonitoringHub = ({
   useEffect(() => {
     const updateStopwatch = () => {
       const now = stopTimestamp || nowMs();
-      const runningBreakMs = onBreak && !stopTimestamp ? Math.max(0, now - breakStartMs) : 0;
+      const runningBreakMs = onBreak && !stopTimestamp ? Math.min(breakLeftMs, Math.max(0, now - breakStartMs)) : 0;
       const totalBreakMs = doneBreakMs + runningBreakMs;
       const diffMs = Math.max(0, now - startTimestamp - totalBreakMs);
       const totalSecs = Math.floor(diffMs / 1000);
@@ -121,7 +125,7 @@ const ActiveWorkMonitoringHub = ({
     if (allStopped) return undefined;
     const interval = setInterval(updateStopwatch, 1000);
     return () => clearInterval(interval);
-  }, [startTimestamp, stopTimestamp, allStopped, doneBreakMs, onBreak, breakStartMs]);
+  }, [startTimestamp, stopTimestamp, allStopped, doneBreakMs, onBreak, breakStartMs, breakLeftMs]);
 
   // Progress and schedule metrics
   const elapsedMinutes = Math.floor(elapsedSeconds / 60);
@@ -129,7 +133,7 @@ const ActiveWorkMonitoringHub = ({
   // Extra time can only be asked for in the last minutes of the booked time (the server checks the same); daily bookings add days any time
   const extensionOpen = isDaily || elapsedSeconds / 60 >= durationMinutes - EXTENSION_WINDOW_MINUTES;
   const extensionOpensInMinutes = extensionOpen ? 0 : Math.ceil(durationMinutes - EXTENSION_WINDOW_MINUTES - elapsedSeconds / 60);
-  const isOvertime = !isDaily && elapsedMinutes > durationMinutes;
+  const isOvertime = !isDaily && !isTheka && elapsedMinutes > durationMinutes;
   const overtimeMinutes = isOvertime ? elapsedMinutes - durationMinutes : 0;
 
   const startDisplay = useMemo(() => {
@@ -160,7 +164,9 @@ const ActiveWorkMonitoringHub = ({
   // Booked time + extra time from extensions, so the slot length is explained, not just a bigger number
   const extraMinutes = isDaily ? 0 : Number(trackingData?.paymentSummary?.extensionsSummary?.totalExtensionMinutes) || 0;
   const bookedMinutes = Math.max(0, durationMinutes - extraMinutes);
-  const slotDescription = isDaily
+  const slotDescription = isTheka
+    ? 'Fixed task price (no time limit)'
+    : isDaily
     ? `Day Schedule (${trackingData?.startTime || '09:00'} - ${trackingData?.endTime || '17:00'})`
     : `${workLength({ minutes: bookedMinutes })}${extraMinutes ? ` + ${workLength({ minutes: extraMinutes })} extra` : ''} (ends ~${endEstimatedDisplay})`;
 
@@ -267,7 +273,7 @@ const ActiveWorkMonitoringHub = ({
                 Schedule & Duration
               </span>
               <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded-md border border-slate-200">
-                {isDaily ? 'Daily Plan' : 'Hourly Slot'}
+                {isTheka ? 'Theka Contract' : isDaily ? 'Daily Plan' : 'Hourly Slot'}
               </span>
             </div>
 
@@ -284,7 +290,7 @@ const ActiveWorkMonitoringHub = ({
           </div>
 
           {/* Progress Bar (Hourly) */}
-          {!isDaily && (
+          {!isDaily && !isTheka && (
             <div className="mt-3 pt-2.5 border-t border-slate-200/70">
               <div className="flex justify-between items-center text-[10px] font-bold mb-1">
                 <span className="text-slate-500">{allStopped ? `Worked ${elapsedMinutes}m of ${durationMinutes}m` : `${elapsedMinutes}m / ${durationMinutes}m elapsed`}</span>
@@ -390,7 +396,7 @@ const ActiveWorkMonitoringHub = ({
       )}
 
       {/* ── Extend Time Action Button: only in the last 10 minutes of the booked time (and after, while work goes on) ── */}
-      {onOpenExtensionModal && (
+      {onOpenExtensionModal && !isTheka && (
         <div className="pt-1">
           <button
             type="button"

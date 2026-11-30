@@ -14,7 +14,7 @@ import WorkerPaymentBill from '../../components/booking/WorkerPaymentBill';
 import BookedRequestView from './components/BookedRequestView';
 import AddOnLinks from './components/AddOnLinks';
 import { requestRef } from '../../../../utils/bookingRef';
-import { toP, toINR, round2, formatINR, computeWorkerGross, computeWorkerReserve, computePlatformFee } from '../../../../utils/workerPayment';
+import { toP, toINR, round2, formatINR, computeWorkerGross, computeWorkerReserve, computePlatformFee, computePlatformFeeForWorkers } from '../../../../utils/workerPayment';
 
 const STATUS_CONFIG = {
   pending:                    { color: 'bg-amber-100 text-amber-700 border-amber-200',    label: 'Waiting for Responses' },
@@ -167,12 +167,15 @@ const FarmerRequestDetail = () => {
       const newIds = allIds.filter(id => !knownTeamOfferIdsRef.current.has(String(id)));
       newIds.forEach(id => knownTeamOfferIdsRef.current.add(String(id)));
 
-      if (allIds.length > 0 && newIds.length > 0) {
-        setSelectedWorkerIds(prev => {
-          const validPrev = prev.filter(id => allIds.includes(id));
-          return [...new Set([...validPrev, ...newIds])].slice(0, cap);
-        });
-      }
+      const live = allIds.map(String);
+      setSelectedWorkerIds(prev => {
+        // a member who left the team (opted out) must not stay selected
+        const validPrev = prev.filter(id => live.includes(String(id)));
+        const next = [...new Set([...validPrev, ...newIds])].slice(0, cap);
+        return next.length === prev.length && next.every((id, i) => id === prev[i]) ? prev : next;
+      });
+    } else {
+      setSelectedWorkerIds(prev => (prev.length ? [] : prev));
     }
   }, [request, isTeamLeaderMode]);
 
@@ -378,7 +381,7 @@ const FarmerRequestDetail = () => {
                   {offers.length >= requiredCount
                     ? `The Team Leader assembled ${offers.length} workers. You can tap on any worker to include or exclude them according to your need and budget:`
                     : offers.length > 0 && request.status === 'awaiting_farmer_confirmation'
-                    ? `${offers.length} of ${requiredCount} workers accepted. You can proceed with the available worker(s):`
+                    ? `${offers.length} of ${requiredCount} workers are on the team. The Team Leader can add a replacement, or you can go ahead with the available worker(s):`
                     : offers.length > 0
                     ? `${offers.length} of ${requiredCount} accepted so far. Waiting for ${requiredCount - offers.length} more team member(s) to confirm...`
                     : `Searching for nearby Team Leaders who can provide a full team of ${requiredCount} workers...`}
@@ -806,12 +809,16 @@ const FarmerRequestDetail = () => {
                 : round2(request.paymentSummary?.workerReserveAmount ?? request.financialSnapshot?.maximumWorkerAmount ?? calculatedReserve);
 
               const platformRate = Number(request.financialSnapshot?.platformChargeRate ?? request.paymentSummary?.platformChargeRate ?? request.platformChargeRate ?? 1);
+              // fee per worker, summed (as charged); older bookings without per-worker rows: equal shares of the reserve
+              const feeOnWorkers = () => (agreedRows
+                ? computePlatformFeeForWorkers(agreedRows.map(r => r.gross), platformRate)
+                : computePlatformFee(reserveAmount, platformRate));
               const platformFee = isLivePreview
-                ? computePlatformFee(reserveAmount, platformRate)
+                ? feeOnWorkers()
                 : round2(
                     request.paymentSummary?.platformFeeAmount
                     ?? request.financialSnapshot?.platformChargeAmount
-                    ?? computePlatformFee(reserveAmount, platformRate)
+                    ?? feeOnWorkers()
                   );
 
               // travel charge is only known once workers are selected (it is fixed per worker at that point)
@@ -894,10 +901,15 @@ const FarmerRequestDetail = () => {
                   {agreedRows ? (
                     <div className="space-y-1.5 text-slate-600">
                       <span className="font-medium block">Worker Payment</span>
+                      {Number(request.contractTotal) > 0 && (
+                        <span className="text-[11px] text-emerald-700 font-bold block">
+                          ₹{formatINR(request.contractTotal)} for the whole task, shared equally by the workers who do it
+                        </span>
+                      )}
                       {agreedRows.map((r) => (
                         <div key={String(r.id)} className="flex justify-between items-center">
                           <span className="text-[11px] text-slate-400 font-mono">
-                            {r.name}: ₹{formatINR(r.rate)}{isTheka ? '/theka (Contract)' : isDaily ? `/day × ${numberOfDays} day${numberOfDays !== 1 ? 's' : ''}` : `/hr × ${cleanDurationHours} hr${cleanDurationHours !== 1 ? 's' : ''}`}
+                            {r.name}: ₹{formatINR(r.rate)}{isTheka ? (Number(request.contractTotal) > 0 ? ' share' : '/theka (Contract)') : isDaily ? `/day × ${numberOfDays} day${numberOfDays !== 1 ? 's' : ''}` : `/hr × ${cleanDurationHours} hr${cleanDurationHours !== 1 ? 's' : ''}`}
                           </span>
                           <span className="font-bold text-slate-900">₹{formatINR(r.gross)}</span>
                         </div>

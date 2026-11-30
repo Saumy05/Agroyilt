@@ -140,7 +140,9 @@ const Notifications = () => {
     const relatedType = (notif.relatedType || '').toLowerCase();
     const relatedId = notif.relatedId || notif.bookingId || notif.itemId;
 
-    if (relatedType === 'equipment' || type.startsWith('equipment_')) {
+    if (relatedType === 'vendoroffer' || type.startsWith('vendor_offer_')) {
+      navigate('/vendor/offers');
+    } else if (relatedType === 'equipment' || type.startsWith('equipment_')) {
       // machine approved / rejected / needs stock: open that machine to read the reason or enter the stock
       navigate(relatedId ? `/vendor/equipment/edit/${relatedId}` : '/vendor/equipment');
     } else if (relatedType === 'booking' || type.includes('booking') || type.includes('job') || type.includes('work')) {

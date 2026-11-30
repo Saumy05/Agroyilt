@@ -329,8 +329,11 @@ exports.getTrackingSnapshot = async (req, res) => {
       // Completion (End) OTP: exposed to the Farmer only after the worker has STOPPED work (WORK_SUBMITTED),
       // so work cannot be closed while it is still running. DAILY uses the current day's log below.
       const isDailyAssignment = (b.bookingType === 'DAILY') || (parentRequest?.bookingType === 'DAILY');
+      // team THEKA: ONE End OTP for the whole team, shown on the Team Leader's row only
+      const teamContract = require('../../services/teamThekaService').isTeamContract(parentRequest);
       const isCompletionOtpEligible = isFarmer &&
         !isDailyAssignment &&
+        (!teamContract || String(b.workerId?._id || b.workerId) === String(parentRequest.teamLeaderId?._id || parentRequest.teamLeaderId)) &&
         b.completionStatus !== 'OTP_VERIFIED' &&
         b.settlementStatus !== 'SETTLED' &&
         canonical === 'WORK_SUBMITTED';
@@ -412,7 +415,7 @@ exports.getTrackingSnapshot = async (req, res) => {
         assignmentId: b._id.toString(),
         bookingId: b.legacyBookingId ? b.legacyBookingId.toString() : b._id.toString(),
         bookingNumber: b.bookingNumber || require('../../utils/bookingRef').requestRef(b.parentRequestId || b._id),
-        bookingType: isDailyBooking ? 'DAILY' : 'HOURLY',
+        bookingType: isDailyBooking ? 'DAILY' : ((b.bookingType || parentRequest?.bookingType) === 'THEKA' ? 'THEKA' : 'HOURLY'),
         workerId: w._id ? w._id.toString() : (v?._id ? v._id.toString() : (b.workerId ? b.workerId.toString() : (b.vendorId ? b.vendorId.toString() : b._id.toString()))),
         workerName: w.name || v?.businessName || v?.name || (b.vendorId ? 'Service Operator' : 'Assigned Worker'),
         workerPhone: (isFarmer || isAdmin) ? (w.phone || v?.phone || '') : null,
@@ -507,6 +510,10 @@ exports.getTrackingSnapshot = async (req, res) => {
         requestId: parentRequest ? parentRequest._id.toString() : (bookings[0]?.workerRequestId?.toString() || id),
         bookingId: bookings[0]?._id?.toString() || id,
         bookingType: parentRequest?.bookingType || (bookings[0]?.bookingType || 'HOURLY'),
+        // team THEKA: one total for the task, one End OTP (given to the Team Leader)
+        contractTotal: parentRequest?.contractTotal ?? null,
+        isTeamContract: require('../../services/teamThekaService').isTeamContract(parentRequest),
+        teamLeaderId: parentRequest?.teamLeaderId ? String(parentRequest.teamLeaderId?._id || parentRequest.teamLeaderId) : null,
         durationMinutes: parentRequest?.durationMinutes || (bookings[0]?.durationMinutes || 60),
         startDate: parentRequest?.startDate || null,
         numberOfDays: parentRequest?.numberOfDays || null,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiUser, FiEdit2, FiMapPin, FiPhone, FiMail, FiBriefcase, FiStar, FiArrowRight, FiSettings, FiChevronRight, FiCreditCard, FiLogOut, FiTrash2, FiClock, FiCheckCircle, FiActivity, FiGift, FiX, FiHelpCircle, FiShield, FiFileText } from 'react-icons/fi';
+import { FiUser, FiEdit2, FiMapPin, FiPhone, FiMail, FiBriefcase, FiStar, FiArrowRight, FiSettings, FiChevronRight, FiCreditCard, FiLogOut, FiTrash2, FiClock, FiCheckCircle, FiActivity, FiGift, FiX, FiHelpCircle, FiShield, FiFileText, FiTag } from 'react-icons/fi';
 import { FaWallet, FaTractor } from 'react-icons/fa';
 import { toastManager } from '../../../../utils/toastManager';
 import { vendorTheme as themeColors } from '../../../../theme';
@@ -37,6 +37,7 @@ const Profile = () => {
   const menuItems = React.useMemo(() => [
     { id: 'bank_details', label: 'Bank Account & Payout Details', icon: FiCreditCard, path: '/vendor/bank-details' },
     { id: 'equipment', label: 'Machinery & Equipment Fleet', icon: FaTractor, path: '/vendor/equipment' },
+    { id: 'offers', label: 'My Offers & Discounts', icon: FiTag, path: '/vendor/offers' },
     ...(referralOn ? [{ id: 'referrals', label: 'Refer & Earn', icon: FiGift, path: '/vendor/referrals' }] : []),
     { id: 5, label: 'My Ratings', icon: FiStar, path: '/vendor/my-ratings' },
     { id: 7, label: 'Manage Address', icon: FiMapPin, path: '/vendor/address-management' },

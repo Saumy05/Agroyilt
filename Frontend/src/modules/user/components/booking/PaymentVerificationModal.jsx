@@ -1,8 +1,11 @@
 ﻿import React, { useEffect, useState } from 'react';
+import { useBrand } from '../../../../context/BrandContext';
+import { discountLabel } from '../../../../utils/discountLabel';
 import { FiCheckCircle, FiShield, FiAlertCircle, FiPackage, FiX, FiInfo } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => {
+  const { appName } = useBrand();
   const [selectedMethod, setSelectedMethod] = useState('online'); // 'online' | 'cash'
 
   // Prevent background scrolling when modal is open
@@ -47,7 +50,9 @@ const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => 
     extraServiceGST += gst;
   });
 
-  const totalServiceBase = originalBase + extraServiceBase;
+  // discount the farmer got (coupon / plan); GST is on the price after it
+  const billDiscount = Number(bill?.discount) || 0;
+  const totalServiceBase = originalBase + extraServiceBase - billDiscount;
 
   // Parts & Custom Items (from Vendor Bill)
   const parts = bill?.parts || [];
@@ -189,6 +194,13 @@ const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => 
                       <span className="font-medium font-mono">₹{((parseFloat(s.price) || 0) * (parseFloat(s.quantity) || 1)).toFixed(2)}</span>
                     </div>
                   ))}
+
+                  {billDiscount > 0 && (
+                    <div className="flex justify-between text-xs text-emerald-700">
+                      <span>{discountLabel({ ...booking, discountFundedBy: bill?.discountFundedBy || booking.discountFundedBy, vendorName: booking.vendorId?.businessName || booking.vendorId?.name }, appName)}</span>
+                      <span className="font-medium font-mono">−₹{billDiscount.toFixed(2)}</span>
+                    </div>
+                  )}
 
                   {/* Service GST */}
                   <div className="flex justify-between text-xs text-slate-500 border-t border-dashed border-slate-100 pt-1 mt-1">

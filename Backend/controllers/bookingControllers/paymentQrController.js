@@ -35,6 +35,22 @@ const qrCallerRelation = (req, { booking, assignment, parentReq }) => {
   return null;
 };
 
+/**
+ * Team THEKA is paid as ONE amount for the whole team: a QR for the leader's own job becomes the team's request-level
+ * QR (same id everywhere: generate, confirm, status); a QR for another member's job is refused.
+ * @returns {{ id: string } | { refuse: string }}
+ */
+const teamQrTarget = async (id) => {
+  if (!/^[0-9a-fA-F]{24}$/.test(String(id))) return { id };
+  const a = await IndWorkerAssignment.findById(id).select('bookingType teamLeaderId parentRequestId workerId').lean();
+  if (!a) return { id };
+  const teamSvc = require('../../services/teamThekaService');
+  const parent = await teamSvc.teamContractOf(a);
+  if (!parent) return { id };
+  if (!teamSvc.isLeaderJob(a, parent)) return { refuse: 'For a team theka the whole team is paid at once through the Team Leader.' };
+  return { id: String(parent._id) };
+};
+
 const { getIO } = require('../../sockets');
 const { createNotification } = require('../notificationControllers/notificationController');
 
@@ -77,6 +93,27 @@ const assignmentQrDue = async (assignment) => {
     .select('paymentMethod paymentStatus financialSnapshot bookingType durationMinutes numberOfDays auditLog workTitle');
   if (!isCashAssignment(assignment, parent)) {
     return { ok: false, status: 409, message: 'This job was paid online, so there is nothing to collect with a UPI QR.' };
+  }
+  // HOURLY pay follows the time actually worked, which is only known once the worker taps Stop Work. Before that the
+  // stored amount is the full booked time, so a QR made then would overcharge the farmer for time not worked.
+  const type = assignment.bookingType || parent?.bookingType;
+  // team THEKA: the shares are final only once the leader taps Stop Work for the team (members who never came are taken off)
+  if (type === 'THEKA' && assignment.completionStatus === 'PENDING' && assignment.workStatus !== 'SUBMITTED'
+      && await require('../../services/teamThekaService').teamContractOf(assignment)) {
+    return { ok: false, status: 409, message: 'The Team Leader taps Stop Work for the team first. Then the team is paid at once.' };
+  }
+  if (type !== 'DAILY' && type !== 'THEKA' && assignment.completionStatus === 'PENDING') {
+    if (assignment.workStatus !== 'SUBMITTED') {
+      return { ok: false, status: 409, message: 'Ask the worker to tap Stop Work first. Hourly pay is billed for the time actually worked.' };
+    }
+    if (assignment.workedMinutes == null) {
+      // the time pricing at Stop Work did not run (it failed): price it now and use the new amounts
+      const { repriceHourlyByTime } = require('../../services/workerSettlementService');
+      const r = await repriceHourlyByTime(assignment._id);
+      if (r.repriced && r.assignment) {
+        for (const f of ['grossAmount', 'commissionAmount', 'netEarning', 'workedMinutes']) assignment[f] = r.assignment[f];
+      }
+    }
   }
   const exts = await IndWorkerExtension.find({ parentRequestId: assignment.parentRequestId, status: 'CONFIRMED' });
   const cash = buildWorkerCashCollection(assignment, parent, exts);
@@ -179,16 +216,18 @@ exports.generateAdminPaymentQr = async (req, res) => {
     if (!id || !/^[0-9a-fA-F]{24}$/.test(String(id))) {
       return res.status(400).json({ success: false, message: 'Valid target ID is required' });
     }
+    const team = await teamQrTarget(id);
+    if (team.refuse) return res.status(409).json({ success: false, message: team.refuse });
 
     // Resolve target: Assignment, Booking, or WorkerBookingRequest
-    let assignment = await IndWorkerAssignment.findById(id).populate('farmerId workerId');
+    let assignment = await IndWorkerAssignment.findById(team.id).populate('farmerId workerId');
     let booking = null;
     let parentReq = null;
 
     if (!assignment) {
-      booking = await Booking.findById(id).populate('userId workerId vendorId');
+      booking = await Booking.findById(team.id).populate('userId workerId vendorId');
       if (!booking) {
-        parentReq = await WorkerBookingRequest.findById(id).populate('farmerId');
+        parentReq = await WorkerBookingRequest.findById(team.id).populate('farmerId');
       }
     }
 
@@ -650,6 +689,9 @@ const runQrSettlement = async ({ assignment = null, booking = null, parentReq = 
         }
       });
       await settlementSvc.finishParent(parentReq._id);
+      // team THEKA: the leader now holds the offline members' shares → record them (receiving OTP)
+      try { await require('../../services/memberPayoutService').recordForTeam(parentReq._id); }
+      catch (e) { console.error('[QR] member payouts failed:', e.message); }
 
       emitSafe(`user_${parentReq.farmerId}`, 'qr_payment_success', {
         requestId: parentReq._id,
@@ -763,12 +805,14 @@ exports.confirmAdminQrPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Target ID is required' });
     }
 
-    let assignment = await IndWorkerAssignment.findById(id);
+    const team = await teamQrTarget(id);
+    if (team.refuse) return res.status(409).json({ success: false, message: team.refuse });
+    let assignment = await IndWorkerAssignment.findById(team.id);
     let booking = null;
     let parentReq = null;
     if (!assignment) {
-      booking = await Booking.findById(id);
-      if (!booking) parentReq = await WorkerBookingRequest.findById(id);
+      booking = await Booking.findById(team.id);
+      if (!booking) parentReq = await WorkerBookingRequest.findById(team.id);
     }
     if (!assignment && !booking && !parentReq) {
       return res.status(404).json({ success: false, message: 'Booking or Assignment not found' });
@@ -811,7 +855,9 @@ exports.confirmAdminQrPayment = async (req, res) => {
  */
 exports.getAdminQrStatus = async (req, res) => {
   try {
-    const { id } = req.params;
+    const team = await teamQrTarget(req.params.id);
+    if (team.refuse) return res.status(409).json({ success: false, message: team.refuse });
+    const { id } = team;
 
     let assignment = await IndWorkerAssignment.findById(id).select('settlementStatus completionStatus paymentMethod isCashBooking qrPayment grossAmount farmerId workerId');
     if (assignment) {
@@ -879,3 +925,7 @@ exports.getAdminQrStatus = async (req, res) => {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
+
+// exposed for tests
+exports._assignmentQrDue = assignmentQrDue;
+exports._settleAssignmentByQr = settleAssignmentByQr;

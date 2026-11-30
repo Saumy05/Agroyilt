@@ -7,8 +7,10 @@ import { rupees, paymentLineLabel } from '../../../../utils/workerPayment';
  * paymentSummary.bill. On cash bookings the totals are the sum of what each worker is told to collect,
  * so the farmer and the workers always see the same amount.
  */
-const WorkerPaymentBill = ({ bill }) => {
+const WorkerPaymentBill = ({ bill, teamLeaderName = null }) => {
   if (!bill || !Array.isArray(bill.lines) || bill.lines.length === 0) return null;
+  // team theka: the farmer hands all the cash to the Team Leader, who pays each member their share
+  const team = bill.isTeamContract ? (bill.teamLeader?.name || teamLeaderName || 'your Team Leader') : null;
   const isCash = bill.paymentMethod === 'cash';
   const unit = bill.bookingType === 'DAILY' ? 'day' : (bill.bookingType === 'THEKA' ? 'theka' : 'hr');
   const allPaid = isCash ? bill.cashDue === 0 && bill.cashPaid > 0 : bill.lines.every(l => l.status === 'paid');
@@ -53,7 +55,9 @@ const WorkerPaymentBill = ({ bill }) => {
                 {allPaid ? 'Paid in cash' : 'Pay in cash when work is done'}
               </span>
               <span className={`text-[10px] font-medium ${allPaid ? 'text-emerald-700' : 'text-amber-700'}`}>
-                Hand this to the worker{bill.workers.length === 1 ? '' : 's'} directly
+                {team
+                  ? `Hand the whole amount to ${team}. They pay each team member their share.`
+                  : `Hand this to the worker${bill.workers.length === 1 ? '' : 's'} directly`}
               </span>
             </div>
             <span className={`text-xl font-black ${allPaid ? 'text-emerald-800' : 'text-amber-700'}`}>
@@ -62,9 +66,10 @@ const WorkerPaymentBill = ({ bill }) => {
           </div>
           {bill.workers.length > 1 && (
             <div className="mt-2 pt-2 border-t border-amber-200/70 space-y-1 text-xs">
+              {team && <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Each person's share (the Team Leader pays it)</p>}
               {bill.workers.map(w => (
                 <div key={String(w.assignmentId)} className="flex justify-between text-slate-700">
-                  <span>{w.status === 'paid' ? 'Paid' : 'Pay'} {w.workerName || 'worker'}</span>
+                  <span>{team ? (w.workerName || 'team member') : `${w.status === 'paid' ? 'Paid' : 'Pay'} ${w.workerName || 'worker'}`}</span>
                   <span className="font-bold flex items-center gap-1">
                     {w.status === 'paid' && <FiCheckCircle className="text-emerald-600" size={12} />}
                     {rupees(w.cashToPay)}

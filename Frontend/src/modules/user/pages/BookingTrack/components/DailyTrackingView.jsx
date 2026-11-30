@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { nowMs, fmtMinutesExact } from '../../../../../utils/serverClock';
 import {
   FiCalendar, FiClock, FiCheck, FiUsers, FiUserX,
@@ -10,6 +10,11 @@ import {
 const BreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinutes = 0, onComplete }) => {
   const [remainingSecs, setRemainingSecs] = useState(0);
 
+  // the end of a break is reported once: ticking on at 00:00 must not call resume again every second
+  const firedFor = useRef(null);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
   useEffect(() => {
     if (!breakStartedAt) return;
     const startMs = new Date(breakStartedAt).getTime();
@@ -20,13 +25,16 @@ const BreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinutes = 0,
       const leftMs = Math.max(0, totalMs - elapsedMs);
       const secs = Math.floor(leftMs / 1000);
       setRemainingSecs(secs);
-      if (secs <= 0 && onComplete) onComplete();
+      if (secs <= 0 && firedFor.current !== breakStartedAt) {
+        firedFor.current = breakStartedAt;
+        if (onCompleteRef.current) onCompleteRef.current();
+      }
     };
 
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [breakStartedAt, breakMaxMinutes, usedMinutes, onComplete]);
+  }, [breakStartedAt, breakMaxMinutes, usedMinutes]);
 
   const mins = String(Math.floor(remainingSecs / 60)).padStart(2, '0');
   const secs = String(remainingSecs % 60).padStart(2, '0');

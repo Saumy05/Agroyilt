@@ -1,0 +1,288 @@
+'use strict';
+
+/**
+ * Worker End-OTP escape valve (HOURLY and THEKA jobs; DAILY has its own per-day End OTP and is not handled here).
+ *
+ * reportEndOtpUnavailable  → the worker stopped work (proof submitted) but the farmer will not give the End OTP:
+ *                            opens an URGENT Dispute for that one job, carrying the proof photos. The farmer can still
+ *                            give the OTP; that closes the report.
+ * resolveWorkerJob         → support decides what share of the agreed pay the worker gets (0–100 %):
+ *                            100 = complete as agreed, 0 = nothing, anything between = a partial settlement.
+ *                            The job's pay is set to that share and settled through the normal settlement, so the
+ *                            farmer's refund of the rest comes from the one booking refund formula (reserve − earned).
+ *
+ * Cash jobs: the cash may or may not have changed hands. If support confirms the worker already holds the cash, the
+ * job is settled now; otherwise only the amount is lowered and the farmer pays it (cash / UPI QR) and gives the OTP.
+ */
+
+const IndWorkerAssignment = require('../models/IndWorkerAssignment');
+const WorkerBookingRequest = require('../models/WorkerBookingRequest');
+const Dispute = require('../models/Dispute');
+const { toP, toINR } = require('../utils/workerBookingMath');
+
+const REASONS = ['FARMER_NOT_ANSWERING', 'FARMER_DISPUTING_WORK', 'FARMER_LEFT_FIELD'];
+const REASON_LABEL = {
+  FARMER_NOT_ANSWERING: 'Farmer not answering the phone',
+  FARMER_DISPUTING_WORK: 'Farmer disputing the work',
+  FARMER_LEFT_FIELD: 'Farmer left the field'
+};
+const OPEN_DISPUTE = { $nin: ['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed'] };
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const isUrl = (v) => typeof v === 'string' && /^https?:\/\//i.test(v) && v.length < 2048;
+const entry = (event, actor, actorId, meta) => ({ at: new Date(), actor, actorId: actorId || null, event, meta: meta || null });
+
+const notifyUser = async (args) => {
+  try {
+    const { createNotification } = require('../controllers/notificationControllers/notificationController');
+    await createNotification(args);
+  } catch (e) { console.warn('[workerEndOtpDispute] notify failed:', e.message); }
+};
+
+const emitAdmin = (payload) => {
+  try {
+    const io = require('../sockets').getIO();
+    if (io) io.to('admin_global').emit('new_dispute', payload);
+  } catch { /* non-fatal */ }
+};
+
+/**
+ * The worker reports that the farmer will not give the End OTP.
+ * @returns {{ assignment, dispute }}
+ */
+const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes = '', photos = [] }) => {
+  if (!REASONS.includes(reason)) throw fail(400, 'Please select why the End OTP is unavailable.');
+  const cleanNotes = String(notes || '').trim().slice(0, 500);
+  const extraPhotos = (Array.isArray(photos) ? photos : []).filter(isUrl).slice(0, 3);
+  const now = new Date();
+
+  // Atomic claim: only this worker's stopped, unpaid HOURLY/THEKA job, and only once at a time.
+  const a = await IndWorkerAssignment.findOneAndUpdate(
+    {
+      _id: assignmentId, workerId, assignmentStatus: 'CONFIRMED', bookingType: { $ne: 'DAILY' },
+      workStatus: 'SUBMITTED', completionStatus: 'PENDING', settlementStatus: { $in: ['PENDING', 'FAILED'] },
+      'endOtpDispute.isActive': { $ne: true }
+    },
+    {
+      $set: { 'endOtpDispute.isActive': true, 'endOtpDispute.reason': reason, 'endOtpDispute.notes': cleanNotes || null, 'endOtpDispute.reportedAt': now },
+      $push: { auditLog: entry('end_otp_unavailable', 'worker', workerId, { reason }) }
+    },
+    { new: true }
+  );
+  if (a) {
+    // team THEKA: the leader speaks for the team (one End OTP); a member cannot report it
+    const teamSvc = require('./teamThekaService');
+    const team = await teamSvc.teamContractOf(a);
+    if (team && !teamSvc.isLeaderJob(a, team)) {
+      await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'endOtpDispute.isActive': false, 'endOtpDispute.reportedAt': null } });
+      throw fail(409, 'Your Team Leader reports this for the whole team.');
+    }
+  }
+  if (!a) {
+    const existing = await IndWorkerAssignment.findById(assignmentId).select('workerId bookingType workStatus completionStatus endOtpDispute').lean();
+    if (!existing || String(existing.workerId) !== String(workerId)) throw fail(404, 'Job not found.');
+    if (existing.bookingType === 'DAILY') throw fail(400, 'For daily jobs, please contact Help & Support.');
+    if (existing.endOtpDispute?.isActive) throw fail(409, 'This has already been reported. Support is on it.');
+    if (existing.completionStatus !== 'PENDING') throw fail(400, 'This job is already completed.');
+    throw fail(400, 'Tap Stop Work and submit your work photo first.');
+  }
+
+  const evidenceUrls = [
+    ...(a.completionProof?.fileUrl ? [{ url: a.completionProof.fileUrl, caption: 'Work proof photo (at Stop Work)' }] : []),
+    ...extraPhotos.map((url, i) => ({ url, caption: `Completed work photo ${i + 1}` }))
+  ];
+
+  let dispute;
+  try {
+    if (!evidenceUrls.length) throw fail(400, 'Please add at least one photo of the completed work.');
+    const evidence = evidenceUrls.map((e) => ({ ...e, uploadedBy: workerId, uploaderModel: 'Worker', uploaderRole: 'WORKER', fileType: 'image', uploadedAt: now }));
+    const kind = a.bookingType === 'THEKA' ? 'Theka (fixed contract)' : 'Hourly';
+    const description = `${REASON_LABEL[reason]}. ${kind} job: the worker stopped work and could not get the End OTP.${cleanNotes ? ` Notes: ${cleanNotes}` : ''}`;
+
+    dispute = await Dispute.findOne({ assignmentId: a._id, raisedBy: workerId, status: OPEN_DISPUTE });
+    if (dispute) {
+      dispute.evidence.push(...evidence);
+      dispute.priority = 'URGENT';
+      dispute.reason = 'OTP Refusal';
+      dispute.internalTags = [...new Set([...(dispute.internalTags || []), 'END_OTP_UNAVAILABLE', reason])];
+      await dispute.save();
+    } else {
+      dispute = await Dispute.create({
+        bookingDomain: 'WORKER_BOOKING',
+        workerRequestId: a.parentRequestId,
+        assignmentId: a._id,
+        raisedBy: workerId,
+        raisedByModel: 'Worker',
+        raisedByRole: 'WORKER',
+        reason: 'OTP Refusal',
+        description,
+        evidence,
+        attachments: evidence.map((e) => e.url),
+        status: 'OPEN',
+        priority: 'URGENT',
+        internalTags: ['END_OTP_UNAVAILABLE', reason, a.bookingType || 'HOURLY']
+      });
+    }
+  } catch (err) {
+    // nothing else changed yet: release the claim so the worker can try again
+    await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'endOtpDispute.isActive': false, 'endOtpDispute.reportedAt': null } });
+    throw err;
+  }
+
+  await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'endOtpDispute.disputeId': dispute._id } });
+
+  const parent = await WorkerBookingRequest.findById(a.parentRequestId).select('farmerId workTitle bookingNumber').lean();
+  emitAdmin({
+    disputeId: dispute._id, bookingDomain: 'WORKER_BOOKING', reason: dispute.reason, priority: 'URGENT',
+    raisedByRole: 'WORKER', bookingRef: parent?.bookingNumber || String(a.parentRequestId), createdAt: dispute.createdAt
+  });
+  if (parent?.farmerId) {
+    await notifyUser({
+      userId: parent.farmerId, type: 'dispute_update', priority: 'high',
+      title: 'Worker could not get the End OTP',
+      message: `The worker says the work${parent.workTitle ? ` (${parent.workTitle})` : ''} is finished but could not get the End OTP. Support will review the photos and call you. If the work is done, you can still share the End OTP.`,
+      relatedId: a.parentRequestId, relatedType: 'WorkerBookingRequest',
+      pushData: { type: 'dispute_update', link: `/user/farmer-worker-request/${a.parentRequestId}/track` }
+    });
+  }
+
+  return { assignment: await IndWorkerAssignment.findById(a._id), dispute };
+};
+
+/** True when support's decision on this dispute is about one HOURLY/THEKA job's pay (handled here). */
+const appliesTo = async (dispute) => {
+  if (!dispute || dispute.bookingDomain !== 'WORKER_BOOKING' || !dispute.assignmentId) return false;
+  const a = await IndWorkerAssignment.findById(dispute.assignmentId).select('bookingType').lean();
+  return !!a && a.bookingType !== 'DAILY';
+};
+
+/**
+ * Support decides the worker's share of the agreed pay for one job.
+ * @param {object} dispute
+ * @param {{ workerPercent: number, cashCollected?: boolean, adminId?: any, adminName?: string }} opts
+ * @returns {{ completed, isCash, workerPercent, originalGross, grossAmount, netEarning, refundedToFarmer, amountToCollect? }}
+ */
+const resolveWorkerJob = async (dispute, { workerPercent, cashCollected = false, adminId = null, adminName = 'Admin' } = {}) => {
+  const pct = Number(workerPercent);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw fail(400, 'Worker share must be between 0 and 100 %.');
+
+  const settlement = require('./workerSettlementService');
+  let a = await IndWorkerAssignment.findById(dispute.assignmentId);
+  if (!a) throw fail(404, 'The job for this dispute was not found.');
+
+  // team THEKA: the decision is for the whole team contract, split equally among those who started
+  const teamSvc = require('./teamThekaService');
+  const team = await teamSvc.teamContractOf(a);
+  if (team) {
+    const r = await teamSvc.resolveTeamContract(team._id, { workerPercent: pct, cashCollected, adminId });
+    const lead = await IndWorkerAssignment.findById(a._id);
+    await notifyRuling({ a: lead, parent: team, pct, amounts: { netEarning: lead.netEarning }, originalGross: r.originalGross, isCash: r.isCash, completed: r.completed, refundedToFarmer: r.refundedToFarmer, amountToCollect: r.grossAmount });
+    return r;
+  }
+  if (a.bookingType === 'DAILY') throw fail(400, 'Daily jobs are not settled through this action.');
+  if (a.assignmentStatus !== 'CONFIRMED' || a.completionStatus !== 'PENDING' || !['PENDING', 'FAILED'].includes(a.settlementStatus)) {
+    throw fail(409, 'This job is already completed or cancelled. Dismiss the dispute if nothing else is needed.');
+  }
+  if (a.visitOtpStatus !== 'VERIFIED') throw fail(400, 'The work never started on this job. Cancel the booking instead.');
+
+  // HOURLY: the agreed pay is the time actually worked (priced at Stop Work); price it now if that did not run
+  if (a.bookingType !== 'THEKA' && a.workStatus === 'SUBMITTED' && a.workedMinutes == null && a.endOtpDispute?.originalGross == null) {
+    await settlement.repriceHourlyByTime(a._id);
+    a = await IndWorkerAssignment.findById(a._id);
+  }
+
+  const parent = await WorkerBookingRequest.findById(a.parentRequestId).select('farmerId workTitle paymentMethod paymentStatus financialSnapshot refundAmount');
+  const isCash = settlement.isCashAssignment(a, parent);
+
+  // always a share of the ORIGINAL agreed pay (a repeated decision must not shrink it again)
+  const originalGross = a.endOtpDispute?.originalGross ?? Number(a.grossAmount) ?? 0;
+  const grossP = Math.round(toP(originalGross) * pct / 100);
+  const commissionP = Math.floor((grossP * (a.commissionRate ?? 10)) / 100);
+  const amounts = { grossAmount: toINR(grossP), commissionAmount: toINR(commissionP), netEarning: toINR(grossP - commissionP) };
+  const now = new Date();
+  const ruling = {
+    'endOtpDispute.isActive': false, 'endOtpDispute.disputeId': dispute._id, 'endOtpDispute.workerPercent': pct,
+    'endOtpDispute.originalGross': originalGross, 'endOtpDispute.resolvedAt': now
+  };
+  const log = entry('dispute_ruling', 'admin', adminId, { disputeId: dispute._id, workerPercent: pct, originalGross, ...amounts, cashCollected: !!cashCollected, by: adminName });
+
+  // Cash job, cash not yet paid: lower what the farmer owes; the normal cash / QR payment and End OTP finish it
+  if (isCash && !cashCollected && grossP > 0) {
+    const updated = await IndWorkerAssignment.findOneAndUpdate(
+      { _id: a._id, assignmentStatus: 'CONFIRMED', completionStatus: 'PENDING', settlementStatus: { $in: ['PENDING', 'FAILED'] } },
+      { $set: { ...amounts, ...ruling }, $push: { auditLog: log } },
+      { new: true }
+    );
+    if (!updated) throw fail(409, 'The job changed while deciding. Please refresh and try again.');
+    const { buildWorkerCashCollection } = require('./workerFinancialService');
+    const IndWorkerExtension = require('../models/IndWorkerExtension');
+    const exts = await IndWorkerExtension.find({ parentRequestId: a.parentRequestId, status: 'CONFIRMED' });
+    const amountToCollect = buildWorkerCashCollection(updated, parent, exts)?.totalToCollect ?? amounts.grossAmount;
+    await notifyRuling({ a: updated, parent, pct, amounts, originalGross, isCash, completed: false, amountToCollect });
+    return { completed: false, isCash, workerPercent: pct, originalGross, ...amounts, refundedToFarmer: 0, amountToCollect };
+  }
+
+  // Otherwise the job is completed now at the decided pay and settled through the normal path
+  const claimed = await IndWorkerAssignment.findOneAndUpdate(
+    { _id: a._id, assignmentStatus: 'CONFIRMED', completionStatus: 'PENDING', settlementStatus: { $in: ['PENDING', 'FAILED'] } },
+    {
+      $set: {
+        ...amounts, ...ruling, completionStatus: 'OTP_VERIFIED', completionOtpVerifiedAt: now, workCompletedAt: now, workStatus: 'SUBMITTED',
+        // cash job where nothing changed hands (0 %): there is no cash to record
+        ...(isCash && !cashCollected ? { cashPlatformFee: 0 } : {})
+      },
+      $push: { auditLog: log }
+    },
+    { new: true }
+  );
+  if (!claimed) throw fail(409, 'The job changed while deciding. Please refresh and try again.');
+
+  const refundBefore = toP(parent?.refundAmount || 0);
+  const r = await settlement.settleAssignment(a._id, { useStoredAmounts: true });
+  if (r.error) console.error('[resolveWorkerJob] settlement failed (retried by the reconciler):', r.error.message);
+  await settlement.finishParent(a.parentRequestId);
+  const after = await WorkerBookingRequest.findById(a.parentRequestId).select('refundAmount').lean();
+  const refundedToFarmer = toINR(Math.max(0, toP(after?.refundAmount || 0) - refundBefore));
+
+  await notifyRuling({ a: claimed, parent, pct, amounts, originalGross, isCash, completed: true, refundedToFarmer });
+  return { completed: true, isCash, workerPercent: pct, originalGross, ...amounts, refundedToFarmer };
+};
+
+const notifyRuling = async ({ a, parent, pct, amounts, originalGross, isCash, completed, amountToCollect, refundedToFarmer }) => {
+  const job = parent?.workTitle ? ` for ${parent.workTitle}` : '';
+  const share = pct === 100 ? 'the full agreed pay' : `${pct}% of the agreed ₹${originalGross}`;
+  await notifyUser({
+    workerId: a.workerId, type: 'dispute_update', priority: 'high',
+    title: 'Support has decided your job',
+    message: completed
+      ? `Support reviewed the job${job}: you get ${share} (₹${amounts.netEarning} after commission).`
+      : `Support reviewed the job${job}: the pay is set to ${share}. Collect ₹${amountToCollect} from the farmer (cash or UPI QR), then take the End OTP.`,
+    relatedId: a._id, relatedType: 'IndWorkerAssignment',
+    data: { assignmentId: a._id, workerPercent: pct }
+  });
+  if (parent?.farmerId) {
+    await notifyUser({
+      userId: parent.farmerId, type: 'dispute_update', priority: 'high',
+      title: 'Support has decided the worker job',
+      message: completed
+        ? `Support reviewed the job${job}: the worker is paid ${share}.${refundedToFarmer > 0 ? ` ₹${refundedToFarmer} was refunded to your wallet.` : (!isCash && pct < 100 ? ' The rest is refunded to your wallet when the booking finishes.' : '')}`
+        : `Support reviewed the job${job}: you now owe ₹${amountToCollect}. Pay the worker (cash or UPI QR) and share the End OTP.`,
+      relatedId: a.parentRequestId, relatedType: 'WorkerBookingRequest',
+      pushData: { type: 'dispute_update', link: `/user/farmer-worker-request/${a.parentRequestId}/track` }
+    });
+  }
+};
+
+/** The farmer gave the End OTP after all: the report is no longer active (support can dismiss the dispute). */
+const closeOnOtp = async (assignmentId) => {
+  const a = await IndWorkerAssignment.findOneAndUpdate(
+    { _id: assignmentId, 'endOtpDispute.isActive': true },
+    { $set: { 'endOtpDispute.isActive': false }, $push: { auditLog: entry('end_otp_given_after_report', 'system', null, null) } },
+    { new: true }
+  );
+  if (a?.endOtpDispute?.disputeId) {
+    await Dispute.updateOne({ _id: a.endOtpDispute.disputeId }, { $addToSet: { internalTags: 'FARMER_GAVE_OTP_LATER' }, $set: { priority: 'LOW' } });
+  }
+};
+
+module.exports = { REASONS, REASON_LABEL, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp };

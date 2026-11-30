@@ -74,8 +74,10 @@ const recoverDuesFromWallet = async ({ workerId, key, referenceId = null }) => {
     throw err;
   }
 
-  // One atomic pipeline: take min(dues, balance) from both, from the SAME document state.
-  const take = { $max: [0, { $min: [{ $ifNull: ['$outstandingDues', 0] }, { $ifNull: ['$wallet.balance', 0] }] }] };
+  // A Team Leader's wallet may hold offline members' pay (team THEKA): dues are never paid from that money.
+  const held = await require('./memberPayoutService').heldForLeader(workerId);
+  // One atomic pipeline: take min(dues, balance − held) from both, from the SAME document state.
+  const take = { $max: [0, { $min: [{ $ifNull: ['$outstandingDues', 0] }, { $subtract: [{ $ifNull: ['$wallet.balance', 0] }, held] }] }] };
   const before = await Worker.findOneAndUpdate({ _id: workerId }, [
     { $set: { _take: take } },
     {
@@ -86,7 +88,7 @@ const recoverDuesFromWallet = async ({ workerId, key, referenceId = null }) => {
     },
     { $unset: '_take' }
   ], { new: false });
-  const recovered = round2(Math.max(0, Math.min(Number(before?.outstandingDues) || 0, Number(before?.wallet?.balance) || 0)));
+  const recovered = round2(Math.max(0, Math.min(Number(before?.outstandingDues) || 0, (Number(before?.wallet?.balance) || 0) - held)));
 
   if (recovered > 0) {
     await Wallet.updateOne({ _id: wallet._id }, [{ $set: { balance: { $round: [{ $max: [0, { $subtract: [{ $ifNull: ['$balance', 0] }, recovered] }] }, 2] } } }]);

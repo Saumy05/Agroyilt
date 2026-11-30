@@ -27,7 +27,7 @@ const assignmentJobStatus = (a) => {
 };
 
 /** Lifecycle fields copied onto a worker job payload so the UI can render the stepper. */
-const assignmentLifecycleFields = (a) => ({
+const assignmentLifecycleFields = (a, parent = null) => ({
   status: assignmentJobStatus(a),
   assignmentId: a._id,
   assignmentStatus: a.assignmentStatus,
@@ -41,7 +41,13 @@ const assignmentLifecycleFields = (a) => ({
   workStartedAt: a.workStartedAt,
   workSubmittedAt: a.workSubmittedAt,
   workedMinutes: a.workedMinutes ?? null,
-  completedAt: a.workCompletedAt || a.completionOtpVerifiedAt || null
+  completedAt: a.workCompletedAt || a.completionOtpVerifiedAt || null,
+  // "farmer will not give the End OTP" report: open, or support's decided share of the pay
+  endOtpDispute: a.endOtpDispute ? { isActive: !!a.endOtpDispute.isActive, reportedAt: a.endOtpDispute.reportedAt || null, workerPercent: a.endOtpDispute.workerPercent ?? null } : null,
+  // team THEKA: one total for the task; only the leader stops the work and enters the one End OTP
+  teamContract: parent && require('../../services/teamThekaService').isTeamContract(parent)
+    ? { total: parent.contractTotal, isLeader: String(a.workerId) === String(parent.teamLeaderId?._id || parent.teamLeaderId) }
+    : null
 });
 
 const getAssignedJobs = async (req, res) => {
@@ -138,7 +144,7 @@ const getAssignedJobs = async (req, res) => {
       .populate('farmerId', 'name phone email')
       .populate({
         path: 'parentRequestId',
-        select: 'workTitle workCategory workDescription scheduledDate startTime endTime location rateUnit minRate maxRate bookingType startDate endDate numberOfDays'
+        select: 'workTitle workCategory workDescription scheduledDate startTime endTime location rateUnit minRate maxRate bookingType startDate endDate numberOfDays contractTotal bookingMode requestType teamLeaderId'
       })
       .sort({ createdAt: -1 })
       .limit(parseInt(limit));
@@ -179,7 +185,7 @@ const getAssignedJobs = async (req, res) => {
         userId: a.farmerId,
         serviceName: parent.workTitle || parent.workCategory || 'Farm Work',
         serviceCategory: parent.workCategory || 'Worker',
-        ...assignmentLifecycleFields(a),
+        ...assignmentLifecycleFields(a, parent),
         scheduledDate: parent.scheduledDate || a.createdAt,
         scheduledTime: parent.startTime || '',
         address: parent.location || {},
@@ -289,7 +295,7 @@ const getJobById = async (req, res) => {
           } : null,
           scheduledDate: parent?.startDate || parent?.scheduledDate,
           scheduledTime: parent?.startTime,
-          ...assignmentLifecycleFields(assignDoc),
+          ...assignmentLifecycleFields(assignDoc, parent),
           paymentMethod: assignDoc.paymentMethod || (assignDoc.isCashBooking ? 'cash' : 'online'),
           bookingType: assignDoc.bookingType || parent?.bookingType || 'HOURLY',
           bookedDays: assignDoc.bookedDays || parent?.numberOfDays || 1,

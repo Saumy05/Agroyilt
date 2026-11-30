@@ -16,6 +16,7 @@ router.get('/farmer-requests/pending',         authenticate, isWorker, fwr.getWo
 router.get('/farmer-requests/member-invites',  authenticate, isWorker, fwr.getMemberInvites);
 router.patch('/farmer-request/:id/respond',    authenticate, isWorker, fwr.workerRespondToFarmerRequest);
 router.patch('/farmer-request/:id/member-respond', authenticate, isWorker, fwr.memberRespondToRequest);
+router.patch('/farmer-request/:id/crew-add',       authenticate, isWorker, fwr.addCrewMember);
 
 // ── Team Leader group booking routes ──────────────────────────────────────
 router.get('/group-requests',                         authenticate, isWorker, gb.getLeaderGroupRequests);

@@ -39,6 +39,7 @@ const MyRatings = lazy(() => import('../pages/MyRatings'));
 const AboutGroo = lazy(() => import('../pages/AboutHomster'));
 const BillingPage = lazy(() => import('../pages/BillingPage'));
 const Maintenance = lazy(() => import('../pages/Maintenance'));
+const VendorOffers = lazy(() => import('../pages/Offers'));
 const VendorReferrals = lazy(() => import('../pages/Referrals'));
 const Compliance = lazy(() => import('../pages/Compliance'));
 const Analytics = lazy(() => import('../pages/Analytics'));
@@ -144,6 +145,7 @@ const VendorRoutes = () => {
                 <Route path="/my-ratings" element={<ProtectedRoute userType="vendor"><MyRatings /></ProtectedRoute>} />
                 <Route path="/about-groo" element={<ProtectedRoute userType="vendor"><AboutGroo /></ProtectedRoute>} />
                 <Route path="/maintenance" element={<ProtectedRoute userType="vendor"><Maintenance /></ProtectedRoute>} />
+                <Route path="/offers" element={<ProtectedRoute userType="vendor"><VendorOffers /></ProtectedRoute>} />
                 <Route path="/referrals" element={<ProtectedRoute userType="vendor"><VendorReferrals /></ProtectedRoute>} />
                 <Route path="/compliance" element={<ProtectedRoute userType="vendor"><Compliance /></ProtectedRoute>} />
                 <Route path="/analytics" element={<ProtectedRoute userType="vendor"><Analytics /></ProtectedRoute>} />

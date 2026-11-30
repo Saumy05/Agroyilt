@@ -1197,6 +1197,26 @@ exports.createFarmerRequest = async (req, res) => {
     const isDaily = !isTheka && (rawBookingType === 'DAILY' || (req.body.startDate && req.body.numberOfDays && !req.body.scheduledDate));
     const bookingType = isTheka ? 'THEKA' : (isDaily ? 'DAILY' : 'HOURLY');
 
+    // THEKA priced as ONE total for the whole task: each worker's figure is an equal share of it (shown to workers,
+    // and what the per-worker checks below see). The exact split is made when the farmer confirms the workers.
+    let contractTotal = null;
+    if (isTheka && req.body.contractTotal !== undefined && req.body.contractTotal !== null && req.body.contractTotal !== '') {
+      contractTotal = Math.round(Number(req.body.contractTotal) * 100) / 100;
+      const crew = parseInt(req.body.requiredWorkers, 10);
+      if (!Number.isFinite(contractTotal) || contractTotal <= 0) {
+        return res.status(400).json({ success: false, message: 'Enter the total price for the whole task.' });
+      }
+      if (contractTotal > 2000000) {
+        return res.status(400).json({ success: false, message: 'The total price cannot exceed ₹20,00,000.' });
+      }
+      if (Number.isInteger(crew) && crew > 0) {
+        const share = Math.floor((contractTotal * 100) / crew) / 100;
+        if (!(share > 0)) return res.status(400).json({ success: false, message: 'The total price is too small for this many workers.' });
+        req.body.minRate = share;
+        req.body.maxRate = share;
+      }
+    }
+
     const {
       workCategory, workTitle, workDescription,
       requiredSkills, additionalInstructions,
@@ -1402,6 +1422,7 @@ exports.createFarmerRequest = async (req, res) => {
 
       Object.assign(requestDoc, {
         rateUnit:          'theka',
+        contractTotal,
         durationMinutes:   480,
         scheduledDate:     scheduledDateObj,
         startTime:         sTime,
@@ -2616,16 +2637,23 @@ exports.getWorkerPendingFarmerRequests = async (req, res) => {
 exports.getMemberInvites = async (req, res) => {
   try {
     const workerId = req.user._id;
+    // includeCrew=1 (Group Bookings page): also the jobs the leader already put this member on, while the farmer
+    // has not paid, so the member can opt out. The pop-up alert never asks for these.
+    const includeCrew = String(req.query.includeCrew || '') === '1';
 
     // 1. Check WorkerBookingRequest (Farmer broadcast routed to Team Leader)
     const bookingRequests = await WorkerBookingRequest.find({
-      'memberInvitations': {
-        $elemMatch: {
-          workerId: workerId,
-          status: { $in: ['member_pending', 'pending'] }
-        }
-      },
-      status: { $nin: ['cancelled', 'expired', 'completed', 'rejected'] },
+      $or: [
+        {
+          'memberInvitations': { $elemMatch: { workerId: workerId, status: { $in: ['member_pending', 'pending'] } } },
+          status: { $nin: ['cancelled', 'expired', 'completed', 'rejected'] }
+        },
+        ...(includeCrew ? [{
+          'memberInvitations': { $elemMatch: { workerId: workerId, status: 'member_accepted' } },
+          status: { $in: OPEN_FOR_CREW },
+          paymentStatus: { $nin: ['processing', 'success'] }
+        }] : [])
+      ],
       expiresAt: { $gt: new Date() }
     })
       .populate('teamLeaderId', 'name phone profilePicture profilePhoto rating')
@@ -2662,16 +2690,19 @@ exports.getMemberInvites = async (req, res) => {
       }
 
       const invite = (br.memberInvitations || []).find(
-        m => m.workerId?.toString() === workerId.toString() && (m.status === 'member_pending' || m.status === 'pending')
+        m => m.workerId?.toString() === workerId.toString() &&
+          (m.status === 'member_pending' || m.status === 'pending' || (includeCrew && m.status === 'member_accepted'))
       );
       if (!invite) continue;
+      const onCrew = invite.status === 'member_accepted';
 
       normalizedInvites.push({
         requestId:       br._id.toString(),
         offerId:         invite._id ? invite._id.toString() : `${br._id}_${workerId}`,
         requestType:     'TEAM_MEMBER_INVITATION',
         isTeamInvite:    true,
-        status:          'member_pending',
+        status:          onCrew ? 'member_accepted' : 'member_pending',
+        alreadyOnCrew:   onCrew,
         source:          'WorkerBookingRequest',
         teamLeader: {
           id:     br.teamLeaderId?._id?.toString() || '',
@@ -2693,7 +2724,7 @@ exports.getMemberInvites = async (req, res) => {
           date:         br.bookingType === 'DAILY' ? br.startDate : br.scheduledDate,
           startTime:    br.startTime || '',
           endTime:      br.endTime || '',
-          duration:     br.bookingType === 'DAILY' ? `${br.numberOfDays || 1} day(s)` : `${br.durationMinutes || 60} mins`,
+          duration:     br.bookingType === 'DAILY' ? `${br.numberOfDays || 1} day(s)` : (br.bookingType === 'THEKA' ? 'Fixed task (no time limit)' : `${br.durationMinutes || 60} mins`),
           location:     typeof br.location === 'object' && br.location !== null
                           ? [br.location.addressLine1, br.location.city, br.location.state].filter(Boolean).join(', ') || 'Farmer Location'
                           : (br.location || 'Location Provided'),
@@ -2703,7 +2734,8 @@ exports.getMemberInvites = async (req, res) => {
           requiredWorkers: br.requiredWorkers || 1
         },
         offeredRate:  invite.offeredRate || br.farmerOfferedRate || br.minRate || 0,
-        rateUnit:     invite.rateUnit || br.rateUnit || (br.bookingType === 'DAILY' ? 'daily' : 'hourly'),
+        // a THEKA booking is always a fixed contract price (invites made before this fix were stored as 'hourly')
+        rateUnit:     br.bookingType === 'THEKA' ? 'theka' : (invite.rateUnit || br.rateUnit || (br.bookingType === 'DAILY' ? 'daily' : 'hourly')),
         distanceKm:   computeWorkerDistanceKm(workerLocDoc?.location, br.location),
         createdAt:    invite.invitedAt || br.createdAt
       });
@@ -2770,6 +2802,246 @@ exports.getMemberInvites = async (req, res) => {
   } catch (err) {
     console.error('[getMemberInvites]', err);
     return res.status(500).json({ success: false, message: 'Failed to fetch member invitations.' });
+  }
+};
+
+const OPEN_FOR_CREW = ['pending', 'matching', 'awaiting_farmer_confirmation'];
+
+/** Leader + members still on the crew (the leader is counted only while the request is claimed). */
+const crewCount = (r) => (r.teamLeaderId ? 1 : 0) + (r.memberInvitations || []).filter(m => m.status === 'member_accepted').length;
+
+/**
+ * A member the Team Leader put on the crew says they can't make it. Allowed only while the farmer has not paid.
+ * The member leaves the crew and the farmer's options; if the farmer had already selected them, that selection is
+ * cleared (the price was built with them) and the farmer picks again. The request stays with this leader, who can
+ * add a replacement (addCrewMember); it never falls back to independent workers because of an opt-out.
+ */
+async function optOutOfCrew({ res, bookingReq, workerId, workerDoc }) {
+  const wOid = new mongoose.Types.ObjectId(String(workerId));
+  const now = new Date();
+  const out = await WorkerBookingRequest.findOneAndUpdate(
+    {
+      _id: bookingReq._id,
+      status: { $in: OPEN_FOR_CREW },
+      paymentStatus: { $nin: ['processing', 'success'] },
+      memberInvitations: { $elemMatch: { workerId: wOid, status: 'member_accepted' } }
+    },
+    {
+      $set: {
+        'memberInvitations.$[m].status': 'member_rejected',
+        'memberInvitations.$[m].respondedAt': now,
+        'memberInvitations.$[m].optedOut': true,
+        'workerOffers.$[o].status': 'rejected'
+      }
+    },
+    { new: true, arrayFilters: [{ 'm.workerId': wOid, 'm.status': 'member_accepted' }, { 'o.workerId': wOid }] }
+  );
+  if (!out) {
+    return res.status(409).json({ success: false, message: 'The farmer has already paid for this job. Please talk to your Team Leader.' });
+  }
+
+  const wasSelected = (out.selectedWorkerIds || []).map(String).includes(String(workerId));
+  const finalDoc = await WorkerBookingRequest.findOneAndUpdate(
+    { _id: out._id, paymentStatus: { $nin: ['processing', 'success'] } },
+    {
+      $set: {
+        acceptedWorkersCount: crewCount(out),
+        // the farmer's price included this member: clear it so they choose again (an order made for it is detached)
+        ...(wasSelected ? { selectedWorkerIds: [], razorpayOrderId: null, 'workerOffers.$[sel].status': 'accepted' } : {})
+      },
+      ...(wasSelected ? { $unset: { financialSnapshot: '' } } : {})
+    },
+    { new: true, ...(wasSelected ? { arrayFilters: [{ 'sel.status': 'selected' }] } : {}) }
+  ) || out;
+
+  const leaderId = finalDoc.teamLeaderId ? String(finalDoc.teamLeaderId) : null;
+  const farmerId = finalDoc.farmerId ? String(finalDoc.farmerId) : null;
+  const name = workerDoc?.name || 'A team member';
+  const title = finalDoc.workTitle || 'Farm Work';
+  const crew = crewCount(finalDoc);
+
+  if (leaderId) {
+    await notify({
+      recipientType: 'worker', recipientId: leaderId, type: 'team_member_opted_out',
+      title: `${name} can't make it`,
+      message: `${name} opted out of "${title}". The crew is ${crew}/${finalDoc.requiredWorkers}. Add a replacement from Group Bookings before the farmer pays.`,
+      relatedId: finalDoc._id, relatedType: 'WorkerBookingRequest',
+      data: { requestId: finalDoc._id, memberId: String(workerId), link: '/worker/group-requests', isFarmerBroadcast: false }
+    });
+    for (const room of [`worker_${leaderId}`, `worker:${leaderId}`]) {
+      emitSafe(room, 'team_member_response', { requestId: finalDoc._id, memberId: String(workerId), memberName: name, status: 'opted_out', respondedAt: now });
+      emitSafe(room, 'workerJobsUpdated', {});
+    }
+  }
+  if (farmerId) {
+    await notify({
+      recipientType: 'user', recipientId: farmerId, type: 'team_member_opted_out',
+      title: `${name} can't make it`,
+      message: wasSelected
+        ? `${name} left the team for "${title}". Please choose your workers again. The Team Leader can add a replacement.`
+        : `${name} left the team for "${title}". The Team Leader can add a replacement, or you can go ahead with ${crew} worker(s).`,
+      relatedId: finalDoc._id, relatedType: 'WorkerBookingRequest',
+      data: { requestId: finalDoc._id, link: `/user/farmer-worker-request/${finalDoc._id}`, isFarmerBroadcast: false }
+    });
+    for (const room of [`user_${farmerId}`, `user:${farmerId}`]) {
+      emitSafe(room, 'team_member_status_updated', { requestId: finalDoc._id, member: { _id: String(workerId), name }, status: 'opted_out', message: `${name} can't make it.` });
+      emitSafe(room, 'userBookingsUpdated', {});
+    }
+  }
+  emitSafe(`worker_${workerId}`, 'workerJobsUpdated', {});
+
+  return res.json({ success: true, message: 'You have left this job. Your Team Leader has been told.', data: { crew, requiredWorkers: finalDoc.requiredWorkers } });
+}
+
+/**
+ * PATCH /api/workers/farmer-request/:id/crew-add   body: { memberId }
+ * The Team Leader adds a member to a crew that is short (someone opted out), until the farmer pays.
+ * Like the leader's first pick, the member is on the crew straight away and can opt out.
+ */
+exports.addCrewMember = async (req, res) => {
+  try {
+    const leaderId = String(req.user._id);
+    const memberId = String(req.body?.memberId || '');
+    if (!OID(memberId) || memberId === leaderId) {
+      return res.status(400).json({ success: false, message: 'Pick a member of your team.' });
+    }
+
+    const request = await WorkerBookingRequest.findOne({ _id: req.params.id, teamLeaderId: leaderId, bookingMode: 'TEAM_LEADER' });
+    if (!request) return res.status(404).json({ success: false, message: 'Job not found.' });
+    if (!OPEN_FOR_CREW.includes(request.status) || ['processing', 'success'].includes(request.paymentStatus)) {
+      return res.status(409).json({ success: false, message: 'The farmer has already paid or closed this job. The crew can no longer change.' });
+    }
+    if (isBookingExpired(request).isExpired) {
+      return res.status(410).json({ success: false, message: 'This job has expired.' });
+    }
+    const crewNow = crewCount(request);
+    if (crewNow >= (request.requiredWorkers || 1)) {
+      return res.status(409).json({ success: false, message: 'Your crew is already full for this job.' });
+    }
+    const existing = (request.memberInvitations || []).find(m => String(m.workerId) === memberId);
+    if (existing?.status === 'member_accepted') {
+      return res.status(409).json({ success: false, message: 'This member is already on the crew.' });
+    }
+    if (existing?.optedOut) {
+      return res.status(409).json({ success: false, message: 'This member said they can\'t make it. Pick someone else.' });
+    }
+
+    const [leader, member] = await Promise.all([
+      Worker.findById(leaderId).select('name phone rating teamId'),
+      Worker.findById(memberId).select('name phone teamId status isOfflineMember isActive isRestricted isDeleted approvalStatus skills serviceCategories location')
+    ]);
+    if (!leader?.teamId || !member || String(member.teamId) !== String(leader.teamId)) {
+      return res.status(403).json({ success: false, message: 'This worker is not in your team.' });
+    }
+    if (member.isActive === false || member.isRestricted === true || member.isDeleted === true || ['rejected', 'suspended'].includes(member.approvalStatus)) {
+      return res.status(409).json({ success: false, message: `${member.name} can't take jobs right now.` });
+    }
+    if (!member.isOfflineMember && !ONLINE_STATUSES.includes(String(member.status || '').toUpperCase())) {
+      return res.status(409).json({ success: false, message: `${member.name} is not online.` });
+    }
+    if (!isWorkerSkillMatch(member.skills, request.requiredSkills, member.serviceCategories)) {
+      return res.status(409).json({ success: false, message: `${member.name}'s skills don't match this job.` });
+    }
+    const busy = request.bookingType === 'DAILY'
+      ? await hasDailyConflict(memberId, request.startDate, request.endDate, request._id)
+      : await hasTimeConflict(memberId, request.scheduledDate, request.startTime, request.endTime, request._id);
+    if (busy) return res.status(409).json({ success: false, message: `${member.name} has another job at this time.` });
+
+    // the member works at the rate the leader quoted for the crew
+    const leaderOffer = (request.workerOffers || []).find(o => String(o.workerId) === leaderId);
+    const offeredRate = Number(leaderOffer?.offeredRate) || Number(request.maxRate || request.farmerOfferedRate || request.minRate || 0);
+    const rateUnit = request.bookingType === 'THEKA' ? 'theka' : (request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : 'hourly'));
+    const now = new Date();
+    const mOid = new mongoose.Types.ObjectId(memberId);
+
+    // optimistic: only if nobody changed the crew size meanwhile, and still unpaid
+    const guard = {
+      _id: request._id, teamLeaderId: request.teamLeaderId,
+      status: { $in: OPEN_FOR_CREW }, paymentStatus: { $nin: ['processing', 'success'] },
+      acceptedWorkersCount: request.acceptedWorkersCount ?? null,
+      memberInvitations: { $not: { $elemMatch: { workerId: mOid, status: 'member_accepted' } } }
+    };
+    const fill = crewNow + 1 >= (request.requiredWorkers || 1);
+    const setCommon = { acceptedWorkersCount: crewNow + 1, ...(fill ? { status: 'awaiting_farmer_confirmation', teamLeaderFallbackAt: null } : {}) };
+    const added = existing
+      ? await WorkerBookingRequest.findOneAndUpdate(guard, {
+          $set: { ...setCommon, 'memberInvitations.$[m].status': 'member_accepted', 'memberInvitations.$[m].respondedAt': now, 'memberInvitations.$[m].offeredRate': offeredRate, 'memberInvitations.$[m].rateUnit': rateUnit }
+        }, { new: true, arrayFilters: [{ 'm.workerId': mOid }] })
+      : await WorkerBookingRequest.findOneAndUpdate(guard, {
+          $set: setCommon,
+          $push: { memberInvitations: { workerId: mOid, leaderId: request.teamLeaderId, offeredRate, rateUnit, status: 'member_accepted', invitedAt: now, respondedAt: now } }
+        }, { new: true });
+    if (!added) {
+      return res.status(409).json({ success: false, message: 'The job changed while adding. Please refresh and try again.' });
+    }
+
+    // the farmer's options: one accepted offer per worker
+    const upd = await WorkerBookingRequest.updateOne(
+      { _id: request._id, 'workerOffers.workerId': mOid },
+      { $set: { 'workerOffers.$.status': 'accepted', 'workerOffers.$.offeredRate': offeredRate, 'workerOffers.$.submittedAt': now } }
+    );
+    if (upd.matchedCount === 0) {
+      await WorkerBookingRequest.updateOne(
+        { _id: request._id, 'workerOffers.workerId': { $ne: mOid } },
+        { $push: { workerOffers: { workerId: mOid, offeredRate, status: 'accepted', submittedAt: now } } }
+      );
+    }
+
+    const title = request.workTitle || 'Farm Work';
+    if (!member.isOfflineMember) {
+      const alert = {
+        requestId: String(request._id), offerId: `${request._id}_${memberId}`,
+        requestType: 'TEAM_MEMBER_INVITATION', isTeamInvite: true, status: 'member_accepted', alreadyOnCrew: true,
+        source: 'WorkerBookingRequest',
+        teamLeader: { id: leaderId, name: leader.name || 'Team Leader', phone: leader.phone || '', rating: leader.rating || 0 },
+        job: {
+          title, category: request.workCategory || '', description: request.workDescription || '', skills: request.requiredSkills || [],
+          date: request.bookingType === 'DAILY' ? request.startDate : request.scheduledDate,
+          startTime: request.startTime || '', endTime: request.endTime || '',
+          bookingType: request.bookingType || 'HOURLY', numberOfDays: request.numberOfDays || null, startDate: request.startDate || null,
+          requiredWorkers: request.requiredWorkers || 1,
+          location: typeof request.location === 'object' && request.location !== null
+            ? [request.location.addressLine1, request.location.city, request.location.state].filter(Boolean).join(', ') || 'Farmer Location'
+            : (request.location || 'Location Provided')
+        },
+        offeredRate, rateUnit, distanceKm: computeWorkerDistanceKm(member.location, request.location)
+      };
+      emitSafe(`worker_${memberId}`, 'team_member_invitation', alert);
+      emitSafe(`worker_${memberId}`, 'workerJobsUpdated', {});
+      sendNotificationToWorker(memberId, {
+        title: '👥 Added to a team job',
+        body: `${leader.name || 'Your Team Leader'} added you to ${title}. Can't make it? Tap to opt out.`,
+        channelId: 'booking_alerts', sound: 'booking_alert', priority: 'high',
+        data: {
+          type: 'team_member_invitation', notificationType: 'team_member_invitation',
+          requestId: String(request._id), bookingId: String(request._id), workTitle: String(title),
+          leaderName: String(leader.name || 'Team Leader'), alreadyOnCrew: 'true', link: '/worker/group-requests',
+          channelId: 'booking_alerts', sound: 'booking_alert', isUrgentBooking: 'true'
+        }
+      }).catch(e => console.warn('[FCM] crew-add notification failed:', e.message));
+      Notification.create({
+        workerId: memberId, type: 'team_member_invitation', title: '👥 Added to a team job',
+        message: `${leader.name || 'Your Team Leader'} added you to ${title}. If you can't make it, opt out from Group Bookings before the farmer pays.`,
+        relatedId: request._id, relatedType: 'WorkerBookingRequest', data: { requestId: request._id }
+      }).catch(() => {});
+    }
+
+    const farmerId = request.farmerId ? String(request.farmerId) : null;
+    if (farmerId) {
+      for (const room of [`user_${farmerId}`, `user:${farmerId}`]) {
+        emitSafe(room, 'team_member_status_updated', {
+          requestId: request._id,
+          member: { _id: memberId, name: member.name, phone: member.phone, skills: member.skills || [] },
+          status: 'accepted', message: `${member.name} joined the team.`
+        });
+        emitSafe(room, 'userBookingsUpdated', {});
+      }
+    }
+
+    return res.json({ success: true, message: `${member.name} added to the crew.`, data: { crew: crewNow + 1, requiredWorkers: request.requiredWorkers } });
+  } catch (err) {
+    console.error('[addCrewMember]', err);
+    return res.status(500).json({ success: false, message: 'Failed to add the member.' });
   }
 };
 
@@ -2850,7 +3122,8 @@ exports.memberRespondToRequest = async (req, res) => {
         return res.json({ success: true, message: 'You have already accepted this invitation.', data: bookingReq });
       }
       if (invite.status === 'member_accepted' && action === 'reject') {
-        return res.status(409).json({ success: false, message: 'You have already accepted this invitation.' });
+        // The leader put this member on the crew; they can still opt out until the farmer pays.
+        return optOutOfCrew({ res, bookingReq, workerId, workerDoc });
       }
       if (invite.status === 'member_rejected') {
         if (action === 'reject') {
@@ -3193,6 +3466,7 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
     let offersToAdd = [];
     let invitationsToCreate = [];
     let eligibleMembers = [];
+    const skippedMembers = [];
     let acceptingWorker = null;
     let offeredRate = 0;
 
@@ -3200,7 +3474,8 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
         offeredRate = Number(req.body.offeredRate);
         const maxBudget = Number(request.maxRate || request.farmerOfferedRate || request.minRate || 0);
 
-        if (req.body.offeredRate === undefined || req.body.offeredRate === null || req.body.offeredRate === '') {
+        if (req.body.offeredRate === undefined || req.body.offeredRate === null || req.body.offeredRate === '' || workerBookingMath.isContractTheka(request)) {
+            // a THEKA total is split equally: a worker accepts their share, there is no rate of their own to offer
             offeredRate = maxBudget;
         }
         if (!Number.isFinite(offeredRate) || offeredRate <= 0) {
@@ -3244,10 +3519,21 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
                 });
             }
             // Atomic claim: exactly one leader can win the group booking, however many accept at once.
-            const claim = await WorkerBookingRequest.updateOne(
-                { _id: request._id, status: { $in: RESPONDABLE }, $or: [{ teamLeaderId: null }, { teamLeaderId: workerId }] },
-                { $set: { teamLeaderId: workerId } }
+            // A NEW claim restarts the fallback timer: the leader's members get the full priority window from now to
+            // answer (the old timer ran from the dispatch and could wipe an accepted leader while members were still
+            // answering). The job is taken, so there is no outer wave of leaders any more.
+            const membersWindowMs = Math.max(1, Number(request.routingSnapshot?.teamLeaderPriorityMinutes) || 3) * 60 * 1000;
+            let claim = await WorkerBookingRequest.updateOne(
+                { _id: request._id, status: { $in: RESPONDABLE }, teamLeaderId: null },
+                { $set: { teamLeaderId: workerId, teamLeaderFallbackAt: new Date(Date.now() + membersWindowMs), teamLeaderWave2At: null } }
             );
+            if (claim.matchedCount === 0) {
+                // the same leader answering again keeps the timer it already has
+                claim = await WorkerBookingRequest.updateOne(
+                    { _id: request._id, status: { $in: RESPONDABLE }, teamLeaderId: workerId },
+                    { $set: { teamLeaderId: workerId } }
+                );
+            }
             if (claim.matchedCount === 0) {
                 return res.status(409).json({
                     success: false,
@@ -3267,13 +3553,21 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
 
             updateObj['$set']['teamLeaderId'] = workerId;
 
-            // Process selected memberIds from frontend
+            // The leader picks exactly which members work this job. Picking them IS their acceptance: the leader
+            // answers for the crew (members can still opt out until the farmer pays, see memberRespondToRequest).
+            const neededMembersCount = Math.max(0, (request.requiredWorkers || 1) - 1);
             let memberIdsToProcess = [];
-            if (Array.isArray(req.body.memberIds) && req.body.memberIds.length > 0) {
-                memberIdsToProcess = req.body.memberIds;
+            const leaderPicked = Array.isArray(req.body.memberIds) && req.body.memberIds.length > 0;
+            if (leaderPicked) {
+                memberIdsToProcess = [...new Set(req.body.memberIds.map(String))].filter(id => id !== String(workerId));
+                if (!memberIdsToProcess.every(OID)) {
+                    return res.status(400).json({ success: false, message: 'Invalid team member selection.' });
+                }
+                if (memberIdsToProcess.length > neededMembersCount) {
+                    return res.status(400).json({ success: false, message: `Select only ${neededMembersCount} team member(s) for this ${request.requiredWorkers}-worker job.` });
+                }
             } else {
-                // Fallback: Find all active team members so online/skill/conflict filter picks the right ones
-                const neededMembersCount = Math.max(0, (request.requiredWorkers || 1) - 1);
+                // No pick sent (older app): take the first available members, up to the number needed
                 if (neededMembersCount > 0) {
                     const fallbackMembers = await Worker.find({
                         teamId: acceptingWorker.teamId,
@@ -3295,11 +3589,20 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
                     isDeleted: { $ne: true }
                 });
 
+                // keep the leader's order (Worker.find does not)
+                const order = new Map(memberIdsToProcess.map((id, i) => [String(id), i]));
+                candidates.sort((a, b) => (order.get(String(a._id)) ?? 0) - (order.get(String(b._id)) ?? 0));
+                if (leaderPicked && candidates.length < memberIdsToProcess.length) {
+                    skippedMembers.push('a member who is no longer active in your team');
+                }
+
                 for (const tm of candidates) {
+                    if (eligibleMembers.length >= neededMembersCount) break;
                     // 1. Check online status (offline members are deployable by their leader)
                     const tmStatus = String(tm.status || '').toUpperCase();
                     if (!tm.isOfflineMember && !ONLINE_STATUSES.includes(tmStatus)) {
                         console.log(`[TEAM DISPATCH] Member ${tm._id} (${tm.name}) is not online (${tmStatus}). Skipped.`);
+                        skippedMembers.push(`${tm.name} (not online)`);
                         continue;
                     }
 
@@ -3307,6 +3610,7 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
                     const skillMatched = isWorkerSkillMatch(tm.skills, request.requiredSkills, tm.serviceCategories);
                     if (!skillMatched) {
                         console.log(`[TEAM DISPATCH] Member ${tm._id} (${tm.name}) skills do not match required skills. Skipped.`);
+                        skippedMembers.push(`${tm.name} (skills do not match)`);
                         continue;
                     }
 
@@ -3317,38 +3621,40 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
 
                     if (hasConflict) {
                         console.log(`[TEAM DISPATCH] Member ${tm._id} (${tm.name}) has time conflict. Skipped.`);
+                        skippedMembers.push(`${tm.name} (busy at this time)`);
                         continue;
                     }
 
+                    // Online or offline, a member the leader picked is on the crew straight away.
                     eligibleMembers.push(tm);
-                    if (tm.isOfflineMember) {
-                        offersToAdd.push({
-                            workerId: tm._id,
-                            offeredRate: offeredRate,
-                            status: 'accepted',
-                            submittedAt: new Date()
-                        });
-                    }
+                    offersToAdd.push({
+                        workerId: tm._id,
+                        offeredRate: offeredRate,
+                        status: 'accepted',
+                        submittedAt: new Date()
+                    });
                     invitationsToCreate.push({
                         workerId: tm._id,
                         leaderId: workerId,
                         offeredRate: offeredRate,
-                        rateUnit: request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : 'hourly'),
-                        status: tm.isOfflineMember ? 'member_accepted' : 'member_pending',
-                        respondedAt: tm.isOfflineMember ? new Date() : undefined,
+                        rateUnit: request.bookingType === 'THEKA' ? 'theka' : (request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : 'hourly')),
+                        status: 'member_accepted',
+                        respondedAt: new Date(),
                         invitedAt: new Date()
                     });
                 }
             }
 
             if ((request.requiredWorkers || 1) > 1 && (1 + eligibleMembers.length) < request.requiredWorkers) {
+                // release the claim and put back the timers it replaced, so other leaders / the fallback still run
                 await WorkerBookingRequest.updateOne(
                     { _id: request._id, teamLeaderId: workerId, status: { $in: RESPONDABLE } },
-                    { $set: { teamLeaderId: null } }
+                    { $set: { teamLeaderId: null, teamLeaderFallbackAt: request.teamLeaderFallbackAt || null, teamLeaderWave2At: request.teamLeaderWave2At || null } }
                 );
+                const why = leaderPicked && skippedMembers.length ? ` Can't use: ${skippedMembers.join(', ')}. Pick someone else.` : '';
                 return res.status(409).json({
                     success: false,
-                    message: `Need ${request.requiredWorkers - 1} available team member(s), but only ${eligibleMembers.length} eligible.`
+                    message: `Need ${request.requiredWorkers - 1} available team member(s), but only ${eligibleMembers.length} eligible.${why}`
                 });
             }
 
@@ -3439,7 +3745,9 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
           offerId:      `${request._id}_${tm._id}`,
           requestType:  'TEAM_MEMBER_INVITATION',
           isTeamInvite: true,
-          status:       'member_pending',
+          // the leader's pick is the member's acceptance: the alert only tells them, with a "can't make it" option
+          status:       'member_accepted',
+          alreadyOnCrew: true,
           source:       'WorkerBookingRequest',
           teamLeader: {
             id:     workerId.toString(),
@@ -3482,8 +3790,8 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
 
         // 2. Send push notification fallback (FCM)
         sendNotificationToWorker(tm._id, {
-          title: '👥 New Team Job Invitation',
-          body: `You have been invited by ${acceptingWorker.name || 'your Team Leader'} for ${request.workTitle || 'Farm Work'}. Tap to view.`,
+          title: '👥 Added to a team job',
+          body: `${acceptingWorker.name || 'Your Team Leader'} added you to ${request.workTitle || 'Farm Work'}. Can't make it? Tap to opt out.`,
           channelId: 'booking_alerts',
           sound: 'booking_alert',
           priority: 'high',
@@ -3494,6 +3802,7 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
             bookingId: request._id.toString(),
             workTitle: String(request.workTitle || 'Farm Work'),
             leaderName: String(acceptingWorker.name || 'Team Leader'),
+            alreadyOnCrew: 'true',
             link: '/worker/group-requests',
             channelId: 'booking_alerts',
             sound: 'booking_alert',
@@ -3505,8 +3814,8 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
         Notification.create({
           workerId: tm._id,
           type: 'team_member_invitation',
-          title: '👥 New Team Job Invitation',
-          message: `You have been invited by ${acceptingWorker.name || 'your Team Leader'} for ${request.workTitle || 'Farm Work'}.`,
+          title: '👥 Added to a team job',
+          message: `${acceptingWorker.name || 'Your Team Leader'} added you to ${request.workTitle || 'Farm Work'}. If you can't make it, opt out from Group Bookings before the farmer pays.`,
           relatedId: request._id,
           relatedType: 'WorkerBookingRequest',
           data: { requestId: request._id }
@@ -4047,8 +4356,18 @@ exports.farmerSelectWorkers = async (req, res) => {
     );
     const durationMinutes = (!isDaily && !isTheka) ? workerBookingMath.bookedMinutes(request) : null;
     const bookedDays = Number(request.numberOfDays) || 1;
+    // a team THEKA is finished by its Team Leader (one End OTP for the team): the leader must be in the team
+    if (workerBookingMath.isContractTheka(request) && isTeamLeader && leaderIdStr && !selectedWorkerIds.includes(leaderIdStr)) {
+      return res.status(400).json({ success: false, message: 'Keep the Team Leader selected: they finish this theka for the whole team.' });
+    }
+    // THEKA total: equal shares of it among the workers confirmed now (paise left over go to the Team Leader)
+    const contractShares = workerBookingMath.isContractTheka(request)
+      ? workerBookingMath.splitContractPaise(workerBookingMath.toP(request.contractTotal), selectedWorkerIds, leaderIdStr)
+      : null;
     const workerRates = selectedWorkerIds.map((wId) => {
-      const offeredRate = workerBookingMath.rateFor(request, wId, { ignoreFrozen: true });
+      const offeredRate = contractShares
+        ? workerBookingMath.toINR(contractShares.get(String(wId)))
+        : workerBookingMath.rateFor(request, wId, { ignoreFrozen: true });
       const grossPaise = workerBookingMath.workerGrossPaise({
         rate: offeredRate,
         bookingType: request.bookingType || 'HOURLY',
@@ -4058,10 +4377,10 @@ exports.farmerSelectWorkers = async (req, res) => {
       return { workerId: wId, offeredRate, grossAmount: paiseToRupees(grossPaise), _paise: grossPaise };
     });
     const maxWorkerPaise = workerRates.reduce((sum, r) => sum + r._paise, 0);
-    workerRates.forEach((r) => { delete r._paise; });
-
     const platformRate = Number(settings.workerPlatformChargePercentage) || 0;
-    const platformPaise = workerBookingMath.platformFeePaise(maxWorkerPaise, platformRate);
+    // fee per worker, summed: matches each worker's cash collection and the per-worker booking amount to the paisa
+    const platformPaise = workerBookingMath.platformFeeForWorkersPaise(workerRates.map(r => r._paise), platformRate);
+    workerRates.forEach((r) => { delete r._paise; });
 
     // Travel charge (admin: Settings > Travel Charges): road distance from each worker to the farm, fixed now so the
     // farmer pays exactly what is shown. A team booking is one trip: charged once, to the Team Leader.
@@ -4624,6 +4943,11 @@ exports.decreaseWorker = async (req, res) => {
     if (assignment.isDecreased) {
       return res.json({ success: true, message: 'This worker has already been marked as decreased.', data: assignment });
     }
+    // team THEKA: the Team Leader finishes the task for the team (one End OTP); without them the job cannot end
+    const teamSvc = require('../../services/teamThekaService');
+    if (teamSvc.isTeamContract(request) && teamSvc.isLeaderJob(assignment, request)) {
+      return res.status(409).json({ success: false, message: 'The Team Leader runs this theka for the whole team and cannot be removed alone. Cancel the booking instead.' });
+    }
 
     const isDaily = assignment.bookingType === 'DAILY';
     const settlementSvc = require('../../services/workerSettlementService');
@@ -4757,6 +5081,9 @@ exports.addExtraWorkers = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Additional workers can only be added to confirmed or in-progress bookings.' });
     }
 
+    if (workerBookingMath.isContractTheka(parent)) {
+      return res.status(409).json({ success: false, message: 'This theka is one price for the whole task, so workers cannot be added. The team that took it finishes it.' });
+    }
     const isDaily = parent.bookingType === 'DAILY';
     const rate = Number(b.offeredRate) || (isDaily ? (parent.maxDailyRate || parent.minDailyRate) : (parent.maxRate || parent.minRate));
     if (!Number.isFinite(rate) || rate <= 0 || rate > 100000) {

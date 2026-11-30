@@ -714,13 +714,34 @@ const createBooking = async (req, res) => {
         if (clientBase !== undefined && clientBase < priceFloor) {
           return res.status(400).json({ success: false, message: 'The submitted price is below the minimum for this service.' });
         }
-        if (reqDiscount !== undefined && Number(reqDiscount) > (reqBasePrice !== undefined ? Number(reqBasePrice) : Infinity)) {
-          return res.status(400).json({ success: false, message: 'Discount cannot exceed the price.' });
+        // The lowest price this service is sold at: its own price (discount price if set) or a cheaper Home card that
+        // links to it. A client price below that is refused, so a tampered request cannot book the service for less.
+        const ownPrice = Number(service.discountPrice) > 0 ? Number(service.discountPrice) : (Number(service.basePrice) || 0);
+        let sellFloor = ownPrice;
+        if (sellFloor > 0) {
+          try {
+            const HomeContent = require('../../models/HomeContent');
+            const sid = String(service._id);
+            const home = await HomeContent.find({}).select('booked categorySections.cards').lean();
+            for (const h of home) {
+              const cards = [...(h.booked || []), ...((h.categorySections || []).flatMap(s => s.cards || []))];
+              for (const c of cards) {
+                if (String(c.targetServiceId || '') !== sid) continue;
+                const p = parseInt(String(c.price || '').replace(/[^0-9]/g, ''), 10);
+                if (p > 0 && p < sellFloor) sellFloor = p;
+              }
+            }
+          } catch (_) { /* the service's own price stays the floor */ }
+        }
+        if (clientBase !== undefined && sellFloor > 0 && clientBase < sellFloor) {
+          return res.status(400).json({ success: false, message: 'The price has changed. Please refresh and try again.' });
         }
         if (amount && amount > 0) {
            if (reqBasePrice !== undefined) {
-               basePrice = reqBasePrice;
-               discount = reqDiscount || 0;
+               basePrice = Number(reqBasePrice);
+               // The client's "discount" is never trusted: a coupon is applied below by its code (server-side), and a
+               // fully free plan item is booked through the plan branch above. (It also used to count the coupon twice.)
+               discount = 0;
                tax = Math.round((basePrice - discount) * gstDecMultiplier);
                finalAmount = (basePrice - discount + tax + visitingCharges) + pendingPenalty;
            } else {
@@ -743,6 +764,20 @@ const createBooking = async (req, res) => {
     // This prevents inconsistency between Booking and VendorBill.
     console.log(`[CreateBooking] Payment=${paymentMethod}, FinalAmount=${finalAmount}, Penalty=${pendingPenalty}`);
 
+    // The vendor's own offer: only when the farmer picked this vendor's machine (a broadcast has no vendor yet).
+    // Priced on the server from the vendor's approved live offers; never combined with a coupon (see below).
+    const offerSvc = require('../../services/vendorOfferService');
+    let vendorOfferBest = null;
+    const offerVendorId = vendorId || (equipmentObj ? equipmentObj.vendorId : null);
+    if (isAgriService && providerType === 'VENDOR' && !usePlanBenefits && equipmentObj && offerVendorId && Number(basePrice) > 0 && !(Number(discount) > 0)) {
+      try {
+        vendorOfferBest = await offerSvc.findBestOffer({ vendorId: offerVendorId, equipmentId: equipmentObj._id, servicePrice: Number(basePrice), userId });
+      } catch (offerErr) {
+        console.warn('[CreateBooking] vendor offer lookup failed:', offerErr.message);
+      }
+    }
+    let couponNotUsedReason = null;
+
     // Apply Promo Code / Festival Coupon if provided
     let appliedCoupon = null;
     let couponDiscountAmount = 0;
@@ -758,7 +793,10 @@ const createBooking = async (req, res) => {
       }
 
       const orderAmountForCoupon = (basePrice > 0 ? basePrice : finalAmount) || 0;
-      const validation = foundCoupon.isValidForOrder(userId, orderAmountForCoupon, finalCategory?._id || categoryId, serviceId);
+      // the booking's category (finalCategory is only resolved further down, so it cannot be used here)
+      const couponCategoryId = category?._id || categoryId
+        || (service.category ? (await Category.findOne({ title: service.category }).select('_id').lean())?._id : null);
+      const validation = foundCoupon.isValidForOrder(userId, orderAmountForCoupon, couponCategoryId, serviceId);
       if (!validation.valid) {
         return res.status(400).json({ success: false, message: validation.message });
       }
@@ -766,9 +804,39 @@ const createBooking = async (req, res) => {
       couponDiscountAmount = foundCoupon.calculateDiscount(orderAmountForCoupon);
       appliedCoupon = foundCoupon;
 
-      discount = (discount || 0) + couponDiscountAmount;
-      finalAmount = Math.max(0, finalAmount - couponDiscountAmount);
-      console.log(`[CreateBooking] Applied Coupon "${cleanCode}": -₹${couponDiscountAmount}, New FinalAmount=${finalAmount}`);
+      // No stacking: a coupon and the vendor's offer never apply together. The bigger discount wins.
+      if (vendorOfferBest && offerSvc.pickDiscount({ offerDiscount: vendorOfferBest.discount, couponDiscount: couponDiscountAmount }) === 'vendor') {
+        const appName = await offerSvc.getAppName();
+        couponNotUsedReason = `${vendorOfferBest.vendorName ? `${vendorOfferBest.vendorName}'s` : "The vendor's"} offer "${vendorOfferBest.offer.title}" (₹${vendorOfferBest.discount} off) is bigger than your ${appName} coupon ${cleanCode} (₹${couponDiscountAmount} off), so the offer was applied. Only one discount can be used per booking.`;
+        appliedCoupon = null;
+        couponDiscountAmount = 0;
+      } else {
+        vendorOfferBest = null;
+      }
+    }
+
+    // GST and the platform fee are on the price AFTER the discount, exactly as the price preview (calculatePrice)
+    // and the final machinery bill compute them; otherwise the farmer is charged more than the preview showed.
+    let discountFundedBy = Number(discount) > 0 ? 'platform' : null; // a plan discount is the platform's
+    let vendorOfferSnapshot = null;
+    const extraDiscount = appliedCoupon ? couponDiscountAmount : (vendorOfferBest ? vendorOfferBest.discount : 0);
+    if (extraDiscount > 0) {
+      const taxBefore = Number(tax) || 0;
+      const feeBefore = Number(platformFee) || 0;
+      discount = (discount || 0) + extraDiscount;
+      const taxedBase = Math.max(0, (Number(basePrice) || 0) - discount);
+      const gstRate = Number(gstPercentage) || 0;
+      tax = Math.round(taxedBase * (gstRate / 100));
+      platformFee = computePlatformFee(taxedBase, platformFeePct);
+      finalAmount = Math.max(0, Math.round((finalAmount - extraDiscount - (taxBefore - tax) - (feeBefore - platformFee)) * 100) / 100);
+      if (appliedCoupon) {
+        discountFundedBy = 'platform';
+        console.log(`[CreateBooking] Applied Coupon "${appliedCoupon.code}": -₹${extraDiscount}, New FinalAmount=${finalAmount}`);
+      } else {
+        discountFundedBy = 'vendor';
+        vendorOfferSnapshot = offerSvc.snapshotOf(vendorOfferBest.offer, vendorOfferBest.maxPercent, vendorOfferBest.vendorName);
+        console.log(`[CreateBooking] Applied vendor offer "${vendorOfferBest.offer.title}": -₹${extraDiscount}, New FinalAmount=${finalAmount}`);
+      }
     }
 
     // NOTE: the carried-over penalty is cleared only after the booking is safely created (see end of createBooking).
@@ -944,6 +1012,8 @@ const createBooking = async (req, res) => {
       discount,
       couponCode: appliedCoupon ? appliedCoupon.code : null,
       couponId: appliedCoupon ? appliedCoupon._id : null,
+      discountFundedBy: Number(discount) > 0 ? discountFundedBy : null,
+      ...(vendorOfferSnapshot ? { vendorOffer: vendorOfferSnapshot } : {}),
       tax,
       gstPercentage,
       visitingCharges,
@@ -977,6 +1047,21 @@ const createBooking = async (req, res) => {
       paymentStatus: bookingPaymentStatus,
       selectedImplements: selectedImplements || []
     });
+
+    // Take one use of the vendor offer for this booking. If it ran out / was paused a moment ago, the booking is
+    // re-priced without it (the farmer sees the real total in the response).
+    let offerNotice = couponNotUsedReason;
+    if (vendorOfferSnapshot) {
+      const claimed = await offerSvc.claimUse({ offerId: vendorOfferSnapshot.offerId, userId, bookingId: booking._id, discount: booking.discount });
+      if (!claimed) {
+        offerSvc.setBookingDiscount(booking, 0);
+        booking.discountFundedBy = null;
+        booking.vendorOffer = undefined;
+        await booking.save();
+        finalAmount = booking.finalAmount;
+        offerNotice = `${vendorOfferSnapshot.vendorName ? `${vendorOfferSnapshot.vendorName}'s` : "The vendor's"} offer is no longer available, so the booking was made at the regular price.`;
+      }
+    }
 
     // NOTE: a client-supplied `isPlusAdded` flag must never grant a paid membership; plans are bought through the plan-order flow.
 
@@ -1377,6 +1462,7 @@ const createBooking = async (req, res) => {
         : (activeProviders.length > 0 ? 'Booking created successfully' : (providerType === 'WORKER' ? 'No workers found nearby' : 'No vendors found nearby')),
       noVendorsFound: !hasTargetVendor && activeProviders.length === 0,
       paymentRequired: booking.status === BOOKING_STATUS.AWAITING_PAYMENT && !!booking.requestHeldForPayment,
+      ...(offerNotice ? { offerNotice } : {}),
       data: populatedBooking
     });
   } catch (error) {
@@ -1624,6 +1710,8 @@ const getBookingById = async (req, res) => {
       }
     }
 
+    // serverTime lets the app correct a wrong phone clock, so the farmer's and the operator's timers match
+    bookingData.serverTime = new Date();
     res.status(200).json({
       success: true,
       data: bookingData
@@ -2941,6 +3029,31 @@ const reselectVendor = async (req, res) => {
       }
     }
 
+    // A vendor's offer belongs to that vendor: changing vendor drops the old one (its use is given back) and the new
+    // vendor's best offer applies instead. An unpaid booking is re-quoted; a prepaid one is settled in the final bill.
+    // A platform coupon / plan discount stays as it is.
+    let offerNotice = null;
+    if (booking.discountFundedBy === 'vendor' || !(Number(booking.discount) > 0)) {
+      const offerSvc = require('../../services/vendorOfferService');
+      const unpaidNow = ![PAYMENT_STATUS.SUCCESS, PAYMENT_STATUS.PARTIAL].includes(booking.paymentStatus) && !(booking.advancePaidAmount > 0);
+      const oldOfferId = booking.vendorOffer?.offerId || null;
+      if (oldOfferId && String(vendorId) !== String(booking.vendorId)) {
+        await offerSvc.releaseUse({ offerId: oldOfferId, bookingId: booking._id });
+        if (unpaidNow) offerSvc.setBookingDiscount(booking, 0); else booking.discount = 0;
+        booking.discountFundedBy = null;
+        booking.vendorOffer = undefined;
+      }
+      if (!booking.vendorOffer?.offerId && booking.paymentMethod !== 'plan_benefit' && Number(booking.basePrice) > 0) {
+        const best = await offerSvc.findBestOffer({ vendorId, equipmentId: equipmentId || booking.equipmentId, servicePrice: Number(booking.basePrice), userId: booking.userId });
+        if (best && await offerSvc.claimUse({ offerId: best.offer._id, userId: booking.userId, bookingId: booking._id, discount: best.discount })) {
+          if (unpaidNow) offerSvc.setBookingDiscount(booking, best.discount); else booking.discount = best.discount;
+          booking.discountFundedBy = 'vendor';
+          booking.vendorOffer = offerSvc.snapshotOf(best.offer, best.maxPercent, best.vendorName);
+          offerNotice = `Offer by ${best.vendorName || 'the vendor'} applied: ${best.offer.title} (₹${best.discount} off).`;
+        }
+      }
+    }
+
     // Reset status to REQUESTED for the newly chosen vendor ONLY
     booking.vendorId = vendorId;
     booking.status = BOOKING_STATUS.REQUESTED;
@@ -3097,6 +3210,7 @@ const reselectVendor = async (req, res) => {
     res.status(200).json({
       success: true,
       message: 'Booking request sent to selected vendor',
+      ...(offerNotice ? { offerNotice } : {}),
       data: { booking }
     });
   } catch (error) {

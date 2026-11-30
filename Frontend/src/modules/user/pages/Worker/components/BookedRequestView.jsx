@@ -53,6 +53,10 @@ const workerLine = (w, isDaily) => {
   }
 };
 
+// HOURLY pay is priced on the time actually worked when the worker taps Stop Work; until then the server refuses a QR.
+const isHourlyStillWorking = (w) => w.bookingType !== 'DAILY' && w.bookingType !== 'THEKA'
+  && !['WORK_SUBMITTED', 'COMPLETED', 'CANCELLED'].includes(w.journeyStatus);
+
 /**
  * Request Details once workers are booked: codes to give in person, each worker's progress, the booked vs actual
  * schedule, the bill, and every action (extend, add/remove, cancel, report a problem, rate, help) on ONE page.
@@ -99,6 +103,10 @@ const BookedRequestView = ({ request, onRefresh }) => {
 
   const workers = useMemo(() => (tracking?.workers || []).filter(w => w.journeyStatus !== 'CANCELLED'), [tracking]);
   const bill = request.paymentSummary?.bill;
+  // team theka on cash: one payment to the Team Leader for the whole team
+  const teamCash = Boolean(bill?.isTeamContract && bill?.paymentMethod === 'cash');
+  const teamLeaderIdStr = bill?.teamLeader?.workerId || tracking?.teamLeaderId || null;
+  const isTeamLeaderRow = (w) => Boolean(teamLeaderIdStr) && String(w.workerId) === String(teamLeaderIdStr);
   const cashFor = useMemo(() => {
     const m = {};
     (bill?.workers || []).forEach(w => { m[String(w.assignmentId)] = w; });
@@ -111,7 +119,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
       return [{ key: `${w.assignmentId}-start`, worker: w, kind: 'Start OTP', code: String(w.visitOtp), arrived: w.journeyStatus === 'ARRIVED' }];
     }
     if (w.journeyStatus === 'WORK_SUBMITTED' && w.completionOtp) {
-      return [{ key: `${w.assignmentId}-end`, worker: w, kind: 'End OTP', code: String(w.completionOtp), arrived: true }];
+      return [{ key: `${w.assignmentId}-end`, worker: w, kind: tracking?.isTeamContract ? 'End OTP for the whole team' : 'End OTP', code: String(w.completionOtp), arrived: true }];
     }
     return [];
   });
@@ -282,10 +290,18 @@ const BookedRequestView = ({ request, onRefresh }) => {
           {cash && (
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className={`px-3 py-2 rounded-xl text-xs font-bold ${cash.status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
-                {cash.status === 'paid' ? `Paid ₹${Number(cash.cashToPay).toLocaleString('en-IN')} cash` : `Pay ₹${Number(cash.cashToPay).toLocaleString('en-IN')} cash at the end`}
+                {teamCash
+                  // team theka: all the cash goes to the Team Leader, who pays each member their share
+                  ? (isTeamLeaderRow(w)
+                    ? (cash.status === 'paid'
+                      ? `Paid ₹${Number(bill.cashPaid).toLocaleString('en-IN')} cash for the whole team`
+                      : `Pay the whole ₹${Number(bill.cashDue).toLocaleString('en-IN')} cash to ${w.workerName || 'the Team Leader'} at the end`)
+                    : `Share ₹${Number(cash.cashToPay).toLocaleString('en-IN')} · paid by the Team Leader`)
+                  : (cash.status === 'paid' ? `Paid ₹${Number(cash.cashToPay).toLocaleString('en-IN')} cash` : `Pay ₹${Number(cash.cashToPay).toLocaleString('en-IN')} cash at the end`)}
               </span>
               {cash.status !== 'paid' && ['IN_PROGRESS', 'WORK_SUBMITTED', 'COMPLETED'].includes(w.journeyStatus)
-                && !(w.bookingType === 'DAILY' && Number(w.currentDayIndex || 1) < Number(w.bookedDays || 1)) && (
+                && !(w.bookingType === 'DAILY' && Number(w.currentDayIndex || 1) < Number(w.bookedDays || 1))
+                && !(isHourlyStillWorking(w)) && !tracking?.isTeamContract && (
                 <button
                   type="button"
                   onClick={() => setQrModal({ targetId: w.assignmentId, title: `${w.workerName} · UPI Payment`, amount: cash.cashToPay })}
@@ -411,7 +427,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
                     <div className="min-w-0">
                       <p className="font-bold text-slate-900 truncate">{c.worker.workerName} · {c.kind}</p>
                       <p className="text-[11px] text-slate-600">
-                        {c.kind === 'End OTP' ? 'Check the work first' : c.arrived ? 'Has arrived' : 'Still on the way — wait until they reach you'}
+                        {c.kind.startsWith('End OTP') ? 'Check the work first' : c.arrived ? 'Has arrived' : 'Still on the way — wait until they reach you'}
                       </p>
                     </div>
                     <button type="button" onClick={() => setRevealed(r => ({ ...r, [c.key]: !r[c.key] }))}
@@ -497,7 +513,10 @@ const BookedRequestView = ({ request, onRefresh }) => {
             <div className="flex items-center justify-between mb-3 gap-2">
               <h2 className="font-black text-slate-900">Payment</h2>
               {request.status !== 'completed' && request.paymentMethod === 'cash'
-                && !workers.some(w => w.bookingType === 'DAILY' && Number(w.currentDayIndex || 1) < Number(w.bookedDays || 1)) && (
+                && !workers.some(w => w.bookingType === 'DAILY' && Number(w.currentDayIndex || 1) < Number(w.bookedDays || 1))
+                && !workers.some(isHourlyStillWorking)
+                // team theka: the team is paid at once, after the Team Leader stops the work for the team
+                && !(tracking?.isTeamContract && workers.some(w => !['WORK_SUBMITTED', 'COMPLETED', 'CANCELLED'].includes(w.journeyStatus))) && (
                 <button
                   type="button"
                   onClick={() => setQrModal({
@@ -512,7 +531,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
                 </button>
               )}
             </div>
-            <WorkerPaymentBill bill={bill} />
+            <WorkerPaymentBill bill={bill} teamLeaderName={workers.find(isTeamLeaderRow)?.workerName || null} />
           </div>
         )}
 

@@ -45,6 +45,7 @@ const EquipmentApproval = lazy(() => import('../pages/EquipmentApproval'));
 const Support = lazy(() => import('../pages/Support'));
 const Referrals = lazy(() => import('../pages/Referrals'));
 const Coupons = lazy(() => import('../pages/Settings/Coupons'));
+const VendorOffers = lazy(() => import('../pages/VendorOffers'));
 const KisanSuvidha = lazy(() => import('../pages/KisanSuvidha'));
 
 
@@ -116,6 +117,7 @@ const AdminRoutes = () => {
             <Route path="support" element={<Support />} />
             <Route path="referrals" element={<Referrals />} />
             <Route path="coupons" element={<Coupons />} />
+            <Route path="vendor-offers" element={<VendorOffers />} />
             <Route path="settings/*" element={<Settings />} />
             <Route path="admin-management" element={<AdminManagement />} />
             <Route path="roles" element={<Roles />} />

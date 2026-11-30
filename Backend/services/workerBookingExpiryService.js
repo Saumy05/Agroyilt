@@ -446,6 +446,10 @@ const checkAndExpireWorkerRequests = async () => {
     try { await require('./workerBookingCancelService').autoCancelNoShows(); }
     catch (e) { console.error('[ExpiryService] no-show sweep failed:', e.message); }
 
+    // 3a. Team THEKA: a leader who has not confirmed paying a member within 3 days → support dispute
+    try { await require('./memberPayoutService').flagOverdue(); }
+    catch (e) { console.error('[ExpiryService] member payout sweep failed:', e.message); }
+
     // 3b. Extensions the farmer never paid for expire; a booking waiting for one is released (and settled)
     try { await require('./workerExtensionService').expireUnpaidExtensions(); }
     catch (e) { console.error('[ExpiryService] extension sweep failed:', e.message); }

@@ -95,6 +95,7 @@ const AdminHeader = ({ onMenuClick }) => {
       { path: '/admin/roles', title: 'Roles', description: 'Save sets of permissions (Support Agent, Site Manager…) and reuse them when creating admins' },
       { path: '/admin/admin-management', title: 'Admin Management', description: 'Configure admins, track lead attribution & record monthly salary' },
       { path: '/admin/equipment-approvals', title: 'Machinery Approvals', description: 'Review and approve machinery listings submitted by vendors' },
+      { path: '/admin/vendor-offers', title: 'Vendor Offers', description: 'Approve, reject or stop the discounts vendors run on their own machines' },
     ];
 
     const match = mappings.find(m => pathname === m.path || pathname.startsWith(m.path + '/'));

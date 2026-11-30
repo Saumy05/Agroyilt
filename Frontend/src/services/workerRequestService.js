@@ -40,9 +40,10 @@ export const workerRequestService = {
   },
 
   // ── Team Member (Group Request Responses & Invites) ──────────────────────
+  // includes the crews the leader already put this member on (so they can opt out before the farmer pays)
   getMemberGroupInvites: async () => {
     try {
-      const response = await api.get('/workers/farmer-requests/member-invites');
+      const response = await api.get('/workers/farmer-requests/member-invites', { params: { includeCrew: 1 } });
       return response.data;
     } catch (e) {
       const response = await api.get('/workers/group-requests/member-invites');
@@ -58,6 +59,12 @@ export const workerRequestService = {
       const response = await api.get('/workers/group-requests/member-invites');
       return response.data;
     }
+  },
+
+  // Team Leader adds a replacement to a crew that is short (someone opted out)
+  addCrewMember: async (id, memberId) => {
+    const response = await api.patch(`/workers/farmer-request/${id}/crew-add`, { memberId });
+    return response.data;
   },
 
   memberRespondToRequest: async (id, action) => {

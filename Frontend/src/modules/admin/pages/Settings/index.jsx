@@ -32,6 +32,7 @@ const AdminSettings = () => {
     workerCommissionPercentage: 10,
     workerPlatformChargePercentage: 1,
     machineryPlatformFeePercentage: 0,
+    maxVendorOfferPercentage: 50,
     landLeaseCommissionPercentage: 2,
     landLeaseFixedRentEnabled: 1,
     landLeaseCropShareEnabled: 1,
@@ -375,6 +376,7 @@ const AdminSettings = () => {
             workerCommissionPercentage: res.settings.workerCommissionPercentage ?? 10,
             workerPlatformChargePercentage: res.settings.workerPlatformChargePercentage ?? 1,
             machineryPlatformFeePercentage: res.settings.machineryPlatformFeePercentage ?? 0,
+            maxVendorOfferPercentage: res.settings.maxVendorOfferPercentage ?? 50,
             landLeaseCommissionPercentage: res.settings.landLeaseCommissionPercentage ?? 2,
             landLeaseFixedRentEnabled: res.settings.landLeaseFixedRentEnabled === false ? 0 : 1,
             landLeaseCropShareEnabled: res.settings.landLeaseCropShareEnabled === false ? 0 : 1,
@@ -1419,6 +1421,21 @@ const AdminSettings = () => {
                       />
                       <p className="text-[10px] text-gray-400 mt-1">
                         Charged to the farmer on top of a vendor's machinery booking (before GST) and kept entirely by the platform. The vendor's earnings don't change. 0 = no fee. Applies to new bookings; bookings already made keep their rate.
+                      </p>
+                    </div>
+
+                    {/* Highest discount a vendor's own offer may give */}
+                    <div className="md:col-span-1">
+                      <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Maximum Vendor Offer (%)</label>
+                      <input
+                        type="number" name="maxVendorOfferPercentage"
+                        value={financialSettings.maxVendorOfferPercentage}
+                        onChange={handleFinancialChange}
+                        min="1" max="100"
+                        className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-all font-bold text-gray-800"
+                      />
+                      <p className="text-[10px] text-gray-400 mt-1">
+                        The biggest discount a vendor's own offer can give, as % of the service price (flat ₹ offers are capped at this too). Vendors pay for their offers. Offers are reviewed under Operations &gt; Vendor Offers.
                       </p>
                     </div>
 

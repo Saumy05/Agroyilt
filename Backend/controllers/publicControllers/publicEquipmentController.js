@@ -551,6 +551,14 @@ exports.findQualifiedVendors = async (req, res) => {
     // 5. Build Qualified Vendors List
     const qualifiedVendors = [];
 
+    // Vendors' own live offers (approved, in date, not used up): the best one per machine is shown and priced in
+    const offerSvc = require('../../services/vendorOfferService');
+    const [offersByVendor, maxOfferPercent] = await Promise.all([
+      offerSvc.liveOffersByVendor(vendorIds),
+      offerSvc.getMaxOfferPercent()
+    ]);
+    const farmerId = req.user?._id || req.user?.id || null;
+
     for (const eq of equipments) {
       const vId = eq.vendorId?.toString();
       const vendor = vendorMap.get(vId);
@@ -649,9 +657,13 @@ exports.findQualifiedVendors = async (req, res) => {
       const tractorTotal = eqDistancePricing ? Math.round(Number(eqDistancePricing.baseCharge) || 0) : Math.round(tractorUnitRate * multiplier);
       const implementTotal = eqDistancePricing ? 0 : Math.round(implementUnitRate * multiplier);
       const basePrice = tractorTotal + implementTotal;
-      const tax = Math.round(basePrice * (gstPercentage / 100));
-      const platformFee = computePlatformFee(basePrice, platformFeePercentage);
-      const totalAmount = basePrice + tax + visitingCharges + platformFee;
+      // the vendor's best offer on this machine (same pricing the booking uses); GST and the fee are on the price after it
+      const best = offerSvc.bestOf(offersByVendor.get(vId) || [], { equipmentId: eq._id, servicePrice: basePrice, userId: farmerId, maxPercent: maxOfferPercent });
+      const offerDiscount = best ? best.discount : 0;
+      const discountedBase = Math.max(0, basePrice - offerDiscount);
+      const tax = Math.round(discountedBase * (gstPercentage / 100));
+      const platformFee = computePlatformFee(discountedBase, platformFeePercentage);
+      const totalAmount = Math.round((discountedBase + tax + visitingCharges + platformFee) * 100) / 100;
 
       qualifiedVendors.push({
         vendor: {
@@ -681,6 +693,20 @@ exports.findQualifiedVendors = async (req, res) => {
           implementUnitRate: eqDistancePricing ? 0 : implementUnitRate,
           implementTotal,
           basePrice,
+          discount: offerDiscount,
+          discountedBase,
+          offer: best ? {
+            offerId: best.offer._id,
+            title: best.offer.title,
+            vendorName: vendor.businessName || vendor.name || null,
+            description: best.offer.description || '',
+            discountType: best.offer.discountType,
+            discountValue: best.offer.discountValue,
+            maxDiscountAmount: best.offer.maxDiscountAmount ?? null,
+            minOrderAmount: best.offer.minOrderAmount || 0,
+            validUntil: best.offer.validUntil || null,
+            discount: offerDiscount
+          } : null,
           ...(eqDistancePricing ? { distancePricing: eqDistancePricing, isEstimate: true } : {}),
           tax,
           gstPercentage,

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FiTag, FiCheckCircle, FiX, FiGift, FiChevronRight, FiPercent, FiDollarSign } from 'react-icons/fi';
 import { validateCoupon, getAvailableCoupons } from '../../../../services/couponService';
 import { toastManager } from '../../../../utils/toastManager';
+import { useBrand } from '../../../../context/BrandContext';
 
 const CouponInput = ({
   bookingAmount = 0,
@@ -12,6 +13,7 @@ const CouponInput = ({
   serviceId = null,
   className = ''
 }) => {
+  const { appName } = useBrand();
   const [code, setCode] = useState('');
   const [validating, setValidating] = useState(false);
   const [showOffersModal, setShowOffersModal] = useState(false);
@@ -92,8 +94,8 @@ const CouponInput = ({
             <FiTag size={15} />
           </span>
           <div>
-            <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">Offers & Promo Code</h4>
-            <p className="text-[10px] text-slate-400 font-medium">Apply festival promo code for instant savings</p>
+            <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">{appName} Coupons</h4>
+            <p className="text-[10px] text-slate-400 font-medium">One coupon per booking. If the vendor's own offer is bigger, that applies instead.</p>
           </div>
         </div>
 

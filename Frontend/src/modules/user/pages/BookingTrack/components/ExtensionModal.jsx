@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { FiX, FiClock, FiCalendar, FiCheck, FiUsers, FiDollarSign, FiInfo } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import api from '../../../../../services/api';
-import { toP, toINR, formatINR, computeWorkerGross, computePlatformFee } from '../../../../../utils/workerPayment';
+import { toP, toINR, formatINR, computeWorkerGross, computePlatformFeeForWorkers } from '../../../../../utils/workerPayment';
 
 /**
  * ExtensionModal
@@ -41,20 +41,18 @@ const ExtensionModal = ({ isOpen, onClose, requestId, bookingType = 'HOURLY', wo
 
   // Calculate estimated service cost based on worker's original agreed rate (paise-precision matching backend)
   const selectedWorkersList = activeEligibleWorkers.filter(w => selectedWorkerIds.includes(w.workerId));
-  const estimatedCostPaise = selectedWorkersList.reduce((sum, w) => {
-    const gross = computeWorkerGross({
-      rate: w.agreedRate,
-      bookingType: isDaily ? 'DAILY' : 'HOURLY',
-      durationMinutes: Number(extensionMinutes) || 60,
-      numberOfDays: Number(additionalDays) || 1
-    });
-    return sum + toP(gross);
-  }, 0);
+  const workerGrosses = selectedWorkersList.map(w => computeWorkerGross({
+    rate: w.agreedRate,
+    bookingType: isDaily ? 'DAILY' : 'HOURLY',
+    durationMinutes: Number(extensionMinutes) || 60,
+    numberOfDays: Number(additionalDays) || 1
+  }));
+  const estimatedCostPaise = workerGrosses.reduce((sum, g) => sum + toP(g), 0);
   const estimatedCost = toINR(estimatedCostPaise);
 
   // the platform fee the farmer pays on top of the workers' pay: the same % as the bill (admin: worker platform charge)
   const feeRate = Number.isFinite(Number(platformRate)) && platformRate !== null ? Number(platformRate) : null;
-  const platformFee = feeRate === null ? null : computePlatformFee(estimatedCost, feeRate);
+  const platformFee = feeRate === null ? null : computePlatformFeeForWorkers(workerGrosses, feeRate); // per worker, as charged
   const estimatedTotal = toINR(estimatedCostPaise + toP(platformFee || 0));
 
   const handleRequestExtension = async () => {

@@ -6,7 +6,7 @@ import {
   FiArrowLeft, FiStar, FiMapPin, FiTruck, 
   FiClock, FiCalendar, FiCheckCircle, FiChevronRight,
   FiEdit2, FiAlertCircle, FiRefreshCw, FiShield,
-  FiZap, FiCheck, FiSliders, FiX
+  FiZap, FiCheck, FiSliders, FiX, FiTag
 } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Helmet } from 'react-helmet-async';
@@ -188,6 +188,8 @@ const AvailableVendors = () => {
           distancePricing: item.pricing.distancePricing || null,
           estimatedKm: rentalType === 'distance_based' ? estimatedKm : undefined,
           total: item.pricing.totalAmount,
+          // the vendor's own offer on this machine (already taken off total / tax / fee above)
+          vendorOffer: item.pricing.offer || null,
           tractorTotal: item.pricing.tractorTotal || item.pricing.basePrice,
           implementTotal: item.pricing.implementTotal || 0,
           tractorUnitRate: item.pricing.tractorUnitRate,
@@ -231,6 +233,9 @@ const AvailableVendors = () => {
 
       const group = map.get(vId);
       group.equipments.push(item);
+      // the vendor's biggest offer across its machines (shown as a badge on the vendor card)
+      const offer = item.pricing?.offer;
+      if (offer && (!group.bestOffer || (offer.discount || 0) > (group.bestOffer.discount || 0))) group.bestOffer = offer;
       if (item.isAvailable) {
         group.isAvailable = true;
       }
@@ -633,6 +638,19 @@ const AvailableVendors = () => {
                   </div>
                 )}
 
+                {/* Vendor's own offer */}
+                {group.bestOffer && (
+                  <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-orange-50 border border-orange-200 px-2 py-1">
+                    <FiTag size={12} className="text-orange-600 shrink-0" />
+                    <span className="text-[10px] font-black text-orange-800 truncate">
+                      {group.bestOffer.title}
+                    </span>
+                    <span className="ml-auto text-[10px] font-black text-orange-700 shrink-0">
+                      {isApproxBill ? 'on final bill' : `₹${group.bestOffer.discount} off`}
+                    </span>
+                  </div>
+                )}
+
                 {/* Price Breakdown & CTA */}
                 <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -651,7 +669,9 @@ const AvailableVendors = () => {
                       {isApproxBill
                         ? 'Final bill = actual km driven'
                         : group.equipments.length === 1 
-                        ? `Base ₹${group.minBasePrice} + GST ₹${group.minTax}`
+                        ? (group.equipments[0].pricing?.discount > 0
+                          ? `Base ₹${group.minBasePrice} − offer ₹${group.equipments[0].pricing.discount} + GST ₹${group.minTax}`
+                          : `Base ₹${group.minBasePrice} + GST ₹${group.minTax}`)
                         : 'All taxes incl. • Free visit'
                       }
                     </p>
@@ -822,8 +842,15 @@ const AvailableVendors = () => {
                           <p className="text-[9px] text-slate-400 font-semibold leading-none">
                             {isApproxBill
                               ? 'Final bill = actual km driven'
-                              : `Base ₹${item.pricing?.basePrice} + GST ₹${item.pricing?.tax} • Free Visiting`}
+                              : item.pricing?.discount > 0
+                                ? `Base ₹${item.pricing?.basePrice} − offer ₹${item.pricing.discount} + GST ₹${item.pricing?.tax}`
+                                : `Base ₹${item.pricing?.basePrice} + GST ₹${item.pricing?.tax} • Free Visiting`}
                           </p>
+                          {item.pricing?.offer && (
+                            <p className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-black text-orange-700 bg-orange-50 border border-orange-200 rounded px-1.5 py-0.5">
+                              <FiTag size={10} /> Offer by {item.pricing.offer.vendorName || item.vendor?.businessName || 'vendor'}: {item.pricing.offer.title}{isApproxBill ? ' · on final bill' : ''}
+                            </p>
+                          )}
                         </div>
 
                         <button

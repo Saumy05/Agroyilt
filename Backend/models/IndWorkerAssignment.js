@@ -288,6 +288,19 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
       uploadedAt: { type: Date,   default: null }
     },
 
+    // Worker stopped work but the farmer will not give the End OTP: support decides the pay (services/workerEndOtpDisputeService.js)
+    endOtpDispute: {
+      isActive:   { type: Boolean, default: false },
+      reason:     { type: String,  default: null },
+      notes:      { type: String,  default: null },
+      reportedAt: { type: Date,    default: null },
+      disputeId:  { type: mongoose.Schema.Types.ObjectId, ref: 'Dispute', default: null },
+      // set when support decides: the share of the agreed pay the worker gets (0–100)
+      workerPercent: { type: Number, default: null },
+      originalGross: { type: Number, default: null },
+      resolvedAt: { type: Date,    default: null }
+    },
+
     // -------------------------------------------------------------------------
     // FINANCIALS
     // -------------------------------------------------------------------------

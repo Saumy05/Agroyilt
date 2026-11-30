@@ -78,7 +78,7 @@ exports.buildFarmerPaymentSummary = (request, assignments = [], booking = null, 
     booking?.maxRate || booking?.agreedRate || booking?.totalAmount || 0
   );
 
-  const { bookedMinutes, workerGrossPaise, platformFeePaise } = require('../utils/workerBookingMath');
+  const { bookedMinutes, workerGrossPaise, platformFeePaise, platformFeeForWorkersPaise } = require('../utils/workerBookingMath');
 
   // Exact booked time (the same minutes the quote and the assignment use), not rounded to whole hours
   let durationHours = 1;
@@ -89,28 +89,29 @@ exports.buildFarmerPaymentSummary = (request, assignments = [], booking = null, 
   }
   const days = isDaily ? (Number(request?.numberOfDays) || 1) : 1;
 
-  const defaultReservePaise = isTheka
-    ? toP(maxRatePerWorker) * selectedWorkerCount
-    : (isDaily
-      ? toP(maxRatePerWorker) * selectedWorkerCount * days
-      : Math.round(toP(maxRatePerWorker) * selectedWorkerCount * durationHours));
+  // priced per worker, then × workers (the same way the quote at selection prices each worker)
+  const perWorkerDefaultPaise = workerGrossPaise({
+    rate: maxRatePerWorker, bookingType: isDaily ? 'DAILY' : (isTheka ? 'THEKA' : 'HOURLY'), durationMinutes: diffMinutes, numberOfDays: days
+  });
+  const defaultReservePaise = perWorkerDefaultPaise * selectedWorkerCount;
 
   // If frozen workerRates exist without maximumWorkerAmount, sum them in paise; otherwise prefer frozen maximumWorkerAmount
   const hasSnapReserve = snap.maximumWorkerAmount !== undefined && snap.maximumWorkerAmount !== null && Number(snap.maximumWorkerAmount) > 0;
+  const perWorkerPaise = Array.isArray(snap.workerRates) && snap.workerRates.length > 0
+    ? snap.workerRates.map(r => (Number(r.grossAmount) > 0 ? toP(r.grossAmount) : workerGrossPaise({
+        rate: r.offeredRate, bookingType: request?.bookingType || 'HOURLY', durationMinutes: diffMinutes, numberOfDays: days
+      })))
+    : Array(selectedWorkerCount).fill(perWorkerDefaultPaise);
   const workerReservePaise = hasSnapReserve
     ? toP(snap.maximumWorkerAmount)
-    : (Array.isArray(snap.workerRates) && snap.workerRates.length > 0
-      ? snap.workerRates.reduce((sum, r) => sum + (Number(r.grossAmount) > 0 ? toP(r.grossAmount) : workerGrossPaise({
-          rate: r.offeredRate, bookingType: request?.bookingType || 'HOURLY', durationMinutes: diffMinutes, numberOfDays: days
-        })), 0)
-      : defaultReservePaise);
+    : (Array.isArray(snap.workerRates) && snap.workerRates.length > 0 ? perWorkerPaise.reduce((a, b) => a + b, 0) : defaultReservePaise);
   const workerReserveAmount = toINR(workerReservePaise);
 
   const platformChargeRate = Number(snap.platformChargeRate ?? 1);
   const hasSnapFee = snap.platformChargeAmount !== undefined && snap.platformChargeAmount !== null && (hasSnapReserve || Number(snap.platformChargeAmount) > 0);
   const platformFeePaiseVal = hasSnapFee
     ? toP(snap.platformChargeAmount)
-    : platformFeePaise(workerReservePaise, platformChargeRate);
+    : (hasSnapReserve ? platformFeePaise(workerReservePaise, platformChargeRate) : platformFeeForWorkersPaise(perWorkerPaise, platformChargeRate));
   const platformFeeAmount = toINR(platformFeePaiseVal);
 
   const travelChargePaise = toP(snap.travelChargeTotal || 0);
@@ -539,17 +540,44 @@ exports.buildFarmerAmountForWorker = (request, assignment, extensions = []) => {
     return { total: cash.totalToCollect, paymentMethod: 'cash', status: paid ? 'paid' : 'due' };
   }
   const snap = request.financialSnapshot || {};
-  // travel is per worker (not split evenly): everything else is shared equally
-  const sharedP = Math.max(0, toP(snap.totalPayable || 0) - toP(snap.travelChargeTotal || 0));
-  let totalP = Math.round(sharedP / (Number(snap.selectedWorkerCount) || 1)) + toP(assignment.travelCharge || 0);
+  let totalP = exports.farmerShareOfBookingPaise(snap, assignment.workerId) + toP(assignment.travelCharge || 0);
   for (const ext of (extensions || []).filter(e => e && e.status === 'CONFIRMED' && e.paymentMode !== 'cash')) {
     const share = (ext.workerExtensions || []).find(w => w.status === 'ACCEPTED' && String(w.assignmentId) === String(assignment._id));
     if (!share) continue;
     const grossP = toP(share.extensionGrossAmount || 0);
-    totalP += grossP + Math.round((grossP * (Number(ext.platformFeeRate) || 0)) / 100);
+    const extRate = ext.platformFeeRate !== undefined && ext.platformFeeRate !== null ? Number(ext.platformFeeRate) : (Number(snap.platformChargeRate) || 0);
+    totalP += grossP + Math.round((grossP * extRate) / 100);
   }
   const paid = ['success', 'paid', 'PAID', 'SUCCESS'].includes(request.paymentStatus);
   return { total: toINR(totalP), paymentMethod: 'online', status: paid ? 'paid' : 'due' };
+};
+
+/**
+ * What the farmer paid at booking for ONE worker, excluding travel, in paise: that worker's own quoted pay plus the
+ * platform fee on it. The booking's platform fee is split over the workers by their pay (largest remainder), so the
+ * workers' shares always add up to exactly what was charged, for new (per-worker fee) and older (pooled fee) snapshots.
+ * Snapshots without per-worker rates (older bookings) are shared equally, as they were priced.
+ */
+exports.farmerShareOfBookingPaise = (snap, workerId) => {
+  const rates = Array.isArray(snap?.workerRates) ? snap.workerRates : [];
+  const feeTotalP = toP(snap?.platformChargeAmount || 0);
+  const idx = rates.findIndex(r => String(r.workerId) === String(workerId?._id || workerId));
+  if (idx === -1 || !rates.every(r => Number(r.grossAmount) >= 0)) {
+    const sharedP = Math.max(0, toP(snap?.totalPayable || 0) - toP(snap?.travelChargeTotal || 0));
+    return Math.round(sharedP / (Number(snap?.selectedWorkerCount) || rates.length || 1));
+  }
+  const grossP = rates.map(r => toP(r.grossAmount));
+  const sumG = grossP.reduce((a, b) => a + b, 0);
+  const rate = Number(snap?.platformChargeRate) || 0;
+  let fees = grossP.map(g => Math.round((g * rate) / 100));
+  if (fees.reduce((a, b) => a + b, 0) !== feeTotalP) {
+    // pooled fee (older snapshot): allocate it by pay, remainder paise to the largest fractions
+    const exact = grossP.map(g => (sumG > 0 ? (g * feeTotalP) / sumG : feeTotalP / grossP.length));
+    fees = exact.map(Math.floor);
+    let left = feeTotalP - fees.reduce((a, b) => a + b, 0);
+    exact.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).forEach(([, i]) => { if (left > 0) { fees[i]++; left--; } });
+  }
+  return grossP[idx] + fees[idx];
 };
 
 /**
@@ -596,6 +624,14 @@ exports.buildFarmerBill = (request, assignments = [], extensions = [], { isPaid 
   const base = baseSchedule(request, confirmed);
   const active = (assignments || []).filter(a => a && a.parentRequestId && ['CONFIRMED', 'COMPLETED'].includes(a.assignmentStatus));
   const common = { paymentMethod: isCash ? 'cash' : 'online', bookingType: isTheka ? 'THEKA' : (isDaily ? 'DAILY' : 'HOURLY'), platformFeeRate: Number(snap.platformChargeRate) || 0 };
+  // team THEKA: the farmer hands ALL the cash to the Team Leader, who pays each member their share
+  if (require('./teamThekaService').isTeamContract(request)) {
+    const leaderId = String(request.teamLeaderId?._id || request.teamLeaderId);
+    const lead = active.find(a => String(a.workerId?._id || a.workerId) === leaderId);
+    common.isTeamContract = true;
+    common.contractTotal = Number(request.contractTotal) || null;
+    common.teamLeader = { workerId: leaderId, assignmentId: lead?._id || null, name: lead?.workerId?.name || request.teamLeaderId?.name || null };
+  }
 
   if (isCash && active.length) {
     const workers = active.map(a => ({
@@ -711,7 +747,7 @@ exports.addWorkerDues = async (workerId, amount, session = null) => {
   const worker = await Worker.findById(workerId).session(session);
   if (!worker) throw new Error('Worker not found');
 
-  worker.outstandingDues += amount;
+  worker.outstandingDues = Math.round(((Number(worker.outstandingDues) || 0) + Number(amount)) * 100) / 100;
 
   if (worker.outstandingDues > settings.maxWorkerDues) {
     worker.isRestricted = true;
@@ -788,8 +824,8 @@ exports.applyWorkerPenalty = async (workerId, bookingId, penaltyEventId, penalty
       { $set: { _hadBal: { $gte: [{ $ifNull: ['$wallet.balance', 0] }, penaltyAmount] } } },
       {
         $set: {
-          'wallet.balance': { $cond: ['$_hadBal', { $subtract: [{ $ifNull: ['$wallet.balance', 0] }, penaltyAmount] }, { $ifNull: ['$wallet.balance', 0] }] },
-          outstandingDues: { $cond: ['$_hadBal', { $ifNull: ['$outstandingDues', 0] }, { $add: [{ $ifNull: ['$outstandingDues', 0] }, penaltyAmount] }] }
+          'wallet.balance': { $round: [{ $cond: ['$_hadBal', { $subtract: [{ $ifNull: ['$wallet.balance', 0] }, penaltyAmount] }, { $ifNull: ['$wallet.balance', 0] }] }, 2] },
+          outstandingDues: { $round: [{ $cond: ['$_hadBal', { $ifNull: ['$outstandingDues', 0] }, { $add: [{ $ifNull: ['$outstandingDues', 0] }, penaltyAmount] }] }, 2] }
         }
       },
       {

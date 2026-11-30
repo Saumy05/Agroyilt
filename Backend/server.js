@@ -244,6 +244,7 @@ app.use('/api/vendors/compliance', require('./routes/vendor-routes/compliance.ro
 app.use('/api/vendors/equipment', require('./routes/vendor-routes/equipment.routes'));
 app.use('/api/vendor/equipment', require('./routes/vendor-routes/equipment.routes'));
 app.use('/api/vendors/bids', require('./routes/vendor-routes/bid.routes'));
+app.use('/api/vendors/offers', require('./routes/vendor-routes/offer.routes'));
 app.use('/api/vendors', require('./routes/vendor-routes/labour.routes'));
 app.use('/api/vendors', require('./routes/vendor-routes/attendance.routes'));
 app.use('/api', require('./routes/common-routes/qr.routes'));
@@ -255,6 +256,7 @@ app.use('/api/workers', require('./routes/worker-routes/dashboard.routes'));
 app.use('/api/workers/wallet', require('./routes/worker-routes/wallet.routes'));
 app.use('/api/workers/team', require('./routes/worker-routes/team.routes'));
 app.use('/api/workers', require('./routes/worker-routes/workerRequests.routes'));
+app.use('/api/workers/member-payouts', require('./routes/worker-routes/memberPayout.routes')); // before /api/workers (its /:id)
 app.use('/api/workers/assignments', require('./routes/worker-routes/assignment.routes'));
 app.use('/api/workers', require('./routes/worker-routes/assignment.routes'));
 
@@ -299,6 +301,7 @@ app.use('/api/admin', require('./routes/admin-routes/walletManagement.routes'));
 app.use('/api/admin/website', require('./routes/admin-routes/websiteManagement.routes'));
 app.use('/api/admin', require('./routes/admin-routes/languageManagement.routes'));
 app.use('/api/admin/coupons', require('./routes/admin-routes/couponManagement.routes'));
+app.use('/api/admin/vendor-offers', require('./routes/admin-routes/vendorOfferManagement.routes'));
 app.use('/api/admin/kisan-suvidha', require('./routes/admin-routes/kisanSuvidhaManagement.routes'));
 app.use('/api/admin', require('./routes/admin-routes/adminPayout.routes'));
 app.use('/api/admin/admins', require('./routes/admin-routes/adminManagement.routes'));

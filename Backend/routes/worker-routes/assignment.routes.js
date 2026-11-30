@@ -18,6 +18,7 @@ router.post('/:id/resume-break',          authenticate, isWorker, wac.resumeBrea
 router.post('/:id/cancel',                authenticate, isWorker, wac.workerWithdraw);
 router.post('/:id/submit-proof',          authenticate, isWorker, wac.submitProof);
 router.post('/:id/verify-completion-otp', authenticate, isWorker, wac.verifyCompletionOtp);
+router.post('/:id/report-otp-unavailable', authenticate, isWorker, wac.reportEndOtpUnavailable);
 router.patch('/:id/location',             authenticate, isWorker, wac.updateLocation);
 
 // Dedicated DAILY Lifecycle Routes

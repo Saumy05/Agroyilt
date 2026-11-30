@@ -20,6 +20,62 @@ const RESOLUTIONS = [
     { id: 'CUSTOM_RESOLUTION', label: 'Other / custom resolution' }
 ];
 const bookingOf = (d) => d?.vendorBookingId || d?.workerRequestId || null;
+const inr = (n) => `₹${(Math.round(Number(n || 0) * 100) / 100).toLocaleString('en-IN')}`;
+
+/** Support decides one HOURLY / THEKA worker job: the worker's share of the agreed pay (the server settles it). */
+const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }) => {
+    const p = Math.min(100, Math.max(0, Number(pct) || 0));
+    const workerGross = Math.round(job.agreedPay * p) / 100;
+    const workerNet = Math.round((workerGross - Math.floor(workerGross * job.commissionRate) / 100) * 100) / 100;
+    const kind = job.isTeamContract
+        ? `Team theka · ${job.teamSize || '?'} people started`
+        : job.bookingType === 'THEKA' ? 'Theka (fixed contract)' : `Hourly${job.workedMinutes ? ` · ${job.workedMinutes} min worked` : ''}`;
+    const who = job.isTeamContract ? 'Team' : 'Worker';
+    return (
+        <div className="p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/60 space-y-3">
+            <div>
+                <p className="text-sm font-black text-gray-900">{job.isTeamContract ? "Decide the team's pay (whole contract)" : "Decide the worker's pay"}</p>
+                <p className="text-[11px] text-gray-600">
+                    {job.isTeamContract ? `Leader ${job.workerName}` : job.workerName}{job.isOfflineMember ? ' (offline member, paid via Team Leader)' : ''} · {kind} · agreed {inr(job.agreedPay)}{job.isTeamContract ? ' total' : ''} · {job.isCash ? 'Cash job' : 'Paid online'}
+                    {!job.workStopped && ' · worker never tapped Stop Work'}
+                </p>
+            </div>
+            <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-gray-700 shrink-0">{who} gets</span>
+                <input type="number" min="0" max="100" value={pct} onChange={(e) => setPct(e.target.value)}
+                    className="w-20 px-2 py-2 bg-white border border-gray-200 rounded-lg text-sm font-bold text-center focus:ring-2 focus:ring-emerald-500 outline-none" />
+                <span className="text-xs font-bold text-gray-700">%</span>
+                {[0, 50, 100].map(v => (
+                    <button key={v} type="button" onClick={() => setPct(String(v))}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border ${Number(pct) === v && pct !== '' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-600 border-gray-200'}`}>
+                        {v === 0 ? '0 (refund)' : v === 100 ? '100 (complete)' : `${v}%`}
+                    </button>
+                ))}
+            </div>
+            {job.isCash && (
+                <label className="flex items-start gap-2 text-[11px] text-gray-700 font-medium">
+                    <input type="checkbox" checked={cashCollected} onChange={(e) => setCashCollected(e.target.checked)} className="mt-0.5" />
+                    <span>The worker already received this cash from the farmer (confirmed with both)</span>
+                </label>
+            )}
+            {pct !== '' && (
+                <div className="text-[11px] bg-white rounded-xl border border-gray-100 p-3 space-y-1">
+                    <p><span className="text-gray-500">{who} pay:</span> <b>{inr(workerGross)}</b> ({inr(workerNet)} after {job.commissionRate}% commission){job.travelCharge > 0 && !job.isCash ? ` + travel ${inr(job.travelCharge)}` : ''}</p>
+                    {job.isTeamContract && job.teamSize > 0 && (
+                        <p><span className="text-gray-500">Each of {job.teamSize}:</span> about <b>{inr(Math.floor(workerGross * 100 / job.teamSize) / 100)}</b> (equal split; offline members' shares go to the leader)</p>
+                    )}
+                    {job.isCash ? (
+                        cashCollected || p === 0
+                            ? <p><span className="text-gray-500">Result:</span> job closes now{p > 0 ? '; commission is taken from the worker' : ', nothing is collected'}.</p>
+                            : <p><span className="text-gray-500">Result:</span> the farmer now owes <b>{inr(workerGross)}</b> + fee in cash / UPI QR, then gives the End OTP.</p>
+                    ) : (
+                        <p><span className="text-gray-500">Farmer refund:</span> <b>{inr(job.agreedPay - workerGross)}</b> to wallet (when every worker on the booking is finished).</p>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+};
 
 const AdminDisputes = () => {
     const [disputes, setDisputes] = useState([]);
@@ -31,6 +87,8 @@ const AdminDisputes = () => {
     const [resolutionNotes, setResolutionNotes] = useState('');
     const [resolutionType, setResolutionType] = useState('');
     const [amount, setAmount] = useState('');
+    const [workerPct, setWorkerPct] = useState('');
+    const [cashCollected, setCashCollected] = useState(false);
     const [submitting, setSubmitting] = useState(false);
 
     // Role Separation: Support Agent (investigate/view) vs Support Supervisor (financial resolve)
@@ -73,6 +131,8 @@ const AdminDisputes = () => {
                 setResolutionNotes(response.data.resolutionNotes || '');
                 setResolutionType('');
                 setAmount('');
+                setWorkerPct('');
+                setCashCollected(false);
                 setIsDetailsModalOpen(true);
             }
         } catch (error) {
@@ -83,6 +143,30 @@ const AdminDisputes = () => {
     const handleResolve = async (dismiss = false) => {
         if (!resolutionNotes.trim()) {
             return toastManager.error('Please enter resolution notes');
+        }
+        // one HOURLY / THEKA worker job: the decision is the worker's share of the agreed pay
+        const job = selectedDispute?.workerJob;
+        if (!dismiss && job?.canDecide) {
+            const p = Number(workerPct);
+            if (workerPct === '' || !Number.isFinite(p) || p < 0 || p > 100) return toastManager.error("Enter the worker's share (0–100 %)");
+            try {
+                setSubmitting(true);
+                const response = await adminDisputeService.resolveDispute(selectedDispute._id, {
+                    resolutionType: p === 100 ? 'ADMIN_COMPLETION_OVERRIDE' : p === 0 ? 'FULL_REFUND_TO_FARMER' : 'PARTIAL_SETTLEMENT',
+                    resolutionNotes, workerPayoutPercent: p, cashCollected
+                });
+                if (response.success) {
+                    toastManager.success('Decision saved and applied');
+                    refreshAdminCounts();
+                    setIsDetailsModalOpen(false);
+                    fetchDisputes();
+                }
+            } catch (error) {
+                toastManager.error(error?.response?.data?.message || 'Failed to apply the decision');
+            } finally {
+                setSubmitting(false);
+            }
+            return;
         }
         const chosen = RESOLUTIONS.find(r => r.id === resolutionType);
         if (!dismiss && !chosen) return toastManager.error('Select a resolution');
@@ -103,6 +187,24 @@ const AdminDisputes = () => {
             }
         } catch (error) {
             toastManager.error(error?.response?.data?.message || 'Failed to update dispute');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleMarkMemberPaid = async () => {
+        if (!resolutionNotes.trim()) return toastManager.error('Write in the notes how you confirmed the payment (e.g. called both, member confirmed)');
+        try {
+            setSubmitting(true);
+            const response = await adminDisputeService.markMemberPayoutPaid(selectedDispute._id, resolutionNotes.trim());
+            if (response.success) {
+                toastManager.success(response.message || 'Member payment recorded');
+                refreshAdminCounts();
+                setIsDetailsModalOpen(false);
+                fetchDisputes();
+            }
+        } catch (error) {
+            toastManager.error(error?.response?.data?.message || 'Failed to record the member payment');
         } finally {
             setSubmitting(false);
         }
@@ -344,6 +446,37 @@ const AdminDisputes = () => {
                             </div>
                         )}
 
+                        {/* Team theka: the Team Leader paying a team member */}
+                        {selectedDispute.memberPayout && (() => {
+                            const mp = selectedDispute.memberPayout;
+                            return (
+                                <div className={`p-4 rounded-2xl border-2 space-y-2 ${mp.status === 'PAID' ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}`}>
+                                    <p className="text-sm font-black text-gray-900">Team member payment · {inr(mp.amount)}</p>
+                                    <p className="text-[11px] text-gray-700">
+                                        Leader <b>{mp.leader?.name}</b>{mp.leader?.phone ? ` (📞 ${mp.leader.phone})` : ''} owes member <b>{mp.member?.name}</b>{mp.member?.phone ? ` (📞 ${mp.member.phone})` : ''}{mp.member?.isOfflineMember ? ', offline member' : ''}
+                                        {mp.workTitle ? ` for ${mp.workTitle}` : ''}.
+                                    </p>
+                                    <p className="text-[11px] text-gray-600">
+                                        {mp.source === 'cash' ? 'Cash job: the leader collected the team\'s cash.' : 'Paid online: the member\'s share is held in the leader\'s wallet (not withdrawable) until confirmed.'}
+                                        {' '}Normally confirmed {mp.confirmMethod === 'sms_otp' ? 'by the SMS code the member gives the leader' : 'by the member in their app'}.
+                                    </p>
+                                    {mp.status === 'PAID' ? (
+                                        <p className="text-[11px] font-bold text-emerald-700">Confirmed{mp.confirmedBy ? ` (${mp.confirmedBy.replace('_', ' ')})` : ''}{mp.confirmedAt ? ` on ${new Date(mp.confirmedAt).toLocaleDateString()}` : ''}.</p>
+                                    ) : canManage ? (
+                                        <>
+                                            <p className="text-[11px] text-gray-600">Call both. If the member confirms they were paid, write that in the notes below and mark it paid. {mp.source === 'online_held' ? 'This releases the held money to the leader.' : ''}</p>
+                                            <button type="button" onClick={handleMarkMemberPaid} disabled={submitting}
+                                                className="w-full py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-black disabled:opacity-50">
+                                                Mark member paid ({inr(mp.amount)})
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <p className="text-[11px] text-amber-800">A Support Supervisor (disputes.manage) can mark this paid.</p>
+                                    )}
+                                </div>
+                            );
+                        })()}
+
                         {/* Resolution Form */}
                         <div className="space-y-3 pt-4 border-t border-gray-100">
                             <p className="text-sm font-bold text-gray-800 flex items-center gap-2">
@@ -372,6 +505,12 @@ const AdminDisputes = () => {
                                     </div>
                                 ) : (
                                     <>
+                                    {selectedDispute.workerJob?.canDecide ? (
+                                        <WorkerJobDecision job={selectedDispute.workerJob} pct={workerPct} setPct={setWorkerPct} cashCollected={cashCollected} setCashCollected={setCashCollected} />
+                                    ) : (<>
+                                    {selectedDispute.workerJob && (
+                                        <p className="text-[11px] p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-gray-600">This worker job is already completed or cancelled{selectedDispute.workerJob.ruling ? ` (worker got ${selectedDispute.workerJob.ruling.workerPercent}%)` : ''}. Dismiss the dispute if nothing else is needed.</p>
+                                    )}
                                     <select
                                         value={resolutionType}
                                         onChange={(e) => setResolutionType(e.target.value)}
@@ -387,6 +526,7 @@ const AdminDisputes = () => {
                                             className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
                                         />
                                     )}
+                                    </>)}
                                     <div className="flex gap-3 pt-2">
                                         <button
                                             onClick={() => handleResolve(true)}

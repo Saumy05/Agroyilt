@@ -1,5 +1,33 @@
 import React, { useState, useEffect } from 'react';
 import { FiClock, FiAlertTriangle, FiPhone } from 'react-icons/fi';
+import { syncServerClock, nowMs } from '../../utils/serverClock';
+
+/**
+ * Rate of a time-based rental per hour / day / month, the way the server prices it: the machine's own rate,
+ * else the booked total divided back by the duration, plus attachment add-ons, times the pieces booked.
+ */
+export const rentalUnitRate = (booking) => {
+  const pieces = Number(booking.unitsBooked) > 0 ? Number(booking.unitsBooked) : 1;
+  const rentalType = booking.rental_type;
+  const bookedUnits = Math.max(1, Number(booking.estimatedDuration) || 1);
+  const eqPricing = booking.equipmentId?.pricing;
+  let unitRate = 0;
+  let usedBaseFallback = false;
+  if (rentalType === 'daily' && eqPricing?.daily?.isEnabled && Number(eqPricing.daily.price) > 0) {
+    unitRate = Number(eqPricing.daily.price);
+  } else if (rentalType === 'hourly' && eqPricing?.hourly?.isEnabled && Number(eqPricing.hourly.price) > 0) {
+    unitRate = Number(eqPricing.hourly.price);
+  } else if (Number(booking.basePrice) > 0) {
+    unitRate = Math.round((Number(booking.basePrice) / (bookedUnits * pieces)) * 100) / 100;
+    usedBaseFallback = true;
+  }
+  // Include add-on implement rates if present (only when not already rolled into basePrice fallback)
+  const implAddon = usedBaseFallback ? 0 : (booking.selectedImplements || []).reduce((sum, impl) => {
+    const p = impl?.pricing?.[rentalType];
+    return sum + (p?.isEnabled && Number(p.price) > 0 ? Number(p.price) : 0);
+  }, 0);
+  return (unitRate + implAddon) * pieces;
+};
 
 /**
  * RentalTimer - Countdown & Overdue/Overtime Timer for active machinery rentals.
@@ -10,6 +38,7 @@ import { FiClock, FiAlertTriangle, FiPhone } from 'react-icons/fi';
  * @param {'farmer'|'vendor'} props.role - Viewer role
  */
 export const RentalTimer = ({ booking, role = 'farmer' }) => {
+  syncServerClock(booking?.serverTime);
   const [timeLeft, setTimeLeft] = useState(0);
   const [isOverdue, setIsOverdue] = useState(false);
   const [overdueMs, setOverdueMs] = useState(0);
@@ -24,14 +53,17 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
     const startedTime = new Date(booking.startedAt).getTime();
     const duration = booking.estimatedDuration || 1;
     // Calculate total duration in milliseconds
+    // a month is 30 days, the same as the price and the overdue reminder on the server
     const durationMs = booking.rental_type === 'hourly'
       ? duration * 60 * 60 * 1000
-      : duration * 24 * 60 * 60 * 1000;
+      : booking.rental_type === 'monthly'
+        ? duration * 30 * 24 * 60 * 60 * 1000
+        : duration * 24 * 60 * 60 * 1000;
 
     const targetMs = startedTime + durationMs;
 
     const updateTimer = () => {
-      const now = Date.now();
+      const now = nowMs();
       const remaining = targetMs - now;
       if (remaining <= 0) {
         setTimeLeft(0);
@@ -56,26 +88,8 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
 
   if (!isTimeBased || !isActive || !booking.startedAt) return null;
 
-  const pieces = Number(booking.unitsBooked) > 0 ? Number(booking.unitsBooked) : 1;
   const rentalType = booking.rental_type;
-  const bookedUnits = Math.max(1, Number(booking.estimatedDuration) || 1);
-  const eqPricing = booking.equipmentId?.pricing;
-  let unitRate = 0;
-  let usedBaseFallback = false;
-  if (rentalType === 'daily' && eqPricing?.daily?.isEnabled && Number(eqPricing.daily.price) > 0) {
-    unitRate = Number(eqPricing.daily.price);
-  } else if (rentalType === 'hourly' && eqPricing?.hourly?.isEnabled && Number(eqPricing.hourly.price) > 0) {
-    unitRate = Number(eqPricing.hourly.price);
-  } else if (Number(booking.basePrice) > 0) {
-    unitRate = Math.round((Number(booking.basePrice) / (bookedUnits * pieces)) * 100) / 100;
-    usedBaseFallback = true;
-  }
-  // Include add-on implement rates if present (only when not already rolled into basePrice fallback)
-  const implAddon = usedBaseFallback ? 0 : (booking.selectedImplements || []).reduce((sum, impl) => {
-    const p = impl?.pricing?.[rentalType];
-    return sum + (p?.isEnabled && Number(p.price) > 0 ? Number(p.price) : 0);
-  }, 0);
-  const rate = (unitRate + implAddon) * pieces;
+  const rate = rentalUnitRate(booking);
   const unitLabel = rentalType === 'hourly' ? 'hr' : rentalType === 'daily' ? 'day' : 'month';
 
   const formatTime = (ms) => {
@@ -98,7 +112,9 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
   const unitMs = rentalType === 'daily' ? 86400000 : 3600000;
   const billableOverdueMs = Math.max(0, overdueMs - graceMs);
   const overdueUnits = billableOverdueMs > 0 ? Math.ceil(billableOverdueMs / unitMs) : 0;
-  const estimatedExtraCost = overdueUnits * rate;
+  // a monthly rental is billed at its flat price on the server: keeping it longer adds no overtime charge
+  const isMonthly = rentalType === 'monthly';
+  const estimatedExtraCost = isMonthly ? 0 : overdueUnits * rate;
 
   if (isOverdue) {
     return (
@@ -129,14 +145,16 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
           </div>
           <div className="flex justify-between items-center text-amber-800 font-bold border-t border-amber-100 pt-1">
             <span>Estimated Extra Charge:</span>
-            <span className="font-mono text-orange-700">+₹{estimatedExtraCost.toFixed(2)}</span>
+            <span className="font-mono text-orange-700">{isMonthly ? 'None (flat monthly price)' : `+₹${estimatedExtraCost.toFixed(2)}`}</span>
           </div>
         </div>
 
         <p className="text-[11px] text-amber-800/90 leading-relaxed font-medium">
           {role === 'vendor'
             ? 'The agreed rental duration has elapsed. Once the farmer returns the equipment, verify return condition to generate final bill including overtime.'
-            : 'The agreed rental return time has passed. Extra time will be charged upon return at the listed rate until the owner confirms your Return.'}
+            : isMonthly
+              ? 'The agreed rental return time has passed. Please return the equipment to the owner.'
+              : 'The agreed rental return time has passed. Extra time will be charged upon return at the listed rate until the owner confirms your Return.'}
         </p>
 
         {role === 'vendor' && booking.userId?.phone ? (

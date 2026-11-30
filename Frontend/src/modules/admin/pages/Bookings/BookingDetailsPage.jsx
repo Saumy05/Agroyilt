@@ -306,7 +306,7 @@ const BookingDetailsPage = () => {
                             { label: 'Cancellation penalty', value: n(bill.penaltyCharges), hideZero: true }
                         ] : [
                             { label: 'Base service charge', value: n(booking.basePrice) },
-                            ...(n(booking.discount) > 0 ? [{ label: `Promo discount${booking.couponCode ? ` (${booking.couponCode})` : ''}`, value: -n(booking.discount), isCredit: true }] : []),
+                            ...(n(booking.discount) > 0 ? [{ label: booking.discountFundedBy === 'vendor' ? `Vendor offer${booking.vendorOffer?.title ? ` (${booking.vendorOffer.title})` : ''} · paid by vendor` : `Promo discount${booking.couponCode ? ` (${booking.couponCode})` : ''} · paid by platform`, value: -n(booking.discount), isCredit: true }] : []),
                             { label: `GST${gstPct != null ? ` (${gstPct}%)` : ''}`, value: n(booking.tax) },
                             { label: 'Visiting charges', value: n(booking.visitingCharges), hideZero: true },
                             { label: 'Travel charge (to vendor)', value: n(booking.travelCharge), hideZero: true },

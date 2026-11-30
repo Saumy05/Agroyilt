@@ -50,14 +50,19 @@ const deductCashCommissionOnce = async ({ workerId, amount, key, referenceId }) 
     if (err && err.code === 11000) return { applied: false, duplicate: true };
     throw err;
   }
-  // One atomic pipeline update: balance floors at 0 and whatever the wallet could not cover is added to dues.
+  // A Team Leader's wallet may hold offline members' pay (team THEKA): that money is not theirs to pay app dues with.
+  const held = await require('./memberPayoutService').heldForLeader(workerId);
+  // the part of a balance that may be spent: balance − held, never below 0
+  const spendable = (field) => ({ $max: [0, { $subtract: [{ $ifNull: [field, 0] }, held] }] });
+  // One atomic pipeline update: balance floors at the held amount and whatever it could not cover is added to dues.
+  // rounded to the paisa on every write: adding decimals in floating point drifts (169.98999999999998)
   await Worker.updateOne({ _id: workerId }, [{
     $set: {
-      outstandingDues: { $add: [{ $ifNull: ['$outstandingDues', 0] }, { $max: [0, { $subtract: [amount, { $ifNull: ['$wallet.balance', 0] }] }] }] },
-      'wallet.balance': { $max: [0, { $subtract: [{ $ifNull: ['$wallet.balance', 0] }, amount] }] }
+      outstandingDues: { $round: [{ $add: [{ $ifNull: ['$outstandingDues', 0] }, { $max: [0, { $subtract: [amount, spendable('$wallet.balance')] }] }] }, 2] },
+      'wallet.balance': { $round: [{ $subtract: [{ $ifNull: ['$wallet.balance', 0] }, { $min: [amount, spendable('$wallet.balance')] }] }, 2] }
     }
   }]);
-  await Wallet.updateOne({ _id: wallet._id }, [{ $set: { balance: { $max: [0, { $subtract: [{ $ifNull: ['$balance', 0] }, amount] }] } } }]);
+  await Wallet.updateOne({ _id: wallet._id }, [{ $set: { balance: { $round: [{ $subtract: [{ $ifNull: ['$balance', 0] }, { $min: [amount, spendable('$balance')] }] }, 2] } } }]);
   await WalletTransaction.updateOne({ idempotencyKey: key }, { $set: { status: 'completed' } });
   return { applied: true };
 };
@@ -73,6 +78,8 @@ const deductCashCommissionOnce = async ({ workerId, amount, key, referenceId }) 
 const repriceHourlyByTime = async (assignmentId) => {
   const a = await IndWorkerAssignment.findById(assignmentId);
   if (!a || a.bookingType === 'DAILY' || a.bookingType === 'THEKA' || a.settlementStatus !== 'PENDING' || a.completionStatus !== 'PENDING') return { repriced: false };
+  // support already decided this job's pay in a dispute: never price it again from the hourly rate
+  if (a.endOtpDispute && a.endOtpDispute.workerPercent != null) return { repriced: false };
   if (!a.workStartedAt || !(Number(a.agreedRate) > 0)) return { repriced: false };
 
   const parent = await WorkerBookingRequest.findById(a.parentRequestId).select('durationMinutes startTime endTime');
@@ -436,24 +443,44 @@ const syncParentProgress = async (parentId) => {
 };
 
 // ── refunds ──────────────────────────────────────────────────────────────────────────────────────
-const extensionTotals = async (assignmentId) => {
-  const exts = await IndWorkerExtension.find({ status: 'CONFIRMED', 'workerExtensions.assignmentId': assignmentId });
+/**
+ * The paid-for extensions that were really APPLIED to this assignment (appliedExtensionIds). A confirmed extension that
+ * could not be applied to it (assignment already settled / cancelled) was refunded at payment time and must not count here.
+ * Cash extensions are never part of an online prepayment, so they are left out.
+ */
+const appliedExtensionTotals = async (a) => {
+  const applied = (a.appliedExtensionIds || []).map(String);
+  if (!applied.length) return { grossPaise: 0, days: 0 };
+  const exts = await IndWorkerExtension.find({ _id: { $in: applied }, status: 'CONFIRMED', paymentMode: { $ne: 'cash' } });
   let gross = 0; let days = 0;
   for (const e of exts) {
-    const w = e.workerExtensions.find(x => String(x.assignmentId) === String(assignmentId) && x.status === 'ACCEPTED');
-    if (w) { gross += toP(w.extensionGrossAmount || 0); days += Number(w.additionalDays || 0); }
+    const w = e.workerExtensions.find(x => String(x.assignmentId) === String(a._id) && x.status === 'ACCEPTED');
+    if (w) { gross += toP(w.extensionGrossAmount || 0); days += Number(w.additionalDays || e.additionalDays || 0); }
   }
   return { grossPaise: gross, days };
 };
 
-/** Gross the worker earned from the ORIGINAL booking (paid-for extensions are priced and paid separately). */
-const baseActualPaise = async (a) => {
-  const ext = await extensionTotals(a._id);
+/**
+ * Worker money the farmer prepaid for ONE assignment that it did not earn:
+ *   DAILY : (its share of the booking + its applied extensions) − agreed day rate × days worked
+ *   HOURLY: nothing beyond the base refund (grossAmount already = time worked + applied extensions)
+ * Returned as { paidPaise, earnedPaise } so the booking refund and the early refund use the SAME numbers.
+ */
+const assignmentPaidVsEarned = async (a, parent) => {
+  const ext = await appliedExtensionTotals(a);
+  const own = ((parent?.financialSnapshot?.workerRates) || []).find(r => String(r.workerId) === String(a.workerId));
   if (a.bookingType === 'DAILY') {
-    const baseDays = Math.max(0, (Number(a.bookedDays) || 1) - ext.days);
-    return toP(a.agreedRate) * Math.min(Number(a.workedDays) || 0, baseDays);
+    const bookedDays = Math.max(0, Number(a.bookedDays) || 1);
+    const baseDays = Math.max(0, bookedDays - ext.days);
+    const baseShareP = own && Number(own.grossAmount) > 0 ? toP(own.grossAmount) : toP(a.agreedRate) * baseDays;
+    // once settled, what the worker was paid is authoritative (settlement may price days the counter missed)
+    const earnedPaise = a.settlementStatus === 'SETTLED'
+      ? toP(a.grossAmount)
+      : toP(a.agreedRate) * Math.min(Number(a.workedDays) || 0, bookedDays);
+    return { paidPaise: baseShareP + ext.grossPaise, earnedPaise, extPaise: ext.grossPaise };
   }
-  return Math.max(0, toP(a.grossAmount) - ext.grossPaise);
+  // HOURLY / THEKA: what the worker is paid is grossAmount (time worked + applied extensions)
+  return { paidPaise: null, earnedPaise: toP(a.grossAmount), extPaise: ext.grossPaise };
 };
 
 const creditFarmerOnce = async ({ parent, amount, key, reason, description, meta }) => {
@@ -486,14 +513,26 @@ const processBookingRefund = async (parentId) => {
     const snap = parent.financialSnapshot;
     if (!snap || !snap.maximumWorkerAmount) return { success: false, message: 'No financial snapshot found' };
 
-    const asg = await IndWorkerAssignment.find({ parentRequestId: parent._id, assignmentStatus: { $ne: 'CANCELLED' } });
-    let actualPaise = 0;
-    for (const a of asg) actualPaise += await baseActualPaise(a);
+    // refund = everything prepaid for worker pay (reserve + applied extensions + travel of workers who never came)
+    //          − what the workers actually earn − what was already refunded early
+    const asg = await IndWorkerAssignment.find({ parentRequestId: parent._id });
+    let actualPaise = 0; let extPaidPaise = 0; let unusedTravelPaise = 0;
+    for (const a of asg) {
+      if (a.assignmentStatus === 'CANCELLED') { unusedTravelPaise += toP(a.travelCharge || 0); continue; }
+      const pe = await assignmentPaidVsEarned(a, parent);
+      actualPaise += pe.earnedPaise;
+      extPaidPaise += pe.extPaise;
+    }
 
-    const totalPaise = Math.max(0, toP(snap.maximumWorkerAmount) - actualPaise);
+    const totalPaise = Math.max(0, toP(snap.maximumWorkerAmount) + extPaidPaise + unusedTravelPaise - actualPaise);
     const alreadyPaise = toP(parent.refundAmount || 0);
     const duePaise = totalPaise - alreadyPaise;
-    if (duePaise <= 0) return { success: true, message: 'No refund due', refundAmount: 0 };
+    if (duePaise <= 0) {
+      // nothing (more) to give back: mark it done so the reconciler stops re-checking this booking
+      // refundAmount is set too (0 if nothing was refunded), so screens show the real figure, not their own estimate
+      await WorkerBookingRequest.updateOne({ _id: parent._id, refundCredited: { $ne: true } }, { $set: { refundCredited: true, refundCreditedAt: new Date(), refundAmount: toINR(alreadyPaise) } });
+      return { success: true, message: 'No refund due', refundAmount: 0 };
+    }
 
     const amount = toINR(duePaise);
     const bookingRef = parent.bookingNumber || require('../utils/bookingRef').requestRef(parent._id);
@@ -530,10 +569,10 @@ const refundUnusedDays = async (assignmentId) => {
   const parent = await WorkerBookingRequest.findById(a.parentRequestId);
   if (!parent || !isPaidOnline(parent)) return { success: true, refundAmount: 0 };
 
-  const ext = await extensionTotals(a._id);
-  const baseDays = Math.max(0, (Number(a.bookedDays) || 1) - ext.days);
-  const unusedDays = Math.max(0, baseDays - (Number(a.workedDays) || 0));
-  const amount = toINR(toP(a.agreedRate) * unusedDays);
+  // the unworked days of the booking AND of any paid extension: the same numbers the final booking refund uses
+  const pe = await assignmentPaidVsEarned(a, parent);
+  const unusedDays = Math.max(0, (Number(a.bookedDays) || 1) - (Number(a.workedDays) || 0));
+  const amount = toINR(Math.max(0, pe.paidPaise - pe.earnedPaise));
   if (amount <= 0) return { success: true, refundAmount: 0 };
 
   const res = await creditFarmerOnce({
@@ -551,17 +590,23 @@ const refundWorkerReserveShare = async (assignmentId, { actor = 'farmer', actorI
   if (!a) return { success: false };
   const parent = await WorkerBookingRequest.findById(a.parentRequestId);
   if (!parent || !isPaidOnline(parent)) return { success: true, refundAmount: 0 };
+  // team THEKA: one price for the whole task, which the rest of the team still does: the share stays in the contract
+  // and is re-split among the people who start (services/teamThekaService.js)
+  if (require('./teamThekaService').isTeamContract(parent)) return { success: true, refundAmount: 0 };
   const snap = parent.financialSnapshot || {};
   const count = Number(snap.selectedWorkerCount) || (parent.selectedWorkerIds || []).length || 1;
   // new snapshots know each worker's own gross; older ones only the pooled reserve, shared equally
   const own = (snap.workerRates || []).find(r => String(r.workerId) === String(a.workerId));
-  const amount = own && Number(own.grossAmount) > 0
-    ? toINR(toP(own.grossAmount))
-    : toINR(Math.round(toP(snap.maximumWorkerAmount || 0) / count));
+  const shareP = own && Number(own.grossAmount) > 0
+    ? toP(own.grossAmount)
+    : Math.round(toP(snap.maximumWorkerAmount || 0) / count);
+  // the travel charge was this worker's own money for a trip that never happened: it goes back too
+  // (the platform fee is retained, unchanged policy)
+  const amount = toINR(shareP + toP(a.travelCharge || 0));
   if (amount <= 0) return { success: true, refundAmount: 0 };
   const res = await creditFarmerOnce({
     parent, amount, key: `worker_removed_refund_${a._id}`, reason: 'refund',
-    description: `Refund ₹${amount} for a worker removed before starting work`, meta: { type: 'worker_removed_refund', assignmentId: a._id.toString() }
+    description: `Refund ₹${amount} for a worker removed before starting work${Number(a.travelCharge) > 0 ? ` (incl. ₹${a.travelCharge} travel)` : ''}`, meta: { type: 'worker_removed_refund', assignmentId: a._id.toString() }
   });
   if (res.applied) await addRefunded(parent._id, amount, { $push: { auditLog: audit('worker_removed_refund', actor, actorId, { assignmentId: a._id, amount }) } });
   return { success: true, refundAmount: res.applied ? amount : 0 };
@@ -580,7 +625,13 @@ const reconcile = async () => {
   }).select('_id parentRequestId').limit(100).lean();
   for (const s of stuck) {
     const r = await settleAssignment(s._id);
-    if (r.claimed && !r.error) { out.settlements++; await finishParent(s.parentRequestId); }
+    if (r.claimed && !r.error) {
+      out.settlements++;
+      await finishParent(s.parentRequestId);
+      // team THEKA: what the leader now holds for this member (idempotent; does nothing for other bookings)
+      try { await require('./memberPayoutService').recordForTeam(s.parentRequestId); }
+      catch (e) { console.error('[reconcile] member payouts failed:', e.message); }
+    }
   }
   const unrefunded = await WorkerBookingRequest.find({ status: 'completed', paymentMethod: 'online', refundCredited: { $ne: true } }).select('_id').limit(100).lean();
   for (const p of unrefunded) {

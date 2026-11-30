@@ -272,7 +272,10 @@ const BookingTrack = () => {
     }
   };
 
+  const resumingRef = useRef(new Set());
   const handleResumeBreak = async (assignmentId) => {
+    if (resumingRef.current.has(assignmentId)) return;
+    resumingRef.current.add(assignmentId);
     try {
       setBreakActionLoadingId(assignmentId);
       const res = await workerBookingService.resumeBreak(id, assignmentId);
@@ -283,9 +286,12 @@ const BookingTrack = () => {
         toastManager.error(res?.message || 'Failed to resume work');
       }
     } catch (err) {
-      toastManager.error(err.response?.data?.message || 'Failed to resume work');
+      // 409: the break already ended (the worker resumed it, or it ran out on the server) -> just show the fresh state
+      if (err.response?.status === 409) fetchSnapshot(false);
+      else toastManager.error(err.response?.data?.message || 'Failed to resume work');
     } finally {
       setBreakActionLoadingId(null);
+      resumingRef.current.delete(assignmentId);
     }
   };
 

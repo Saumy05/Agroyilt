@@ -127,6 +127,17 @@
   },
   {
     "category": "OPERATIONS",
+    "title": "Vendor Offers",
+    "route": "/admin/vendor-offers",
+    "badgeKey": "vendorOffers",
+    "allowedRoles": [
+      "super_admin",
+      "admin"
+    ],
+    "children": []
+  },
+  {
+    "category": "OPERATIONS",
     "title": "Coupons & Offers",
     "route": "/admin/coupons",
     "allowedRoles": [

@@ -569,6 +569,12 @@ exports.submitProof = async (req, res) => {
     if (existing.visitOtpStatus !== 'VERIFIED') {
       return res.status(400).json({ success: false, message: 'Visit OTP must be verified before submitting work proof.' });
     }
+    // team THEKA (one price for one task): the leader stops the work for the whole team
+    const teamSvc = require('../../services/teamThekaService');
+    const teamParent = await teamSvc.teamContractOf(existing);
+    if (teamParent && !teamSvc.isLeaderJob(existing, teamParent)) {
+      return res.status(409).json({ success: false, message: 'Your Team Leader stops the work for the whole team when the task is done.' });
+    }
 
     // only while the work is open: never after completion / settlement
     let assignment = await IndWorkerAssignment.findOneAndUpdate(
@@ -591,8 +597,19 @@ exports.submitProof = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Work can no longer be submitted for this assignment.' });
     }
 
+    // team THEKA: members who never came are taken off and the total is re-split among those who started
+    if (teamParent) {
+      try {
+        await teamSvc.prepareTeamFinish(assignment.parentRequestId, { actorId: workerId });
+      } catch (e) {
+        console.error('[submitProof] team split failed:', e);
+        return res.status(e.status || 500).json({ success: false, message: e.status ? e.message : 'Could not finish the team job. Please try again.' });
+      }
+      assignment = await IndWorkerAssignment.findById(assignment._id);
+    }
+
     // HOURLY pay follows the time actually worked: price it now so the cash to collect and the settlement agree
-    if (assignment.bookingType !== 'DAILY') {
+    if (assignment.bookingType !== 'DAILY' && !teamParent) {
       try { await settlement.repriceHourlyByTime(assignment._id); } catch (e) { console.error('[submitProof] time pricing failed:', e); }
       assignment = await IndWorkerAssignment.findById(assignment._id);
     }
@@ -603,8 +620,10 @@ exports.submitProof = async (req, res) => {
     });
     await notify({
       recipientType: 'user', recipientId: assignment.farmerId, type: 'worker_work_submitted',
-      title: 'Worker has stopped work',
-      message: 'Please check the work. If you are satisfied, share the End OTP from your tracking screen with the worker.',
+      title: teamParent ? 'The team says the task is done' : 'Worker has stopped work',
+      message: teamParent
+        ? 'Please check the work. If you are satisfied, share the End OTP with the Team Leader (one OTP for the whole team).'
+        : 'Please check the work. If you are satisfied, share the End OTP from your tracking screen with the worker.',
       relatedId: assignment.parentRequestId, relatedType: 'WorkerBookingRequest',
       data: { assignmentId: assignment._id }
     });
@@ -655,6 +674,17 @@ exports.verifyCompletionOtp = async (req, res) => {
     const dayIdx = assignment.currentDayIndex || 1;
     const log = isDaily ? assignment.dailyLogs?.find(l => l.dayNumber === dayIdx) : null;
 
+    // team THEKA: one End OTP for the whole team, entered by the leader
+    const teamSvc = require('../../services/teamThekaService');
+    const teamParent = isDaily ? null : await teamSvc.teamContractOf(assignment);
+    if (teamParent && !teamSvc.isLeaderJob(assignment, teamParent)) {
+      return res.status(409).json({ success: false, message: 'Your Team Leader enters the one End OTP for the whole team.' });
+    }
+    const finishTeam = async () => {
+      const t = await teamSvc.completeTeam(assignment.parentRequestId, { actorId: workerId });
+      return { assignment: await IndWorkerAssignment.findById(assignmentId), error: t.failed ? new Error('team settlement pending') : null };
+    };
+
     if (isDaily) {
       if (!log) return res.status(400).json({ success: false, message: `Day ${dayIdx} attendance record not found.` });
       if (log.workStatus === 'COMPLETED') {
@@ -675,7 +705,7 @@ exports.verifyCompletionOtp = async (req, res) => {
 
     // HOURLY retry of a settlement that previously failed (OTP was already accepted)
     if (!isDaily && assignment.completionStatus === 'OTP_VERIFIED') {
-      const r = await settleAndFinish(assignmentId);
+      const r = teamParent ? await finishTeam() : await settleAndFinish(assignmentId);
       return respondCompletion(res, r.assignment, r);
     }
 
@@ -708,6 +738,11 @@ exports.verifyCompletionOtp = async (req, res) => {
       return res.json({ success: true, message: 'Completion already verified.', data: await IndWorkerAssignment.findById(assignmentId) });
     }
     if (result.status !== 'verified') return sendOtpFailure(res, result, 'Completion OTP');
+
+    // the farmer gave the End OTP after the worker reported it unavailable: close that report
+    if (!isDaily && assignment.endOtpDispute?.isActive) {
+      try { await require('../../services/workerEndOtpDisputeService').closeOnOtp(assignmentId); } catch (e) { console.warn('[verifyCompletionOtp] closing End OTP report failed:', e.message); }
+    }
 
     if (proofUrl && assignment.legacyBookingId) {
       Booking.updateOne({ _id: assignment.legacyBookingId }, {
@@ -787,7 +822,7 @@ exports.verifyCompletionOtp = async (req, res) => {
       }
     }
 
-    const r = await settleAndFinish(assignmentId);
+    const r = teamParent ? await finishTeam() : await settleAndFinish(assignmentId);
     return respondCompletion(res, r.assignment, r);
   } catch (err) {
     console.error('[verifyCompletionOtp]', err);
@@ -875,6 +910,14 @@ exports.workerWithdraw = async (req, res) => {
     }
     if (settlement.hasStarted(assignment) || assignment.settlementStatus !== 'PENDING' || assignment.completionStatus !== 'PENDING') {
       return res.status(409).json({ success: false, message: 'You cannot withdraw after the work has started. Please contact support.' });
+    }
+    // team THEKA: the leader finishes the task for the team (one End OTP); the team cannot go on without them
+    {
+      const teamSvc = require('../../services/teamThekaService');
+      const team = await teamSvc.teamContractOf(assignment);
+      if (team && teamSvc.isLeaderJob(assignment, team)) {
+        return res.status(409).json({ success: false, message: 'You lead this team theka, so you cannot withdraw alone. Please contact support to cancel the booking.' });
+      }
     }
 
     const cancelSvc = require('../../services/workerBookingCancelService');
@@ -1255,3 +1298,29 @@ exports.verifyDailyVisitOtp = exports.verifyVisitOtp;
 exports.verifyDailyCompletionOtp = exports.verifyCompletionOtp;
 
 
+
+/**
+ * POST /api/worker/assignments/:id/report-otp-unavailable
+ * The worker stopped work but the farmer will not give the End OTP: opens an urgent dispute with the work photos.
+ * Body: { reason: FARMER_NOT_ANSWERING | FARMER_DISPUTING_WORK | FARMER_LEFT_FIELD, notes?, photos?: [url] }
+ */
+exports.reportEndOtpUnavailable = async (req, res) => {
+  try {
+    const workerId = await actingWorkerId(req); // an offline member's Team Leader acts for them
+    const { reason, notes, photos } = req.body || {};
+    const { assignment, dispute } = await require('../../services/workerEndOtpDisputeService')
+      .reportEndOtpUnavailable({ assignmentId: req.params.id, workerId, reason, notes, photos });
+    emitSafe(`booking_req:${assignment.parentRequestId}`, 'assignment_end_otp_reported', {
+      requestId: assignment.parentRequestId, assignmentId: assignment._id, disputeId: dispute._id, serverTimestamp: new Date()
+    });
+    return res.json({
+      success: true,
+      message: 'Reported. Support will review your photos and contact the farmer. If the farmer gives the End OTP, you can still enter it.',
+      data: { assignmentId: assignment._id, disputeId: dispute._id, endOtpDispute: assignment.endOtpDispute }
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message });
+    console.error('[reportEndOtpUnavailable]', err);
+    return res.status(500).json({ success: false, message: 'Could not report this. Please try again.' });
+  }
+};

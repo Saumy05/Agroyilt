@@ -22,6 +22,9 @@ const EMBEDDED = { User, Worker };
 
 const DUPLICATE = 11000;
 
+/** Aggregation expression: field + amount, rounded to the paisa. */
+const addRounded = (field, amount) => ({ $round: [{ $add: [{ $ifNull: [field, 0] }, amount] }, 2] });
+
 const ensureWallet = async (ownerId, ownerModel) => {
   await Wallet.updateOne(
     { userId: ownerId, userModel: ownerModel },
@@ -59,9 +62,10 @@ const applyOnce = async ({ ownerId, ownerModel, amount, key, reason, referenceId
     throw err;
   }
 
-  const updated = await Wallet.findOneAndUpdate({ _id: wallet._id }, { $inc: { balance: amount } }, { new: true });
+  // add-and-round in one atomic pipeline update: a plain $inc of decimals drifts (0.1 + 0.2 = 0.30000000000000004)
+  const updated = await Wallet.findOneAndUpdate({ _id: wallet._id }, [{ $set: { balance: addRounded('$balance', amount) } }], { new: true });
   const Model = EMBEDDED[ownerModel];
-  if (Model) await Model.updateOne({ _id: ownerId }, { $inc: { 'wallet.balance': amount } });
+  if (Model) await Model.updateOne({ _id: ownerId }, [{ $set: { 'wallet.balance': addRounded('$wallet.balance', amount) } }]);
   await WalletTransaction.updateOne({ idempotencyKey: key }, { $set: { status: 'completed' } });
   return { applied: true, duplicate: false, balance: updated.balance };
 };
@@ -94,7 +98,7 @@ const debitIfEnough = async ({ ownerId, ownerModel, amount, key, reason, referen
     throw err;
   }
 
-  const updated = await Wallet.findOneAndUpdate({ _id: wallet._id, balance: { $gte: amount } }, { $inc: { balance: -amount } }, { new: true });
+  const updated = await Wallet.findOneAndUpdate({ _id: wallet._id, balance: { $gte: amount } }, [{ $set: { balance: addRounded('$balance', -amount) } }], { new: true });
   if (!updated) {
     await WalletTransaction.updateOne({ idempotencyKey: key }, { $set: { status: 'failed' } });
     const fresh = await Wallet.findById(wallet._id).select('balance').lean();

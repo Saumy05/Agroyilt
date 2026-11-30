@@ -158,7 +158,9 @@ const getBookingById = async (req, res) => {
       data: {
         ...maskUnassignedPii(toProviderView(booking)),
         vendorEarnings: bill ? bill.vendorTotalEarning : estimateVendorEarning(booking, payoutPct),
-        vendorEarningIsEstimate: !bill
+        vendorEarningIsEstimate: !bill,
+        // lets the app correct a wrong phone clock, so the operator's and the farmer's timers match
+        serverTime: new Date()
       }
     });
   } catch (error) {

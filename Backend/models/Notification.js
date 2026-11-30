@@ -35,6 +35,9 @@ const notificationSchema = new mongoose.Schema({
     type: String,
     required: true,
     enum: [
+      'vendor_offer_submitted', // admin: a vendor offer is waiting for approval
+      'vendor_offer_approved',  // vendor: offer approved and live
+      'vendor_offer_rejected',  // vendor: offer rejected (with reason)
       'booking_created',
       'booking_request',      // New booking request to vendor
       'booking_requested',    // New booking created confirmation to user

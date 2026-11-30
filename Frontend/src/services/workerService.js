@@ -92,6 +92,18 @@ const workerService = {
     return response.data;
   },
 
+  // Team theka: what a Team Leader owes each member / what a member is owed
+  getMemberPayouts: async () => (await api.get('/workers/member-payouts')).data,
+  confirmMemberPayout: async (id, otp) => (await api.post(`/workers/member-payouts/${id}/confirm`, { otp })).data,
+  resendMemberPayoutOtp: async (id) => (await api.post(`/workers/member-payouts/${id}/resend-otp`)).data,
+  confirmMemberPayoutReceived: async (id) => (await api.post(`/workers/member-payouts/${id}/received`)).data,
+
+  // Farmer will not give the End OTP after Stop Work: opens an urgent support dispute with the work photos
+  reportEndOtpUnavailable: async (assignmentId, { reason, notes = '', photos = [] }) => {
+    const response = await api.post(`/workers/assignments/${assignmentId}/report-otp-unavailable`, { reason, notes, photos });
+    return response.data;
+  },
+
   verifyAssignmentCompletionOtp: async (assignmentId, otp) => {
     const response = await api.post(`/workers/assignments/${assignmentId}/verify-completion-otp`, { otp });
     return response.data;

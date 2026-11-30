@@ -482,7 +482,9 @@ const WorkerSelectionPayment = () => {
           <div className="bg-emerald-50 border border-emerald-100 rounded-3xl p-5 flex gap-3">
             <FiShield className="text-emerald-600 shrink-0 mt-0.5" size={20} />
             <p className="text-xs text-emerald-800 font-medium leading-relaxed">
-              <strong className="font-bold">Pay Cash on Farm:</strong> No advance payment required now. You will pay the worker directly in physical cash when the service is completed and you share the completion OTP.
+              <strong className="font-bold">Pay Cash on Farm:</strong> No advance payment required now. {request?.bookingType === 'THEKA' && Number(request?.contractTotal) > 0 && (request?.bookingMode === 'TEAM_LEADER' || request?.requestType === 'team_leader')
+                ? 'When the task is done, you pay the whole amount in cash to the Team Leader and give them the one End OTP. The Team Leader pays each member their share.'
+                : 'You will pay the worker directly in physical cash when the service is completed and you share the completion OTP.'}
             </p>
           </div>
         )}

@@ -97,7 +97,10 @@ const cancelWorkerBooking = async ({ requestId, farmerId = null, actor = 'farmer
     // full refund of what the farmer paid online (nothing was worked, nothing was settled)
     if (settlement.isPaidOnline(request)) {
       const snap = request.financialSnapshot || {};
-      const amount = Number(snap.totalPayable || snap.maximumWorkerAmount || 0);
+      // what is left of the payment: a worker removed earlier already got their share back (refundAmount)
+      const paidP = Math.round(Number(snap.totalPayable || snap.maximumWorkerAmount || 0) * 100);
+      const alreadyP = Math.round(Number(prev.refundAmount || 0) * 100);
+      const amount = Math.max(0, paidP - alreadyP) / 100;
       if (amount > 0) {
         const bookingRef = request.bookingNumber || require('../utils/bookingRef').requestRef(request._id);
         const res = await settlement.creditFarmerOnce({
@@ -106,7 +109,7 @@ const cancelWorkerBooking = async ({ requestId, farmerId = null, actor = 'farmer
         });
         if (res.applied || res.duplicate) {
           refundAmount = amount;
-          await WorkerBookingRequest.updateOne({ _id: request._id }, { $set: { refundAmount: amount, refundCredited: true, refundCreditedAt: new Date() } });
+          await WorkerBookingRequest.updateOne({ _id: request._id }, { $set: { refundAmount: (paidP) / 100, refundCredited: true, refundCreditedAt: new Date() } });
         }
       }
     }

@@ -311,6 +311,12 @@ exports.createGroupRequest = async (req, res) => {
       }
     }
 
+    // A direct team request is priced by the hour or by the day only. Refuse anything else (THEKA) instead of quietly
+    // booking it as HOURLY, which would charge a fixed-price contract by the hour.
+    if (bookingType && !['HOURLY', 'DAILY'].includes(bookingType)) {
+      return res.status(400).json({ success: false, message: 'Theka (fixed contract) jobs cannot be sent as a direct team request. Please post it as a worker request instead.' });
+    }
+
     // DAILY validation
     const resolvedBookingType = bookingType === 'DAILY' ? 'DAILY' : 'HOURLY';
     if (resolvedBookingType === 'DAILY') {
@@ -701,6 +707,7 @@ exports.getLeaderGroupRequests = async (req, res) => {
     const [unifiedRequests, dispatchedRequests] = await Promise.all([
       WorkerBookingRequest.find(unifiedQuery)
         .populate('farmerId', 'name phone profilePhoto')
+        .populate('memberInvitations.workerId', 'name phone isOfflineMember status')
         .sort({ createdAt: -1 })
         .lean(),
       WorkerBookingRequest.find(dispatchedQuery)
@@ -941,7 +948,8 @@ exports.dispatchToMembers = async (req, res) => {
         }
 
         const agreedRate = bookingReq.workerRate || bookingReq.farmerOfferedRate || bookingReq.maxRate || bookingReq.minRate || 0;
-        const rateUnit = bookingReq.bookingType === 'DAILY' ? 'daily' : 'hourly';
+        // a THEKA contract is one fixed price per worker: members must not see it as an hourly rate
+        const rateUnit = bookingReq.bookingType === 'DAILY' ? 'daily' : (bookingReq.bookingType === 'THEKA' ? 'theka' : 'hourly');
 
         if (!bookingReq.memberInvitations) bookingReq.memberInvitations = [];
 
@@ -1075,7 +1083,7 @@ exports.dispatchToMembers = async (req, res) => {
           requiredWorkers: request.requiredWorkers || 1
         },
         offeredRate:  request.agreedRatePerWorker || request.farmerOfferedRatePerWorker || request.leaderRate || 0,
-        rateUnit:     request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : 'hourly')
+        rateUnit:     request.rateUnit || (request.bookingType === 'DAILY' ? 'daily' : (request.bookingType === 'THEKA' ? 'theka' : 'hourly'))
       };
 
       // In-app Notification

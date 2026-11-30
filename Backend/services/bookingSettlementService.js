@@ -330,22 +330,30 @@ const ensureBill = async (booking) => {
   // the platform fee the farmer paid on top is all company revenue: not taxed, not shared
   const platformFee = round2(Math.min(total - travel, Number(booking.platformFee) || 0));
   const taxable = round2(total - travel - platformFee);
-  const base = round2(taxable / (1 + gstPct / 100));
+  const base = round2(taxable / (1 + gstPct / 100)); // the price after any discount
   const gst = round2(taxable - base);
-  const earning = round2((base * payoutPct) / 100);
+  // a platform discount (coupon / plan): the vendor's share is on the full price; the vendor's own offer: on the
+  // discounted price (which is `base` here)
+  const discount = round2(Math.max(0, Number(booking.discount) || 0));
+  const vendorFunded = booking.discountFundedBy === 'vendor';
+  const earning = round2(((vendorFunded ? base : base + discount) * payoutPct) / 100);
   return VendorBill.create({
     bookingId: booking._id,
     vendorId: booking.vendorId,
     services: [{
       name: booking.serviceName || 'Service',
-      price: base, gstPercentage: gstPct, quantity: 1, gstAmount: gst, total: taxable, isOriginal: true
+      price: round2(base + discount), gstPercentage: gstPct, quantity: 1, gstAmount: gst, total: taxable, isOriginal: true
     }],
-    originalServiceBase: base,
+    // base = the full price before the discount, as in finalizeMachineryBilling
+    originalServiceBase: round2(base + discount),
     originalGST: gst,
-    totalServiceBase: base,
+    totalServiceBase: round2(base + discount),
+    serviceBreakdown: discount > 0 ? [{ label: vendorFunded ? 'Offer by vendor' : 'Discount (paid by platform)', kind: 'discount', fundedBy: vendorFunded ? 'vendor' : 'platform', amount: -discount }] : [],
     totalGST: gst,
     travelCharge: travel,
     platformFee,
+    discount,
+    discountFundedBy: discount > 0 ? (vendorFunded ? 'vendor' : 'platform') : null,
     grandTotal: total,
     payoutConfig: { serviceSplitPercentage: payoutPct, serviceGstPercentage: gstPct, platformFeePercentage: getBookingPlatformFeePercentage(booking) },
     vendorServiceEarning: earning,
@@ -810,7 +818,12 @@ const finalizeMachineryBilling = async (booking, { service = null, equipment = n
   if (booking.rental_type === 'distance_based') require('./distanceTripService').freezeTrip(booking, now);
   const calc = computeMachineryBase({ booking, service, equipment, workUnits, now });
   const base = calc.base;
-  const discount = round2(Math.min(base, Math.max(0, Number(booking.discount) || 0)));
+  // A vendor's own offer is re-priced on the ACTUAL service price (a % offer follows the time / acres really worked);
+  // a coupon or plan discount keeps the amount given at booking.
+  const vendorFunded = booking.discountFundedBy === 'vendor' && booking.vendorOffer && booking.vendorOffer.offerId;
+  const discount = vendorFunded
+    ? require('./vendorOfferService').computeOfferDiscount(booking.vendorOffer, base, booking.vendorOffer.maxPercent)
+    : round2(Math.min(base, Math.max(0, Number(booking.discount) || 0)));
   const discountedBase = round2(base - discount);
   const gst = round2((discountedBase * gstPct) / 100);
   const penalty = round2(booking.penalty || 0);
@@ -820,7 +833,15 @@ const finalizeMachineryBilling = async (booking, { service = null, equipment = n
   const platformFeePct = booking.paymentMethod === 'plan_benefit' ? 0 : getBookingPlatformFeePercentage(booking);
   const platformFee = computePlatformFee(discountedBase, platformFeePct);
   const grandTotal = round2(discountedBase + gst + penalty + travel + platformFee);
-  const vendorEarning = round2((base * payoutPct) / 100);
+  // Who pays for the discount (never both — no stacking):
+  //  platform (coupon / plan): the vendor is paid on the FULL price, the platform covers it (its promo cost);
+  //  vendor (the vendor's own offer): the vendor's share is on the DISCOUNTED price.
+  const vendorEarning = round2(((vendorFunded ? base - discount : base) * payoutPct) / 100);
+  const discountLines = discount > 0
+    ? [vendorFunded
+      ? { label: `Offer by ${booking.vendorOffer.vendorName || 'vendor'}: ${booking.vendorOffer.title}`, kind: 'discount', fundedBy: 'vendor', amount: -discount }
+      : { label: booking.couponCode ? `Coupon ${booking.couponCode} (paid by platform)` : 'Plan discount (paid by platform)', kind: 'discount', fundedBy: 'platform', amount: -discount }]
+    : [];
   const vendorTotalEarning = round2(vendorEarning + travel);
 
   const name = calc.isDistance
@@ -834,15 +855,17 @@ const finalizeMachineryBilling = async (booking, { service = null, equipment = n
     {
       $set: {
         vendorId: booking.vendorId,
-        services: [{ name, price: base, gstPercentage: gstPct, quantity: 1, gstAmount: gst, total: round2(base + gst), isOriginal: true }],
+        services: [{ name, price: base, gstPercentage: gstPct, quantity: 1, gstAmount: gst, total: round2(discountedBase + gst), isOriginal: true }],
         originalServiceBase: base,
         originalGST: gst,
         totalServiceBase: base,
         totalGST: gst,
         penaltyCharges: penalty,
-        serviceBreakdown: calc.lines || [],
+        serviceBreakdown: [...(calc.lines || []), ...discountLines],
         travelCharge: travel,
         platformFee,
+        discount,
+        discountFundedBy: discount > 0 ? (vendorFunded ? 'vendor' : 'platform') : null,
         grandTotal,
         payoutConfig: { serviceSplitPercentage: payoutPct, serviceGstPercentage: gstPct, platformFeePercentage: platformFeePct },
         vendorServiceEarning: vendorEarning,
@@ -854,6 +877,8 @@ const finalizeMachineryBilling = async (booking, { service = null, equipment = n
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
   );
 
+  // the screens read booking.discount: keep it equal to the bill's (a % vendor offer is re-priced on the actual price)
+  if (vendorFunded) booking.discount = discount;
   const refunded = await applyBillToBooking(booking, bill, { now });
 
   return { bill, alreadyFinal: false, booking, grandTotal, vendorEarning: vendorTotalEarning, refunded, hasTimer: calc.hasTimer, calc };

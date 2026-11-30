@@ -12,6 +12,7 @@ import api from '../../../../services/api';
 import Header from '../../components/layout/Header';
 import { to12HourText } from '../../../../utils/bookingDisplay';
 import { computeWorkerReserve, formatINR } from '../../../../utils/workerPayment';
+import { confirmAction } from '../../../../utils/confirmAction';
 
 const STATUS_BADGES = {
   pending: 'bg-amber-100 text-amber-800 border-amber-200',
@@ -48,6 +49,8 @@ const WorkerGroupRequests = () => {
   const [activeSelectionId, setActiveSelectionId] = useState(null);
   const [selectedWorkers, setSelectedWorkers] = useState([]);
   const [submittingAction, setSubmittingAction] = useState(false);
+  // Replacement pick per job, when a crew member opted out
+  const [replaceFor, setReplaceFor] = useState({});
 
   const fetchAllData = async () => {
     try {
@@ -165,11 +168,27 @@ const WorkerGroupRequests = () => {
     }
   };
 
+  const handleAddCrew = async (reqId) => {
+    const memberId = replaceFor[reqId];
+    if (!memberId) return;
+    try {
+      setSubmittingAction(true);
+      const res = await workerRequestService.addCrewMember(reqId, memberId);
+      toast.success(res?.message || 'Member added to the crew');
+      setReplaceFor(prev => ({ ...prev, [reqId]: '' }));
+      fetchAllData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not add the member');
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
   const handleMemberResponse = async (id, action) => {
     try {
       setSubmittingAction(true);
       await workerRequestService.memberRespondToRequest(id, action);
-      toast.success(`Job invitation ${action === 'accept' ? 'accepted' : 'declined'}`);
+      toast.success(action === 'accept' ? 'Job invitation accepted' : 'Done. Your Team Leader has been told.');
       fetchAllData();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to record response');
@@ -523,6 +542,76 @@ const WorkerGroupRequests = () => {
             </div>
           )}
 
+          {/* 6. Farmer-broadcast team job: the crew the leader picked, with replacements while the farmer has not paid */}
+          {req._source === 'unified' && ['pending', 'matching', 'awaiting_farmer_confirmation'].includes(req.status) && (() => {
+            const invites = req.memberInvitations || [];
+            const onCrew = invites.filter(m => m.status === 'member_accepted');
+            const optedOut = invites.filter(m => m.optedOut);
+            const crew = 1 + onCrew.length;
+            const needed = Number(req.requiredWorkers) || 1;
+            const locked = ['processing', 'success'].includes(req.paymentStatus);
+            const usedIds = new Set(invites.filter(m => m.status === 'member_accepted' || m.optedOut).map(m => String(m.workerId?._id || m.workerId)));
+            const candidates = teamMembers.filter(m => !usedIds.has(String(m._id)) && String(m._id) !== String(profile?._id) &&
+              (m.isOfflineMember || isOnlineStatus(m.status)));
+            return (
+              <div className="mt-4 pt-4 border-t border-slate-100">
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="font-black text-sm text-slate-800">Your Crew</h4>
+                  <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${crew >= needed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
+                    {crew}/{needed}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  <span className="bg-purple-50 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded-md border border-purple-200">You (Leader)</span>
+                  {onCrew.map(m => (
+                    <span key={String(m.workerId?._id || m.workerId)} className="bg-emerald-50 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-md border border-emerald-200">
+                      {m.workerId?.name || 'Member'}
+                    </span>
+                  ))}
+                  {optedOut.map(m => (
+                    <span key={`out_${String(m.workerId?._id || m.workerId)}`} className="bg-red-50 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-md border border-red-200 line-through">
+                      {m.workerId?.name || 'Member'} (can't make it)
+                    </span>
+                  ))}
+                </div>
+
+                {crew < needed && !locked && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                    <p className="text-[11px] font-bold text-amber-900 mb-2">
+                      {needed - crew} spot(s) open. Add a replacement before the farmer pays, or the farmer may go ahead with {crew} worker(s).
+                    </p>
+                    {candidates.length > 0 ? (
+                      <div className="flex gap-2">
+                        <select
+                          value={replaceFor[req._id] || ''}
+                          onChange={e => setReplaceFor(prev => ({ ...prev, [req._id]: e.target.value }))}
+                          className="flex-1 border border-amber-300 rounded-xl px-2 py-2 text-xs font-bold bg-white"
+                        >
+                          <option value="">Choose a member</option>
+                          {candidates.map(m => (
+                            <option key={m._id} value={m._id}>{m.name}{m.isOfflineMember ? ' (offline)' : ''}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => handleAddCrew(req._id)}
+                          disabled={submittingAction || !replaceFor[req._id]}
+                          className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 rounded-xl font-bold text-xs"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-amber-700">No other team member is online right now.</p>
+                    )}
+                  </div>
+                )}
+                {crew >= needed && !locked && (
+                  <p className="text-[11px] text-slate-500 font-medium">Crew is full. Waiting for the farmer to confirm and pay.</p>
+                )}
+              </div>
+            );
+          })()}
+
           {/* 5. Confirmed */}
           {req.status === 'confirmed' && (
             <div className="mt-4 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
@@ -634,7 +723,23 @@ const WorkerGroupRequests = () => {
             </div>
           )}
 
-          {myStatus === 'accepted' && (
+          {myStatus === 'accepted' && req.alreadyOnCrew && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+              <p className="text-xs font-black text-emerald-700 text-center">✓ {leaderName} put you on this crew. Waiting for the farmer to pay.</p>
+              <button
+                onClick={async () => {
+                  if (!(await confirmAction("Leave this job? Your Team Leader will be told so they can add someone else.", { type: 'danger' }))) return;
+                  await handleMemberResponse(targetId, 'reject');
+                }}
+                disabled={submittingAction}
+                className="mt-2.5 w-full bg-white hover:bg-red-50 text-red-600 border border-red-200 py-2 rounded-xl font-bold text-xs"
+              >
+                Can't make it
+              </button>
+            </div>
+          )}
+
+          {myStatus === 'accepted' && !req.alreadyOnCrew && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
               <p className="text-xs font-black text-emerald-700">✓ You accepted this invitation. Team Leader is finalizing the team.</p>
             </div>

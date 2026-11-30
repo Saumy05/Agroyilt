@@ -4,6 +4,7 @@ import { FiAlertTriangle, FiCamera, FiX, FiLoader, FiCheckCircle } from 'react-i
 import { toastManager } from '../../utils/toastManager';
 import { uploadToCloudinary } from '../../utils/cloudinaryUpload';
 import { serviceTimerService } from '../../services/serviceTimerService';
+import workerService from '../../services/workerService';
 
 const REASONS = [
   { id: 'FARMER_NOT_ANSWERING', label: 'Farmer not answering phone' },
@@ -37,11 +38,14 @@ const PhotoSlot = ({ label, url, uploading, onPick, onClear }) => {
 };
 
 /**
- * Vendor escape valve: the farmer cannot / will not give the End OTP.
- * Needs a reason, an odometer photo and at least one field photo, then opens an urgent support ticket (dispute)
- * and freezes billable time. The vendor may leave the field once this succeeds.
+ * Escape valve when the farmer cannot / will not give the End OTP.
+ * Vendor (default): needs a reason, an odometer photo and at least one field photo; freezes billable time.
+ * Worker (mode="worker", assignmentId): needs a reason; the Stop Work proof photo is already attached, extra photos
+ * are optional. Support then decides the worker's pay.
+ * Either way an urgent support dispute is opened.
  */
-const EndOtpUnavailableModal = ({ isOpen, bookingId, onClose, onSubmitted }) => {
+const EndOtpUnavailableModal = ({ isOpen, bookingId, assignmentId, mode = 'vendor', onClose, onSubmitted }) => {
+  const isWorker = mode === 'worker';
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [odometer, setOdometer] = useState('');
@@ -68,11 +72,12 @@ const EndOtpUnavailableModal = ({ isOpen, bookingId, onClose, onSubmitted }) => 
   const submit = async () => {
     const photos = fields.filter(Boolean);
     if (!reason) return toastManager.error('Select why the End OTP is unavailable');
-    if (!odometer) return toastManager.error('Take a photo of the engine / odometer reading');
-    if (photos.length < 1) return toastManager.error('Take at least one photo of the completed field');
+    if (!isWorker && !odometer) return toastManager.error('Take a photo of the engine / odometer reading');
+    if (!isWorker && photos.length < 1) return toastManager.error('Take at least one photo of the completed field');
     try {
       setSubmitting(true);
-      await serviceTimerService.reportOtpUnavailable(bookingId, { reason, notes: notes.trim(), odometerPhoto: odometer, photos });
+      if (isWorker) await workerService.reportEndOtpUnavailable(assignmentId, { reason, notes: notes.trim(), photos });
+      else await serviceTimerService.reportOtpUnavailable(bookingId, { reason, notes: notes.trim(), odometerPhoto: odometer, photos });
       setDone(true);
       onSubmitted?.();
     } catch (err) {
@@ -104,7 +109,11 @@ const EndOtpUnavailableModal = ({ isOpen, bookingId, onClose, onSubmitted }) => 
               <p className="text-xs text-gray-600 leading-relaxed">
                 Dispute submitted with your photo evidence. You may safely leave the field; support is contacting the farmer.
               </p>
-              <p className="text-[11px] text-gray-500">Billing is paused at this moment. You'll be notified when support completes the booking.</p>
+              <p className="text-[11px] text-gray-500">
+                {isWorker
+                  ? "You'll be notified when support decides your pay. If the farmer gives the End OTP meanwhile, you can still enter it."
+                  : "Billing is paused at this moment. You'll be notified when support completes the booking."}
+              </p>
               <button onClick={onClose} className="w-full py-3 rounded-2xl font-black text-white bg-gradient-to-r from-emerald-600 to-teal-700 text-sm">Done</button>
             </div>
           ) : (
@@ -130,11 +139,15 @@ const EndOtpUnavailableModal = ({ isOpen, bookingId, onClose, onSubmitted }) => 
               </div>
 
               <div>
-                <p className="text-[11px] font-black text-gray-700 mb-1.5">Photo evidence <span className="text-red-500">*</span> (required)</p>
-                <div className="grid grid-cols-3 gap-2">
-                  <PhotoSlot label="Engine / odometer reading" url={odometer} uploading={uploading === 'odo'} onPick={(f) => upload(f, 'odo')} onClear={() => setOdometer('')} />
-                  <PhotoSlot label="Completed field" url={fields[0]} uploading={uploading === 0} onPick={(f) => upload(f, 0)} onClear={() => setFields(([, b]) => ['', b])} />
-                  <PhotoSlot label="Field (optional)" url={fields[1]} uploading={uploading === 1} onPick={(f) => upload(f, 1)} onClear={() => setFields(([a]) => [a, ''])} />
+                {isWorker ? (
+                  <p className="text-[11px] font-black text-gray-700 mb-1.5">More photos of the finished work <span className="font-medium text-gray-500">(optional, your Stop Work photo is already attached)</span></p>
+                ) : (
+                  <p className="text-[11px] font-black text-gray-700 mb-1.5">Photo evidence <span className="text-red-500">*</span> (required)</p>
+                )}
+                <div className={`grid ${isWorker ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
+                  {!isWorker && <PhotoSlot label="Engine / odometer reading" url={odometer} uploading={uploading === 'odo'} onPick={(f) => upload(f, 'odo')} onClear={() => setOdometer('')} />}
+                  <PhotoSlot label={isWorker ? 'Finished work' : 'Completed field'} url={fields[0]} uploading={uploading === 0} onPick={(f) => upload(f, 0)} onClear={() => setFields(([, b]) => ['', b])} />
+                  <PhotoSlot label={isWorker ? 'Another photo' : 'Field (optional)'} url={fields[1]} uploading={uploading === 1} onPick={(f) => upload(f, 1)} onClear={() => setFields(([a]) => [a, ''])} />
                 </div>
               </div>
 
@@ -145,7 +158,9 @@ const EndOtpUnavailableModal = ({ isOpen, bookingId, onClose, onSubmitted }) => 
               />
 
               <p className="text-[10px] text-gray-500 bg-amber-50 border border-amber-200 rounded-xl p-2.5 leading-relaxed">
-                Billing will be paused at this moment. Support reviews your photos and completes the booking, so you still get paid for the work done.
+                {isWorker
+                  ? 'Support reviews your photos, talks to the farmer and decides your pay for the work done.'
+                  : 'Billing will be paused at this moment. Support reviews your photos and completes the booking, so you still get paid for the work done.'}
               </p>
 
               <button onClick={submit} disabled={submitting || uploading !== null}

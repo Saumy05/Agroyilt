@@ -139,7 +139,7 @@ test('2-worker request skips ineligible Team Leaders and immediately broadcasts 
   assert.equal(res.out.body.data.teamLeaderFallbackAt, null);
 });
 
-test('2-worker request sends only to Team Leaders with >= 2 capacity; first wins, second gets 409; member accept reaches 2/2', async () => {
+test('2-worker request sends only to Team Leaders with >= 2 capacity; first wins, second gets 409; the leader\'s pick fills the crew', async () => {
   const farmer = await User.create({ name: 'Farmer C', phone: '9000000003' });
 
   // Leader 1 (capacity 2)
@@ -193,7 +193,7 @@ test('2-worker request sends only to Team Leaders with >= 2 capacity; first wins
   assert.deepEqual(new Set(dispatchedIds), new Set([String(tl1._id), String(tl2._id)]));
   assert.ok(!dispatchedIds.includes(String(tlSmall._id)));
 
-  // TL1 accepts and invites M1
+  // TL1 accepts and picks M1: the leader's pick is M1's acceptance (2/2 at once)
   const accept1 = makeRes();
   await fwr.workerRespondToFarmerRequest({
     user: { _id: tl1._id },
@@ -201,7 +201,7 @@ test('2-worker request sends only to Team Leaders with >= 2 capacity; first wins
     body: { action: 'accept', offeredRate: 200, memberIds: [m1._id] }
   }, accept1);
   assert.equal(accept1.out.statusCode, 200);
-  assert.equal(accept1.out.body.data.acceptedCount, 1);
+  assert.equal(accept1.out.body.data.acceptedCount, 2);
 
   // TL2 tries to accept → 409 conflict
   const accept2 = makeRes();
@@ -212,12 +212,12 @@ test('2-worker request sends only to Team Leaders with >= 2 capacity; first wins
   }, accept2);
   assert.equal(accept2.out.statusCode, 409);
 
-  // Check request is still pending (1/2) and not awaiting_farmer_confirmation yet
   const midDoc = await WorkerBookingRequest.findById(reqDoc._id).lean();
-  assert.equal(midDoc.status, 'pending');
-  assert.equal(midDoc.acceptedWorkersCount, 1);
+  assert.equal(midDoc.status, 'awaiting_farmer_confirmation');
+  assert.equal(midDoc.acceptedWorkersCount, 2);
+  assert.equal(midDoc.memberInvitations.find(m => String(m.workerId) === String(m1._id)).status, 'member_accepted');
 
-  // M1 accepts → moves to 2/2 and awaiting_farmer_confirmation
+  // M1 tapping "accept" on an old invite card is harmless
   const memAccept = makeRes();
   await fwr.memberRespondToRequest({
     user: { _id: m1._id },
@@ -270,7 +270,7 @@ test('Offline team member is auto-confirmed into workerOffers and reaches 2/2 im
   assert.equal(detailRes.out.body.data.workerOffers.length, 2);
 });
 
-test('processTeamLeaderFallbacks & member decline fall back to independent workers', async () => {
+test('processTeamLeaderFallbacks falls back; a member opting out keeps the job with the leader', async () => {
   const farmer = await User.create({ name: 'Farmer E', phone: '9000000005' });
   const tl = await Worker.create({
     name: 'TL Slow', phone: '9100000031', workerType: 'TEAM_LEADER',
@@ -304,7 +304,7 @@ test('processTeamLeaderFallbacks & member decline fall back to independent worke
   assert.equal(afterFallbackA.requestType, 'independent_broadcast');
   assert.ok(afterFallbackA.dispatchedTo.some(d => String(d.workerId) === String(solo._id)));
 
-  // Case B: TL accepts, then invited member declines → falls back immediately
+  // Case B: TL accepts with M, then M opts out → the job stays with the leader (no fallback), crew 1/2
   // Cancel Case A so HOURLY duplicate guard doesn't block Case B
   await WorkerBookingRequest.updateOne({ _id: reqAId }, { $set: { status: 'cancelled' } });
 
@@ -328,11 +328,133 @@ test('processTeamLeaderFallbacks & member decline fall back to independent worke
   }, memReject);
   assert.equal(memReject.out.statusCode, 200);
 
-  const afterFallbackB = await WorkerBookingRequest.findById(reqBId).lean();
-  assert.equal(afterFallbackB.bookingMode, 'INDEPENDENT_WORKERS');
-  assert.equal(afterFallbackB.teamLeaderId, null);
-  assert.ok(afterFallbackB.dispatchedTo.some(d => String(d.workerId) === String(solo._id)));
-  assert.ok(afterFallbackB.excludeWorkerIds.map(String).includes(String(m._id)));
+  const afterOptOut = await WorkerBookingRequest.findById(reqBId).lean();
+  assert.equal(afterOptOut.bookingMode, 'TEAM_LEADER');
+  assert.equal(String(afterOptOut.teamLeaderId), String(tl._id));
+  assert.equal(afterOptOut.status, 'awaiting_farmer_confirmation');
+  assert.equal(afterOptOut.acceptedWorkersCount, 1);
+  const inv = afterOptOut.memberInvitations.find(x => String(x.workerId) === String(m._id));
+  assert.equal(inv.status, 'member_rejected');
+  assert.equal(inv.optedOut, true);
+  assert.equal(afterOptOut.workerOffers.find(o => String(o.workerId) === String(m._id)).status, 'rejected');
+
+  // the farmer no longer sees M as an option
+  const detail = makeRes();
+  await fwr.getFarmerRequestById({ user: { _id: farmer._id }, params: { id: reqBId } }, detail);
+  assert.deepEqual(detail.out.body.data.workerOffers.map(o => String(o.workerId._id || o.workerId)), [String(tl._id)]);
+});
+
+const makeTeam = async (tag, memberCount) => {
+  const tl = await Worker.create({
+    name: `TL ${tag}`, phone: `91${tag}00`, workerType: 'TEAM_LEADER',
+    status: 'ONLINE', approvalStatus: 'approved', isActive: true,
+    skills: ['Harvesting'], location: { lat: 22.72, lng: 75.86 }
+  });
+  const team = await Team.create({ leaderId: tl._id, name: `T${tag}`, status: 'ACTIVE', memberCount });
+  tl.teamId = team._id;
+  await tl.save();
+  const members = [];
+  for (let i = 1; i <= memberCount; i++) {
+    members.push(await Worker.create({
+      name: `M${tag}-${i}`, phone: `91${tag}0${i}`, workerType: 'WORKER',
+      teamId: team._id, status: 'ONLINE', approvalStatus: 'approved', isActive: true, skills: ['Harvesting']
+    }));
+  }
+  return { tl, members };
+};
+
+test('Leader picks exactly who works: unpicked members are left out, extra picks are refused', async () => {
+  const farmer = await User.create({ name: 'Farmer P', phone: '9000000041' });
+  const { tl, members } = await makeTeam('4101', 3);
+  const createRes = makeRes();
+  await fwr.createFarmerRequest({ user: { _id: farmer._id }, body: basePayload({ requiredWorkers: 3 }) }, createRes);
+  const reqId = createRes.out.body.data._id;
+
+  const tooMany = makeRes();
+  await fwr.workerRespondToFarmerRequest({
+    user: { _id: tl._id }, params: { id: reqId },
+    body: { action: 'accept', offeredRate: 200, memberIds: members.map(m => m._id) }
+  }, tooMany);
+  assert.equal(tooMany.out.statusCode, 400);
+
+  const ok = makeRes();
+  await fwr.workerRespondToFarmerRequest({
+    user: { _id: tl._id }, params: { id: reqId },
+    body: { action: 'accept', offeredRate: 200, memberIds: [members[2]._id, members[0]._id] }
+  }, ok);
+  assert.equal(ok.out.statusCode, 200);
+  const doc = await WorkerBookingRequest.findById(reqId).lean();
+  assert.equal(doc.status, 'awaiting_farmer_confirmation');
+  assert.deepEqual(new Set(doc.memberInvitations.map(m => String(m.workerId))), new Set([String(members[2]._id), String(members[0]._id)]));
+  assert.ok(doc.memberInvitations.every(m => m.status === 'member_accepted'));
+});
+
+test('Opt-out after the farmer selected clears the selection; the leader adds a replacement; after payment opt-out is refused', async () => {
+  const farmer = await User.create({ name: 'Farmer R', phone: '9000000042' });
+  const { tl, members } = await makeTeam('4202', 3);
+  const [a, b, c] = members;
+  const createRes = makeRes();
+  await fwr.createFarmerRequest({ user: { _id: farmer._id }, body: basePayload({ requiredWorkers: 3 }) }, createRes);
+  const reqId = createRes.out.body.data._id;
+
+  const acc = makeRes();
+  await fwr.workerRespondToFarmerRequest({
+    user: { _id: tl._id }, params: { id: reqId },
+    body: { action: 'accept', offeredRate: 200, memberIds: [a._id, b._id] }
+  }, acc);
+  assert.equal(acc.out.statusCode, 200);
+
+  const sel = makeRes();
+  await fwr.farmerSelectWorkers({ user: { _id: farmer._id }, params: { id: reqId }, body: { selectedWorkerIds: [String(tl._id), String(a._id), String(b._id)] } }, sel);
+  assert.equal(sel.out.statusCode, 200);
+
+  // B can't make it: the selection (and its price) is cleared
+  const out = makeRes();
+  await fwr.memberRespondToRequest({ user: { _id: b._id }, params: { id: reqId }, body: { action: 'reject' } }, out);
+  assert.equal(out.out.statusCode, 200);
+  let doc = await WorkerBookingRequest.findById(reqId).lean();
+  assert.equal(doc.selectedWorkerIds.length, 0);
+  assert.ok(!doc.financialSnapshot || !doc.financialSnapshot.totalPayable);
+  assert.equal(doc.acceptedWorkersCount, 2);
+  assert.ok(!doc.workerOffers.some(o => o.status === 'selected'));
+
+  // the leader cannot re-add the member who opted out, nor someone outside the team
+  const reAdd = makeRes();
+  await fwr.addCrewMember({ user: { _id: tl._id }, params: { id: reqId }, body: { memberId: String(b._id) } }, reAdd);
+  assert.equal(reAdd.out.statusCode, 409);
+  const { members: [stranger] } = await makeTeam('4303', 1);
+  const foreign = makeRes();
+  await fwr.addCrewMember({ user: { _id: tl._id }, params: { id: reqId }, body: { memberId: String(stranger._id) } }, foreign);
+  assert.equal(foreign.out.statusCode, 403);
+
+  // C replaces B
+  const add = makeRes();
+  await fwr.addCrewMember({ user: { _id: tl._id }, params: { id: reqId }, body: { memberId: String(c._id) } }, add);
+  assert.equal(add.out.statusCode, 200);
+  doc = await WorkerBookingRequest.findById(reqId).lean();
+  assert.equal(doc.acceptedWorkersCount, 3);
+  assert.equal(doc.memberInvitations.find(m => String(m.workerId) === String(c._id)).status, 'member_accepted');
+  assert.equal(doc.workerOffers.find(o => String(o.workerId) === String(c._id)).status, 'accepted');
+
+  // crew full: no more adds
+  const full = makeRes();
+  await fwr.addCrewMember({ user: { _id: tl._id }, params: { id: reqId }, body: { memberId: String(b._id) } }, full);
+  assert.equal(full.out.statusCode, 409);
+
+  // C shows up on the member's crew list (opt-out page) but never as a pop-up invite
+  const crewList = makeRes();
+  await fwr.getMemberInvites({ user: { _id: c._id }, query: { includeCrew: '1' } }, crewList);
+  assert.equal(crewList.out.body.data.length, 1);
+  assert.equal(crewList.out.body.data[0].alreadyOnCrew, true);
+  const popups = makeRes();
+  await fwr.getMemberInvites({ user: { _id: c._id }, query: {} }, popups);
+  assert.equal(popups.out.body.data.length, 0);
+
+  // once paid, the crew is locked
+  await WorkerBookingRequest.updateOne({ _id: reqId }, { $set: { paymentStatus: 'success' } });
+  const late = makeRes();
+  await fwr.memberRespondToRequest({ user: { _id: c._id }, params: { id: reqId }, body: { action: 'reject' } }, late);
+  assert.equal(late.out.statusCode, 409);
 });
 
 test('Team Leader distance waves send to Wave 0 (0-5km) first, expose distanceKm, and expand to Wave 1 on schedule', async () => {

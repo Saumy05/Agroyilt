@@ -5,7 +5,7 @@ import {
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import api from '../../../../../services/api';
-import { toP, toINR, formatINR, computePlatformFee } from '../../../../../utils/workerPayment';
+import { toP, toINR, formatINR, computePlatformFeeForWorkers } from '../../../../../utils/workerPayment';
 
 /**
  * AddWorkersModal
@@ -36,7 +36,9 @@ const AddWorkersModal = ({
   const subtotal = isDaily ? toINR(toP(rate) * daysCount * workersCount) : toINR(toP(rate) * workersCount);
   // the real platform fee % (admin setting); 10% only while it is not known
   const feeRate = Number.isFinite(Number(platformRate)) && platformRate !== null ? Number(platformRate) : 10;
-  const platformFee = computePlatformFee(subtotal, feeRate);
+  // per worker, summed (as the quote at selection charges it)
+  const perWorker = isDaily ? toINR(toP(rate) * daysCount) : rate;
+  const platformFee = computePlatformFeeForWorkers(Array(workersCount).fill(perWorker), feeRate);
   const totalPayable = toINR(toP(subtotal) + toP(platformFee));
 
   const handleConfirm = async () => {

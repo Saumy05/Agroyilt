@@ -46,6 +46,10 @@ const workerBookingRequestSchema = new mongoose.Schema({
   endTime:         { type: String, default: null }, // HH:mm — HOURLY only
   durationMinutes: { type: Number, default: 60 },
   rateUnit:        { type: String, enum: ['hourly', 'daily', 'theka'], default: 'daily' },
+  // THEKA priced as ONE total for the whole task (₹, worker pay before the platform fee). Split equally among the
+  // workers the farmer confirms (utils/workerBookingMath.splitContractPaise); a Team Leader team finishes it with one
+  // End OTP and the total is re-split among those who actually started (services/teamThekaService.js).
+  contractTotal:   { type: Number, default: null, min: 0 },
 
   // Standard Shift & Break Definitions (Daily: 9h total = 8h work + 1h break)
   shiftDurationHours: { type: Number, default: 9 },
@@ -213,7 +217,8 @@ const workerBookingRequestSchema = new mongoose.Schema({
       index: true
     },
     invitedAt:   { type: Date, default: Date.now },
-    respondedAt: { type: Date, default: null }
+    respondedAt: { type: Date, default: null },
+    optedOut:    { type: Boolean, default: false } // was on the leader's crew, then said they can't make it
   }],
 
   // Worker IDs explicitly selected by Farmer (before payment)

@@ -214,6 +214,8 @@ export default function BookingDetails() {
           travelCharge: parseFloat(apiData.travelCharge || 0),
           travelDistanceKm: apiData.travelDistanceKm ?? null,
           discount: parseFloat(apiData.discount || 0),
+          discountFundedBy: apiData.discountFundedBy || null,
+          vendorOffer: apiData.vendorOffer || null,
           platformCommission: parseFloat(apiData.adminCommission || apiData.platformFee || apiData.commission || 0),
           finalAmount: parseFloat(apiData.finalAmount || 0),
           vendorEarnings: parseFloat(
@@ -1252,7 +1254,12 @@ export default function BookingDetails() {
                 {/* Service Discount (if any) */}
                 {booking.discount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-medium">
-                    <span>Discount</span>
+                    <span>
+                      {booking.discountFundedBy === 'vendor' ? `Your offer${booking.vendorOffer?.title ? `: ${booking.vendorOffer.title}` : ''}` : 'Discount (paid by platform)'}
+                      <span className="block text-[10px] font-normal text-gray-400">
+                        {booking.discountFundedBy === 'vendor' ? 'Your earning is on the discounted price' : 'Your earning is on the full price'}
+                      </span>
+                    </span>
                     <span className="font-mono">-₹{(booking.discount).toFixed(2)}</span>
                   </div>
                 )}

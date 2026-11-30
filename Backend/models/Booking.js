@@ -182,6 +182,19 @@ const bookingSchema = new mongoose.Schema({
     ref: 'Coupon',
     default: null
   },
+  // Who pays for `discount`: 'platform' (coupon / plan) or 'vendor' (the vendor's own offer). Never both (no stacking).
+  discountFundedBy: { type: String, enum: ['platform', 'vendor', null], default: null },
+  // The vendor offer applied, frozen at booking: the final bill re-prices a % offer on the actual service price
+  vendorOffer: {
+    offerId: { type: mongoose.Schema.Types.ObjectId, ref: 'VendorOffer', default: null },
+    title: { type: String, default: null },
+    vendorName: { type: String, default: null }, // shown to the farmer: "Offer by <vendorName>"
+    discountType: { type: String, default: null },
+    discountValue: { type: Number, default: null },
+    maxDiscountAmount: { type: Number, default: null },
+    minOrderAmount: { type: Number, default: null },
+    maxPercent: { type: Number, default: null } // admin's cap at booking time
+  },
   tax: {
     type: Number,
     default: 0,
@@ -779,6 +792,31 @@ bookingSchema.index({ scheduledDate: 1, status: 1 });
 bookingSchema.index({ paymentStatus: 1, status: 1 });
 bookingSchema.index({ districtId: 1, createdAt: -1 });
 bookingSchema.index({ subDistrictId: 1, createdAt: -1 });
+
+// ── Vendor offer uses: a booking that is cancelled or deleted gives its offer use back (whatever path did it) ──
+const releaseOfferOf = (doc) => {
+  if (doc && doc.discountFundedBy === 'vendor' && doc.vendorOffer && doc.vendorOffer.offerId) {
+    require('../services/vendorOfferService').releaseForBooking(doc);
+  }
+};
+bookingSchema.post('save', function (doc) {
+  if (doc.status === 'cancelled') releaseOfferOf(doc);
+});
+bookingSchema.post('findOneAndDelete', function (doc) { releaseOfferOf(doc); });
+bookingSchema.post(['updateOne', 'findOneAndUpdate', 'updateMany'], async function () {
+  try {
+    const upd = this.getUpdate() || {};
+    const status = (upd.$set && upd.$set.status) || upd.status;
+    if (status !== 'cancelled') return;
+    const filter = { ...this.getFilter() };
+    delete filter.status; // the filter usually guarded the old status
+    const docs = await this.model.find({ ...filter, status: 'cancelled', discountFundedBy: 'vendor', 'vendorOffer.offerId': { $ne: null } })
+      .select('_id discountFundedBy vendorOffer').lean();
+    docs.forEach(releaseOfferOf);
+  } catch (err) {
+    console.warn('[Booking] offer release after cancel failed:', err.message);
+  }
+});
 
 module.exports = mongoose.model('Booking', bookingSchema);
 

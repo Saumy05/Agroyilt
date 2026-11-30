@@ -117,6 +117,10 @@ const getWithdrawableBalance = async (userId, rawRole) => {
   availableINR = Math.max(0, availableINR);
   reservedINR = Math.max(0, reservedINR);
 
+  // Team Leader: offline members' pay held in this wallet until each member confirms (team THEKA) is not withdrawable
+  const heldForMembersINR = modelName === 'Worker' ? await require('./memberPayoutService').heldForLeader(userId) : 0;
+  const withdrawableINR = Math.max(0, Math.round((availableINR - heldForMembersINR) * 100) / 100);
+
   const availablePaise = Math.round(availableINR * 100);
   const reservedPaise = Math.round(reservedINR * 100);
 
@@ -135,7 +139,8 @@ const getWithdrawableBalance = async (userId, rawRole) => {
     success: true,
     data: {
       availableBalance: availableINR,
-      withdrawableBalance: availableINR,
+      withdrawableBalance: withdrawableINR,
+      heldForMembers: heldForMembersINR,
       balance: availableINR,
       availableBalancePaise: availablePaise,
       reservedBalance: reservedINR,
@@ -356,8 +361,13 @@ const createWithdrawalRequest = async (userIdOrObj, rawRole, amountINR, clientNo
       await Worker.findByIdAndUpdate(userId, { 'wallet.balance': currentBal });
     }
 
+    // a Team Leader cannot withdraw the pay held for offline team members (team THEKA) until they confirm it
+    const heldINR = await require('./memberPayoutService').heldForLeader(userId);
+    if (heldINR > 0 && currentBal - heldINR < numINR) {
+      throw new Error(`₹${heldINR} in your wallet belongs to your team members until they confirm they were paid. You can withdraw up to ₹${Math.max(0, Math.round((currentBal - heldINR) * 100) / 100)}.`);
+    }
     updatedEntity = await Worker.findOneAndUpdate(
-      { _id: userId, isActive: true, 'wallet.balance': { $gte: numINR } },
+      { _id: userId, isActive: true, 'wallet.balance': { $gte: numINR + heldINR } },
       {
         $inc: {
           'wallet.balance': -numINR,

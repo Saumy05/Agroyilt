@@ -22,6 +22,7 @@ import { toastManager } from '../../utils/toastManager';
 import { useSocket } from '../../context/SocketContext';
 import { serviceTimerService } from '../../services/serviceTimerService';
 import EndOtpUnavailableModal from './EndOtpUnavailableModal';
+import { syncServerClock, nowMs } from '../../utils/serverClock';
 
 // Pause reason presets with agriculture domain terms
 const PAUSE_REASONS = [
@@ -72,6 +73,7 @@ export const LiveServiceTimer = ({
 }) => {
   const socket = useSocket();
   const bookingId = booking?._id;
+  syncServerClock(booking?.serverTime);
 
   // Dynamic domain label & emoji for agriculture & equipment categories
   const serviceLabel = useMemo(() => {
@@ -157,6 +159,8 @@ export const LiveServiceTimer = ({
       try {
         const res = await serviceTimerService.getStatus(bookingId);
         if (res?.success && res.data && isMounted) {
+          // the farmer's and the operator's phones can be minutes apart: count from the server's clock on both
+          syncServerClock(res.data.serverTime);
           setTimerData(prev => ({
             ...prev,
             ...res.data,
@@ -189,6 +193,7 @@ export const LiveServiceTimer = ({
     const handleTimerUpdate = (payload) => {
       if (payload?.bookingId?.toString() === bookingId?.toString()) {
         console.log('⚡ [LiveServiceTimer] Socket update received:', payload.action, payload.status);
+        syncServerClock(payload.serverTime);
         setTimerData(prev => ({
           ...prev,
           status: payload.status,
@@ -242,8 +247,8 @@ export const LiveServiceTimer = ({
   useEffect(() => {
     if (timerData.status !== 'RUNNING' && timerData.status !== 'PAUSED') return;
 
-    const interval = setInterval(() => {
-      const now = Date.now();
+    const tick = () => {
+      const now = nowMs();
 
       if (timerData.status === 'RUNNING' && timerData.currentSessionStartedAt) {
         const startMs = new Date(timerData.currentSessionStartedAt).getTime();
@@ -260,7 +265,11 @@ export const LiveServiceTimer = ({
           livePausedSeconds: (prev.accumulatedPausedSeconds || 0) + deltaSec
         }));
       }
-    }, 1000);
+    };
+
+    // tick at once too, so a fresh status or socket update never shows the clock a second behind
+    tick();
+    const interval = setInterval(tick, 1000);
 
     return () => clearInterval(interval);
   }, [timerData.status, timerData.currentSessionStartedAt, timerData.currentPauseStartedAt, timerData.accumulatedActiveSeconds, timerData.accumulatedPausedSeconds]);

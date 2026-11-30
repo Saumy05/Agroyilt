@@ -65,6 +65,7 @@ exports.updateSettings = async (req, res, next) => {
       workerAutoApproval,
       workerPlatformChargePercentage,
       machineryPlatformFeePercentage,
+      maxVendorOfferPercentage,
       workerRoutingMode,
       teamLeaderPriorityMinutes,
       teamLeaderWave1RadiusKm,
@@ -212,6 +213,13 @@ exports.updateSettings = async (req, res, next) => {
           return res.status(400).json({ success: false, message: 'Agreement signing time must be 1 to 60 days' });
         }
         settings.landLeaseAgreementValidDays = days;
+      }
+      if (maxVendorOfferPercentage !== undefined) {
+        const val = Number(maxVendorOfferPercentage);
+        if (isNaN(val) || val < 1 || val > 100) {
+          return res.status(400).json({ success: false, message: 'Maximum vendor offer must be between 1 and 100%' });
+        }
+        settings.maxVendorOfferPercentage = val;
       }
       if (machineryPlatformFeePercentage !== undefined) {
         const val = Number(machineryPlatformFeePercentage);

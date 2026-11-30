@@ -91,6 +91,11 @@ const vendorBillSchema = new mongoose.Schema({
   travelCharge: { type: Number, default: 0 },
   // Platform fee paid by the farmer on top of the service base: all company revenue, never shared with the vendor
   platformFee: { type: Number, default: 0 },
+  // Discount the farmer got off the service base (coupon / plan). Who pays for it:
+  //  'platform' — the vendor is paid on the full price, the platform covers the discount (its marketing cost)
+  //  'vendor'   — the vendor's own offer: the vendor's share is on the discounted price
+  discount: { type: Number, default: 0 },
+  discountFundedBy: { type: String, enum: ['platform', 'vendor', null], default: null },
 
   // GST breakdown
   originalGST: { type: Number, default: 0 },

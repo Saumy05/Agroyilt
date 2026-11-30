@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -380,6 +380,40 @@ const getAdminDisputeById = async (req, res) => {
     }
 
     const [withRaiser] = await attachRaisers(dispute);
+
+    // one HOURLY / THEKA worker job: what support's "worker gets X %" decision is based on
+    const a = dispute.assignmentId;
+    if (a && a.bookingType && a.bookingType !== 'DAILY') {
+      const { isCashAssignment } = require('../../services/workerSettlementService');
+      const worker = await Worker.findById(a.workerId).select('name phone isOfflineMember').lean();
+      // team THEKA: the decision is for the whole team contract (split equally among those who started)
+      const teamSvc = require('../../services/teamThekaService');
+      const team = teamSvc.isTeamContract(dispute.workerRequestId) ? dispute.workerRequestId : null;
+      const teamSize = team ? await IndWorkerAssignment.countDocuments({ parentRequestId: team._id, assignmentStatus: { $ne: 'CANCELLED' }, visitOtpStatus: 'VERIFIED' }) : null;
+      const original = team ? require('../../utils/workerBookingMath').toINR(teamSvc.contractPaise(team)) : (a.endOtpDispute?.originalGross ?? a.grossAmount);
+      withRaiser.workerJob = {
+        isTeamContract: !!team, teamSize,
+        bookingType: a.bookingType,
+        workerName: worker?.name || '', workerPhone: worker?.phone || '', isOfflineMember: !!worker?.isOfflineMember,
+        agreedPay: original, commissionRate: a.commissionRate ?? 10,
+        workedMinutes: a.workedMinutes ?? null, travelCharge: a.travelCharge || 0,
+        isCash: isCashAssignment(a, dispute.workerRequestId),
+        workStarted: a.visitOtpStatus === 'VERIFIED', workStopped: a.workStatus === 'SUBMITTED',
+        canDecide: a.assignmentStatus === 'CONFIRMED' && a.completionStatus === 'PENDING' && ['PENDING', 'FAILED'].includes(a.settlementStatus),
+        proofUrl: a.completionProof?.fileUrl || null,
+        ruling: a.endOtpDispute?.workerPercent != null ? { workerPercent: a.endOtpDispute.workerPercent, resolvedAt: a.endOtpDispute.resolvedAt } : null
+      };
+    }
+    // team THEKA: the Team Leader paying a member (the 3-day check opens a dispute per unconfirmed payment)
+    const mp = await require('../../services/memberPayoutService').forDispute(dispute);
+    if (mp) {
+      withRaiser.memberPayout = {
+        _id: mp._id, amount: mp.amount, status: mp.status, source: mp.source, confirmMethod: mp.confirmMethod,
+        workTitle: mp.workTitle, createdAt: mp.createdAt, confirmedAt: mp.confirmedAt, confirmedBy: mp.confirmedBy,
+        leader: mp.leaderId ? { name: mp.leaderId.name, phone: mp.leaderId.phone } : null,
+        member: mp.memberId ? { name: mp.memberId.name, phone: mp.memberId.phone, isOfflineMember: !!mp.memberId.isOfflineMember } : null
+      };
+    }
     return res.status(200).json({ success: true, data: withRaiser });
   } catch (error) {
     console.error('[getAdminDisputeById]', error);
@@ -469,7 +503,7 @@ const resolveDispute = async (req, res) => {
     const {
       resolutionType, resolutionNotes,
       refundAmount, workerPayoutAdjustment, vendorPenaltyAmount,
-      internalTags
+      internalTags, workerPayoutPercent, cashCollected
     } = req.body;
 
     if (!resolutionType) {
@@ -501,8 +535,27 @@ const resolveDispute = async (req, res) => {
     const adminId     = admin.id || admin._id;
     const adminName   = admin.name || admin.email || 'Admin';
 
+    // ── One HOURLY / THEKA worker job: support decides the worker's share of the agreed pay ─────────────
+    // 100 % (complete), 0 % (full refund) or a split. The job is settled at that pay through the normal settlement,
+    // and the farmer's refund of the rest comes from the booking refund formula (never a second, separate refund).
+    const workerEndOtp = require('../../services/workerEndOtpDisputeService');
+    let workerRuling = null;
+    if (['ADMIN_COMPLETION_OVERRIDE', 'PARTIAL_SETTLEMENT', 'FULL_REFUND_TO_FARMER'].includes(resolutionType) && await workerEndOtp.appliesTo(dispute)) {
+      const pct = resolutionType === 'ADMIN_COMPLETION_OVERRIDE' ? 100
+        : resolutionType === 'FULL_REFUND_TO_FARMER' ? 0
+        : Number(workerPayoutPercent);
+      if (resolutionType === 'PARTIAL_SETTLEMENT' && !(Number.isFinite(pct) && pct > 0 && pct < 100)) {
+        return res.status(400).json({ success: false, message: 'For a partial settlement, give the worker\'s share between 1 and 99 %.' });
+      }
+      try {
+        workerRuling = await workerEndOtp.resolveWorkerJob(dispute, { workerPercent: pct, cashCollected: cashCollected === true, adminId, adminName });
+      } catch (err) {
+        return res.status(err.status || 400).json({ success: false, message: err.message });
+      }
+    }
+
     // ── Refund guard: never more than the farmer was charged, minus what is already refunded ─────────
-    const wantsRefund = ['FULL_REFUND_TO_FARMER', 'PARTIAL_SETTLEMENT'].includes(resolutionType) ||
+    const wantsRefund = !workerRuling && ['FULL_REFUND_TO_FARMER', 'PARTIAL_SETTLEMENT'].includes(resolutionType) ||
       (['BOOKING_CANCELLED_BY_ADMIN', 'CUSTOM_RESOLUTION'].includes(resolutionType) && Number(refundAmount) > 0);
     if (wantsRefund) {
       const requested = Number(refundAmount);
@@ -531,8 +584,13 @@ const resolveDispute = async (req, res) => {
       currency:               'INR'
     };
 
+    if (workerRuling) {
+      financials.adjustedWorkerPayout = workerRuling.grossAmount;
+      financials.refundedToFarmer = workerRuling.refundedToFarmer;
+    }
+
     try {
-      switch (resolutionType) {
+      if (!workerRuling) switch (resolutionType) {
 
         // ── ADMIN_COMPLETION_OVERRIDE ───────────────────────────────────────
         // Admin forces booking to completed state despite OTP dispute.
@@ -657,7 +715,9 @@ const resolveDispute = async (req, res) => {
       previousStatus: prevStatus,
       newStatus:      newStatus,
       notes:          resolutionNotes,
-      metadata:       financials,
+      metadata:       workerRuling
+        ? { ...financials, workerPercent: workerRuling.workerPercent, originalGross: workerRuling.originalGross, jobCompleted: workerRuling.completed, cashCollected: cashCollected === true, amountToCollect: workerRuling.amountToCollect ?? null }
+        : financials,
       timestamp:      new Date()
     });
 
@@ -1029,6 +1089,65 @@ async function _cancelBookingForDispute(dispute, adminId, adminName, reason) {
   }
 }
 
+// ─── Admin: Team member was paid (team THEKA) ─────────────────────────────────
+
+/**
+ * PATCH /api/admin/disputes/:id/member-payout-paid   { note }
+ * Support called the Team Leader and the member and confirmed the member got their share: the payment is closed
+ * without the member's code (the leader's held money is released) and the dispute is resolved.
+ */
+const markMemberPayoutPaid = async (req, res) => {
+  try {
+    const admin = req.user || {};
+    const note = String((req.body || {}).note || '').trim().slice(0, 1000);
+    if (!note) return res.status(400).json({ success: false, message: 'Write how you confirmed the payment (e.g. called both, member confirmed).' });
+
+    const dispute = await Dispute.findById(req.params.id);
+    if (!dispute) return res.status(404).json({ success: false, message: 'Dispute not found' });
+    const payouts = require('../../services/memberPayoutService');
+    const payout = await payouts.forDispute(dispute);
+    if (!payout) return res.status(404).json({ success: false, message: 'This dispute has no team member payment.' });
+
+    const adminId = admin.id || admin._id;
+    const adminName = admin.name || admin.email || 'Admin';
+    const wasPaid = payout.status === 'PAID';
+    const done = await payouts.confirmByAdmin({ payoutId: payout._id });
+
+    const terminal = ['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed'];
+    const prevStatus = dispute.status;
+    if (!terminal.includes(dispute.status)) {
+      dispute.status = 'RESOLVED';
+      dispute.resolutionType = 'CUSTOM_RESOLUTION';
+      dispute.resolutionNotes = note;
+      dispute.resolvedBy = adminId;
+      dispute.resolvedAt = new Date();
+    }
+    dispute.internalTags = [...new Set([...(dispute.internalTags || []), 'MEMBER_PAYOUT_CONFIRMED_BY_ADMIN'])];
+    dispute.auditLog.push({
+      performedBy: adminId, adminName, action: 'MEMBER_PAYOUT_MARKED_PAID', previousStatus: prevStatus, newStatus: dispute.status,
+      notes: note, metadata: { payoutId: done._id, amount: done.amount, alreadyPaid: wasPaid }, timestamp: new Date()
+    });
+    await dispute.save();
+
+    await AdminAuditLog.log({
+      adminId, adminName, adminEmail: admin.email || '', adminRole: admin.role || 'admin',
+      action: 'DISPUTE_MEMBER_PAYOUT_MARKED_PAID', module: 'DISPUTE_MANAGEMENT', targetId: dispute._id, targetModel: 'Dispute',
+      description: `Admin confirmed ₹${done.amount} paid by the Team Leader to a team member (dispute ${dispute._id})`,
+      metadata: { disputeId: dispute._id, payoutId: done._id, amount: done.amount, note }
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: wasPaid ? 'This payment was already confirmed. The dispute is closed.' : `₹${done.amount} recorded as paid to the member. The dispute is closed.`,
+      data: { payoutId: done._id, status: done.status, amount: done.amount }
+    });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
+    console.error('[markMemberPayoutPaid]', error);
+    return res.status(500).json({ success: false, message: 'Failed to record the member payment' });
+  }
+};
+
 // ─── Exports ──────────────────────────────────────────────────────────────────
 
 module.exports = {
@@ -1041,6 +1160,7 @@ module.exports = {
   resolveDispute,
   dismissDispute,
   escalateDispute,
-  getDisputeStats
+  getDisputeStats,
+  markMemberPayoutPaid
 };
 

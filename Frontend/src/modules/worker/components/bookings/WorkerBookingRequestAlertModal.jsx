@@ -116,6 +116,9 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
     requestData?.isTeamInvite === true
   );
 
+  // The leader already put this member on the crew: nothing to accept, only "OK" or "Can't make it" (opt out)
+  const alreadyOnCrew = isTeamInvite && requestData?.alreadyOnCrew === true;
+
   const neededMembersCount = Math.max(0, (Number(requestData?.requiredWorkers) || 1) - 1);
   const isGroupReq = !isTeamInvite && (
     requestData?.bookingMode === 'TEAM_LEADER' ||
@@ -394,6 +397,14 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
 
     if (loadingAction) return;
 
+    // Already on the crew: "OK" just acknowledges
+    if (alreadyOnCrew) {
+      stopAlertRing();
+      onRequestResponded && onRequestResponded();
+      onClose();
+      return;
+    }
+
     // Team Member Accepting Leader's Job Invitation
     if (isTeamInvite) {
       setLoadingAction('accept');
@@ -501,7 +512,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
       }
 
       stopAlertRing();
-      toastManager.success(isTeamInvite ? 'Team Job Declined' : 'Request Declined');
+      toastManager.success(alreadyOnCrew ? 'You left this job. Your Team Leader has been told.' : (isTeamInvite ? 'Team Job Declined' : 'Request Declined'));
       onRequestResponded && onRequestResponded();
       window.dispatchEvent(new Event('workerJobsUpdated'));
       onClose();
@@ -509,7 +520,13 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
       const errStatus = error?.response?.status;
       const errMsg = error?.response?.data?.message || error?.message || 'Failed to decline request';
 
-      if (errStatus === 410 || errStatus === 409 || errStatus === 404 ||
+      if (alreadyOnCrew && errStatus === 409) {
+        // e.g. the farmer already paid: the member is still on the job and must hear why
+        stopAlertRing();
+        toastManager.error(errMsg);
+        onRequestResponded && onRequestResponded();
+        onClose();
+      } else if (errStatus === 410 || errStatus === 409 || errStatus === 404 ||
           errMsg.toLowerCase().includes('expired') ||
           errMsg.toLowerCase().includes('already') ||
           errMsg.toLowerCase().includes('not found') ||
@@ -638,7 +655,9 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
             <h2 className="relative z-10 text-white text-2xl font-black tracking-tight leading-tight">
               {isExpired
                 ? 'Booking Request Expired'
-                : isTeamInvite 
+                : alreadyOnCrew
+                  ? 'Added to a Team Job!'
+                  : isTeamInvite 
                   ? 'Team Job Invitation!' 
                   : (isGroupReq && isTeamLeader ? 'Team Crew Request!' : 'New Booking Request!')}
             </h2>
@@ -655,7 +674,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                 {isExpired
                   ? 'Expired / Closed'
                   : isTeamInvite 
-                    ? `Invited by ${requestData.teamLeader?.name || 'Leader'}` 
+                    ? `${alreadyOnCrew ? 'Added' : 'Invited'} by ${requestData.teamLeader?.name || 'Leader'}` 
                     : (isGroupReq ? `${requestData.requiredWorkers || 4} Workers Needed` : 'Action Required')}
               </span>
             </div>
@@ -740,6 +759,12 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                     ₹
                   </div>
                 </div>
+
+                {alreadyOnCrew && (
+                  <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 text-[11px] font-semibold text-indigo-900">
+                    Your Team Leader has put you on this crew. If you can't make it, tap "Can't make it" so they can add someone else. You can also opt out later from Group Bookings, until the farmer pays.
+                  </div>
+                )}
 
                 {/* Job Specs */}
                 <div className="bg-slate-50/80 rounded-2xl p-3.5 border border-slate-100 space-y-2.5">
@@ -1219,7 +1244,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                   className={`flex-1 py-3.5 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-2xl font-extrabold text-xs sm:text-sm active:scale-98 transition-all border border-slate-200 hover:border-rose-200 flex items-center justify-center gap-1.5 shadow-2xs ${loadingAction === 'reject' ? 'opacity-50' : ''}`}
                 >
                   <FiX size={15} />
-                  <span>{loadingAction === 'reject' ? 'Declining...' : 'Decline'}</span>
+                  <span>{loadingAction === 'reject' ? (alreadyOnCrew ? 'Leaving...' : 'Declining...') : (alreadyOnCrew ? "Can't make it" : 'Decline')}</span>
                 </button>
                 <button
                   key="alert-accept-step1"
@@ -1240,7 +1265,7 @@ const WorkerBookingRequestAlertModal = ({ isOpen, requestData, onClose, onReques
                   ) : isTeamInvite ? (
                     <>
                       <FiCheck size={16} />
-                      <span>Accept Team Job</span>
+                      <span>{alreadyOnCrew ? "OK, I'm in" : 'Accept Team Job'}</span>
                     </>
                   ) : isGroupReq && isTeamLeader ? (
                     <>

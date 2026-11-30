@@ -130,6 +130,8 @@ const BillingPage = () => {
         totalGST: money(bill.totalGST),
         visitingCharges: money(bill.visitingCharges) + money(bill.transportCharges),
         travelCharge: money(bill.travelCharge),
+        discount: money(bill.discount),
+        discountFundedBy: bill.discountFundedBy || null,
         farmerPlatformFee: money(bill.platformFee),
         farmerPlatformFeePct: pc.platformFeePercentage ?? 0,
         finalBillAmount,
@@ -209,11 +211,17 @@ const BillingPage = () => {
 
     // Vendor Earnings (90% Payout on Base Rental)
     const effectivePayoutPct = servicePayoutPct || 90;
-    const vendorServiceEarnings = parseFloat(((originalBase * effectivePayoutPct) / 100).toFixed(2));
+    // the vendor's own offer comes out of the vendor's share; a platform discount (coupon / plan) does not
+    const bookingDiscount = isPlanBooking ? 0 : (Number(booking.discount) || 0);
+    const ownOffer = booking.discountFundedBy === 'vendor' ? bookingDiscount : 0;
+    const earningBase = Math.max(0, originalBase - ownOffer);
+    const vendorServiceEarnings = parseFloat(((earningBase * effectivePayoutPct) / 100).toFixed(2));
     const totalVendorEarnings = vendorServiceEarnings;
-    const platformCommission = parseFloat((originalBase - vendorServiceEarnings).toFixed(2));
+    const platformCommission = parseFloat((earningBase - vendorServiceEarnings).toFixed(2));
 
     return {
+      discount: bookingDiscount,
+      discountFundedBy: bookingDiscount > 0 ? (booking.discountFundedBy || 'platform') : null,
       originalBase,
       serviceGstPct: effectiveGstPct,
       totalServiceGST: originalServiceGST,
@@ -439,6 +447,20 @@ const BillingPage = () => {
                       )}
                     </div>
                     <span className="font-black text-slate-900">₹{calculations.originalBase.toFixed(2)}</span>
+                  </div>
+                )}
+
+                {calculations.discount > 0 && (
+                  <div className="flex justify-between items-start text-xs pt-0.5">
+                    <span className="font-bold text-emerald-700 text-[11px]">
+                      Farmer discount
+                      <span className="block text-[10px] font-medium text-slate-500">
+                        {calculations.discountFundedBy === 'vendor'
+                          ? 'Your offer: your earning is on the discounted price'
+                          : 'Paid by the platform: your earning is on the full price'}
+                      </span>
+                    </span>
+                    <span className="font-black text-emerald-700 text-xs">− ₹{calculations.discount.toFixed(2)}</span>
                   </div>
                 )}
 

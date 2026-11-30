@@ -78,6 +78,13 @@ const settingsSchema = new mongoose.Schema({
     min: 0,
     max: 100
   },
+  // Highest discount a vendor's own offer may give, as % of the service price (applies to flat ₹ offers too)
+  maxVendorOfferPercentage: {
+    type: Number,
+    default: 50,
+    min: 1,
+    max: 100
+  },
   workerPlatformChargePercentage: {
     type: Number,
     default: 1, // 1% default platform fee for worker booking
