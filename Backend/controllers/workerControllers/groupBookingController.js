@@ -42,8 +42,12 @@ const { sendNotificationToWorker, sendNotificationToUser } = require('../../serv
 const {
   getBookingScheduledExpiry,
   isBookingExpired,
+  expireWorkerBookingRequest,
   getIstDateString
 } = require('../../services/workerBookingExpiryService');
+
+// statuses a list read must never turn into "expired"
+const TERMINAL_KEEP = ['completed', 'cancelled', 'rejected'];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -734,16 +738,22 @@ exports.getLeaderGroupRequests = async (req, res) => {
     const validRequests = [];
 
     for (const r of [...legacyRequests, ...newRequests]) {
+      // A finished booking (completed / cancelled / rejected) keeps its own status: isBookingExpired() also says
+      // "expired" for those, and overwriting them hid completed jobs and dropped them from the refund reconciler
+      if (TERMINAL_KEEP.includes(r.status)) {
+        if (!status || status === r.status) validRequests.push(r);
+        continue;
+      }
       const evalRes = isBookingExpired(r, now);
       if (evalRes.isExpired) {
         if (r.status !== 'expired') {
-          r.status = 'expired';
-          // Persist status update (don't block response)
           if (r._source === 'unified') {
-            WorkerBookingRequest.findByIdAndUpdate(r._id, { status: 'expired' }).catch(() => {});
+            // guarded: only an unpaid request still being filled is expired (and the farmer told); never a paid booking
+            expireWorkerBookingRequest(r._id, evalRes.reason).catch(() => {});
           } else {
-            WorkerGroupRequest.findByIdAndUpdate(r._id, { status: 'expired' }).catch(() => {});
+            WorkerGroupRequest.updateOne({ _id: r._id, status: { $nin: [...TERMINAL_KEEP, 'expired'] } }, { status: 'expired' }).catch(() => {});
           }
+          r.status = 'expired';
         }
         if (!status || status === 'expired') {
           validRequests.push(r);
