@@ -22,8 +22,18 @@ const getDashboardStats = async (req, res) => {
     // 2. Earnings = what the worker keeps (after app commission), all time and this calendar month.
     //    Farmer jobs (cash AND online) come from settled assignments; vendor-team / older jobs from vendor payments
     //    or, failing that, completed bookings that are not farmer jobs. Penalties are deductions, not shown here.
+    //    For a Team Leader who manages offline members (no smartphone/login), also track their settled earnings
+    //    separately and include them in the combined dashboard totals so the leader sees the full team payout.
+    const offlineMembers = await require('../../services/offlineMemberProxy').managedOfflineMembers(worker._id);
+    const offlineIds = offlineMembers.map(m => m._id);
+    const offlineNameOf = new Map(offlineMembers.map(m => [String(m._id), m.name]));
+
     let totalEarnings = 0;
     let thisMonthEarnings = 0;
+    let ownTotalEarnings = 0;
+    let ownThisMonthEarnings = 0;
+    let offlineMembersTotalEarnings = 0;
+    let offlineMembersThisMonthEarnings = 0;
     try {
       const IndWorkerAssignment = require('../../models/IndWorkerAssignment');
       const Transaction = require('../../models/Transaction');
@@ -40,11 +50,17 @@ const getDashboardStats = async (req, res) => {
         }
       ]);
 
-      const [assignStats, vendorPayStats, farmerJobBookings] = await Promise.all([
+      const [assignStats, offlineAssignStats, vendorPayStats, farmerJobBookings] = await Promise.all([
         IndWorkerAssignment.aggregate([
           { $match: { workerId: worker._id, settlementStatus: 'SETTLED' } },
           ...sumWithMonth({ $ifNull: ['$settledAt', { $ifNull: ['$workCompletedAt', '$updatedAt'] }] }, { $ifNull: ['$netEarning', 0] })
         ]),
+        offlineIds.length > 0
+          ? IndWorkerAssignment.aggregate([
+              { $match: { workerId: { $in: offlineIds }, settlementStatus: 'SETTLED' } },
+              ...sumWithMonth({ $ifNull: ['$settledAt', { $ifNull: ['$workCompletedAt', '$updatedAt'] }] }, { $ifNull: ['$netEarning', 0] })
+            ])
+          : Promise.resolve([]),
         Transaction.aggregate([
           { $match: { workerId: worker._id, type: 'worker_payment', status: 'completed' } },
           ...sumWithMonth('$createdAt', { $ifNull: ['$amount', 0] })
@@ -74,8 +90,12 @@ const getDashboardStats = async (req, res) => {
 
       const pick = (stats, k) => Number(stats[0]?.[k]) || 0;
       const round2 = (n) => Math.round(n * 100) / 100;
-      totalEarnings = round2(pick(assignStats, 'total') + pick(vendorPayStats, 'total') + pick(otherStats, 'total'));
-      thisMonthEarnings = round2(pick(assignStats, 'month') + pick(vendorPayStats, 'month') + pick(otherStats, 'month'));
+      ownTotalEarnings = round2(pick(assignStats, 'total') + pick(vendorPayStats, 'total') + pick(otherStats, 'total'));
+      ownThisMonthEarnings = round2(pick(assignStats, 'month') + pick(vendorPayStats, 'month') + pick(otherStats, 'month'));
+      offlineMembersTotalEarnings = round2(pick(offlineAssignStats, 'total'));
+      offlineMembersThisMonthEarnings = round2(pick(offlineAssignStats, 'month'));
+      totalEarnings = round2(ownTotalEarnings + offlineMembersTotalEarnings);
+      thisMonthEarnings = round2(ownThisMonthEarnings + offlineMembersThisMonthEarnings);
     } catch (err) {
       console.warn('[getDashboardStats] Earning calculation fallback:', err.message);
     }
@@ -130,8 +150,11 @@ const getDashboardStats = async (req, res) => {
 
     const averageRating = ratingStats.length > 0 ? parseFloat(ratingStats[0].avgRating.toFixed(1)) : (worker.rating || 0);
 
-    // 6. Get Recent Jobs
-    const recentDocs = await Booking.find(workerFilter)
+    // 6. Get Recent Jobs (including managed offline members' jobs so the Team Leader sees their shares too)
+    const recentFilter = offlineIds.length > 0
+      ? { $or: [workerFilter, { workerId: { $in: offlineIds } }] }
+      : workerFilter;
+    const recentDocs = await Booking.find(recentFilter)
       .sort({ createdAt: -1 })
       .limit(5)
       .populate('userId', 'name')
@@ -142,15 +165,22 @@ const getDashboardStats = async (req, res) => {
     const IndWorkerAssignmentRecent = require('../../models/IndWorkerAssignment');
     const recentJobs = await Promise.all(recentDocs.map(async (doc) => {
       const job = doc.toObject();
+      const targetWorkerId = doc.workerId || worker._id;
+      const offlineMemberName = offlineNameOf.get(String(targetWorkerId)) || null;
+      if (offlineMemberName) job.offlineMemberName = offlineMemberName;
       if (job.providerType !== 'WORKER' && !job.workerRequestId) return job;
       try {
         const a = await IndWorkerAssignmentRecent.findOne({
-          workerId: worker._id,
+          workerId: targetWorkerId,
           $or: [{ legacyBookingId: doc._id }, ...(job.workerRequestId ? [{ parentRequestId: job.workerRequestId }] : [])]
         }).select('settlementStatus assignmentStatus netEarning').lean();
-        if (a && (a.settlementStatus === 'SETTLED' || a.assignmentStatus === 'COMPLETED') && a.netEarning != null) {
-          job.status = BOOKING_STATUS.COMPLETED;
-          job.finalAmount = a.netEarning;
+        if (a) {
+          // For an offline member's job, use the assignment ID so /worker/job/:id opens cleanly in getJobById
+          if (offlineMemberName) job._id = a._id;
+          if ((a.settlementStatus === 'SETTLED' || a.assignmentStatus === 'COMPLETED') && a.netEarning != null) {
+            job.status = BOOKING_STATUS.COMPLETED;
+            job.finalAmount = a.netEarning;
+          }
         }
       } catch (e) { /* keep the booking's own values */ }
       return job;
@@ -161,6 +191,10 @@ const getDashboardStats = async (req, res) => {
       data: {
         totalEarnings,
         thisMonthEarnings,
+        ownTotalEarnings,
+        ownThisMonthEarnings,
+        offlineMembersTotalEarnings,
+        offlineMembersThisMonthEarnings,
         activeJobs: activeJobsCount,
         completedJobs: completedJobsCount,
         rating: averageRating,

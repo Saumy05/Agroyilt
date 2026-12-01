@@ -856,9 +856,16 @@ const respondCompletion = async (res, assignment, r) => {
       emitSafe(room, 'worker_work_completed', eventData);
       // No 'booking_completed' here: this is one worker finishing. The whole-booking event is sent by finishParent once the LAST worker settles.
     }
+    const targetWorker = await Worker.findById(a.workerId).select('name isOfflineMember managedByLeaderId').lean();
+    const notifyRecipientId = (targetWorker?.isOfflineMember && (a.teamLeaderId || targetWorker?.managedByLeaderId))
+      ? (a.teamLeaderId || targetWorker.managedByLeaderId)
+      : a.workerId;
+    const isOfflinePayout = String(notifyRecipientId) !== String(a.workerId);
     await notify({
-      recipientType: 'worker', recipientId: a.workerId, type: 'assignment_settled', title: 'Payment Credited to Wallet!',
-      message: `₹${a.netEarning} has been added to your AgroYilt wallet for completing this job.`,
+      recipientType: 'worker', recipientId: notifyRecipientId, type: 'assignment_settled', title: 'Payment Credited to Wallet!',
+      message: isOfflinePayout
+        ? `₹${a.netEarning} for offline member ${targetWorker?.name || 'team member'} has been added to your AgroYilt wallet.`
+        : `₹${a.netEarning} has been added to your AgroYilt wallet for completing this job.`,
       relatedId: a.parentRequestId, relatedType: 'WorkerBookingRequest', data: { assignmentId: a._id, netEarning: a.netEarning }
     });
   }

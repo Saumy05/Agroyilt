@@ -17,7 +17,7 @@ const memberPayoutSchema = new mongoose.Schema({
   amount:          { type: Number, required: true, min: 0 }, // ₹, the member's share after commission
   workTitle:       { type: String, default: null },
   source:          { type: String, enum: ['online_held', 'cash'], required: true },
-  confirmMethod:   { type: String, enum: ['sms_otp', 'member_app'], required: true },
+  confirmMethod:   { type: String, enum: ['sms_otp', 'member_app', 'leader_confirm'], required: true },
   status:          { type: String, enum: ['HELD', 'PAID'], default: 'HELD', index: true },
 
   // receiving OTP (offline member): only the hash is kept
@@ -28,7 +28,7 @@ const memberPayoutSchema = new mongoose.Schema({
   otpSends:        { type: Number, default: 0 },
 
   confirmedAt:     { type: Date, default: null },
-  confirmedBy:     { type: String, enum: ['leader_otp', 'member_app', 'admin', null], default: null },
+  confirmedBy:     { type: String, enum: ['leader_otp', 'leader_confirm', 'member_app', 'admin', null], default: null },
   overdueFlaggedAt:{ type: Date, default: null },
   disputeId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Dispute', default: null }
 }, { timestamps: true });

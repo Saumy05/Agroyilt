@@ -98,6 +98,14 @@ const TeamPayouts = () => {
                     )}
                   </>
                 )}
+                {r.status === 'HELD' && r.confirmMethod === 'leader_confirm' && (
+                  <>
+                    <p className="text-[11px] text-gray-600">{r.member?.name || 'The member'} has no phone number on file for SMS confirmation. Pay them first, then mark it as paid here.</p>
+                    <button type="button" disabled={busy === r._id}
+                      onClick={() => act(r._id, () => workerService.confirmMemberPayout(r._id, ''), 'Payment marked as paid')}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black disabled:opacity-50">Mark as Paid</button>
+                  </>
+                )}
                 {r.status === 'HELD' && r.confirmMethod === 'member_app' && (
                   <p className="text-[11px] text-gray-600">Pay {r.member?.name || 'them'}; they confirm it in their own app.</p>
                 )}

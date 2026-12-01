@@ -246,11 +246,13 @@ const getJobById = async (req, res) => {
 
     const BookingRequest = require('../../models/BookingRequest');
     const myRequest = await BookingRequest.findOne({ bookingId: id, workerId });
+    const offlineMembers = await require('../../services/offlineMemberProxy').managedOfflineMembers(workerId);
+    const offlineIds = offlineMembers.map(m => m._id);
 
     const booking = await Booking.findOne({
       _id: id,
       $or: [
-        { workerId },
+        { workerId: { $in: [workerId, ...offlineIds] } },
         { notifiedWorkers: workerId },
         { 'potentialWorkers.workerId': workerId },
         ...(myRequest ? [{ _id: id }] : [])
@@ -401,8 +403,13 @@ const getJobById = async (req, res) => {
         const IndWorkerExtension = require('../../models/IndWorkerExtension');
         const { buildWorkerPaymentSummary } = require('../../services/workerFinancialService');
 
+        const targetAssignWorkerId = booking.workerId || workerId;
+        const offlineMemberDoc = offlineMembers.find(m => String(m._id) === String(targetAssignWorkerId));
+        if (offlineMemberDoc) {
+          jobData.offlineMember = { id: offlineMemberDoc._id, name: offlineMemberDoc.name };
+        }
         const assignment = await IndWorkerAssignment.findOne({
-          workerId,
+          workerId: targetAssignWorkerId,
           $or: [
             { legacyBookingId: booking._id },
             { parentRequestId: booking.workerRequestId }

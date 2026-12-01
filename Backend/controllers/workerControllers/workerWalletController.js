@@ -27,15 +27,21 @@ exports.getWallet = async (req, res) => {
       : (workerWalletDoc?.balance !== undefined ? Number(workerWalletDoc.balance) : 0);
 
     const reservedWithdrawal = Number(worker.wallet?.reservedWithdrawal || 0);
+    const heldForMembers = await require('../../services/memberPayoutService').heldForLeader(workerId);
+    const withdrawableBalance = Math.max(0, Math.round((currentBalance - heldForMembers) * 100) / 100);
 
     return res.json({
       success: true,
       data: {
         balance: currentBalance,
+        withdrawableBalance,
+        heldForMembers,
         reservedWithdrawal,
         workerType: worker.workerType || 'WORKER',
         wallet: {
           balance: currentBalance,
+          withdrawableBalance,
+          heldForMembers,
           reservedWithdrawal,
           workerType: worker.workerType || 'WORKER',
           ...(worker.wallet || {})

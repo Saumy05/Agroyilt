@@ -282,6 +282,15 @@ const Wallet = () => {
                   <p className="text-lg sm:text-xl font-black tracking-tight text-white mb-0.5">
                     ₹{Number(wallet?.balance ?? wallet?.wallet?.balance ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
+                  {Number(wallet?.heldForMembers || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/worker/team-payouts')}
+                      className="text-[9.5px] text-amber-200 font-semibold mb-1 text-left underline decoration-amber-200/60"
+                    >
+                      Withdrawable ₹{Number(wallet?.withdrawableBalance ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · ₹{Number(wallet.heldForMembers).toLocaleString('en-IN')} held for team
+                    </button>
+                  )}
                   {Number(wallet?.reservedWithdrawal || wallet?.wallet?.reservedWithdrawal || 0) > 0 ? (
                     <p className="text-[9.5px] text-emerald-200/90 font-medium mb-1.5 truncate">
                       ₹{Number(wallet?.reservedWithdrawal || wallet?.wallet?.reservedWithdrawal || 0).toLocaleString('en-IN')} pending
@@ -495,12 +504,17 @@ const Wallet = () => {
                       <div className="space-y-1.5 text-xs bg-slate-50/80 p-2.5 rounded-lg border border-slate-100 mb-2.5">
                         {entries.map(e => (
                           <div key={e._id} className="flex justify-between items-center gap-3">
-                            <span className="text-slate-600 text-[11px] font-semibold flex items-center gap-1.5">
-                              {e.type === 'cash_collected' ? <FaWallet className="text-amber-600 w-2.5 h-2.5" /> : null}
-                              {getTransactionLabel(e.type, e)}
-                              {e.type === 'cash_collected' && <span className="text-[10px] text-slate-400 font-normal">(in hand)</span>}
-                            </span>
-                            <span className={`font-black text-xs ${amountColor(e)}`}>{amountText(e)}</span>
+                            <div className="min-w-0">
+                              <span className="text-slate-600 text-[11px] font-semibold flex items-center gap-1.5">
+                                {e.type === 'cash_collected' ? <FaWallet className="text-amber-600 w-2.5 h-2.5" /> : null}
+                                {getTransactionLabel(e.type, e)}
+                                {e.type === 'cash_collected' && <span className="text-[10px] text-slate-400 font-normal">(in hand)</span>}
+                              </span>
+                              {e.metadata?.memberId && e.description && (
+                                <p className="text-[10px] text-slate-400 truncate">{e.description}</p>
+                              )}
+                            </div>
+                            <span className={`font-black text-xs shrink-0 ${amountColor(e)}`}>{amountText(e)}</span>
                           </div>
                         ))}
                       </div>

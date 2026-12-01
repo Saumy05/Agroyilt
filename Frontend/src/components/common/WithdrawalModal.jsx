@@ -230,6 +230,12 @@ export const WithdrawalModal = ({
                   </div>
                 </div>
 
+                {Number(balanceData?.heldForMembers || 0) > 0 && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
+                    <span className="font-bold">₹{Number(balanceData.heldForMembers).toLocaleString('en-IN')}</span> of your ₹{Number(balanceData.availableBalance || 0).toLocaleString('en-IN')} total wallet balance is held for offline team members until they confirm receipt in Team Payments.
+                  </div>
+                )}
+
                 {balanceData?.reservedBalance > 0 && (
                   <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">

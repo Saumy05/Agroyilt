@@ -47,6 +47,10 @@ const Dashboard = () => {
     completedJobs: 0,
     totalEarnings: 0,
     thisMonthEarnings: 0,
+    ownTotalEarnings: 0,
+    ownThisMonthEarnings: 0,
+    offlineMembersTotalEarnings: 0,
+    offlineMembersThisMonthEarnings: 0,
     rating: 0,
   });
   const [workerProfile, setWorkerProfile] = useState({
@@ -131,12 +135,27 @@ const Dashboard = () => {
       }
 
       if (statsRes.success) {
-        const { totalEarnings, thisMonthEarnings, activeJobs, completedJobs, rating, recentJobs: apiRecentJobs } = statsRes.data;
+        const {
+          totalEarnings,
+          thisMonthEarnings,
+          ownTotalEarnings,
+          ownThisMonthEarnings,
+          offlineMembersTotalEarnings,
+          offlineMembersThisMonthEarnings,
+          activeJobs,
+          completedJobs,
+          rating,
+          recentJobs: apiRecentJobs
+        } = statsRes.data;
 
         setStats(prev => ({
           ...prev,
           totalEarnings: totalEarnings || 0,
           thisMonthEarnings: thisMonthEarnings || 0,
+          ownTotalEarnings: ownTotalEarnings ?? totalEarnings ?? 0,
+          ownThisMonthEarnings: ownThisMonthEarnings ?? thisMonthEarnings ?? 0,
+          offlineMembersTotalEarnings: offlineMembersTotalEarnings || 0,
+          offlineMembersThisMonthEarnings: offlineMembersThisMonthEarnings || 0,
           pendingJobs: pendingCount > 0 ? pendingCount : (activeJobs || 0),
           acceptedJobs: activeJobs || 0,
           completedJobs: completedJobs || 0,
@@ -149,6 +168,7 @@ const Dashboard = () => {
             id: job._id,
             serviceType: job.serviceId?.title || job.serviceName || 'Service',
             customerName: job.userId?.name || 'Customer',
+            offlineMemberName: job.offlineMemberName || null,
             location: job.address?.city || 'Location N/A',
             time: to12HourText(job.scheduledTime) || 'N/A',
             status: job.status,
@@ -561,6 +581,13 @@ const Dashboard = () => {
                     • Total ₹{stats.totalEarnings.toLocaleString()}
                   </span>
                 </div>
+                {(stats.offlineMembersThisMonthEarnings > 0 || stats.offlineMembersTotalEarnings > 0) && (
+                  <p className="text-[10.5px] font-medium text-emerald-100/85 mt-1">
+                    {stats.offlineMembersThisMonthEarnings > 0
+                      ? `Own ₹${stats.ownThisMonthEarnings.toLocaleString()} + Offline Team ₹${stats.offlineMembersThisMonthEarnings.toLocaleString()}`
+                      : `Total: Own ₹${stats.ownTotalEarnings.toLocaleString()} + Offline Team ₹${stats.offlineMembersTotalEarnings.toLocaleString()}`}
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -845,9 +872,16 @@ const Dashboard = () => {
                             <p className="text-xs font-bold text-gray-900 truncate">
                               {job.customerName}
                             </p>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/60 shrink-0">
-                              {job.serviceType || 'Agri Service'}
-                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {job.offlineMemberName && (
+                                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70">
+                                  {job.offlineMemberName}
+                                </span>
+                              )}
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/60">
+                                {job.serviceType || 'Agri Service'}
+                              </span>
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-1.5 flex-wrap">

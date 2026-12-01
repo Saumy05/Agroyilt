@@ -458,7 +458,7 @@ const AdminDisputes = () => {
                                     </p>
                                     <p className="text-[11px] text-gray-600">
                                         {mp.source === 'cash' ? 'Cash job: the leader collected the team\'s cash.' : 'Paid online: the member\'s share is held in the leader\'s wallet (not withdrawable) until confirmed.'}
-                                        {' '}Normally confirmed {mp.confirmMethod === 'sms_otp' ? 'by the SMS code the member gives the leader' : 'by the member in their app'}.
+                                        {' '}Normally confirmed {mp.confirmMethod === 'sms_otp' ? 'by the SMS code the member gives the leader' : mp.confirmMethod === 'leader_confirm' ? 'by the Team Leader (member has no phone)' : 'by the member in their app'}.
                                     </p>
                                     {mp.status === 'PAID' ? (
                                         <p className="text-[11px] font-bold text-emerald-700">Confirmed{mp.confirmedBy ? ` (${mp.confirmedBy.replace('_', ' ')})` : ''}{mp.confirmedAt ? ` on ${new Date(mp.confirmedAt).toLocaleDateString()}` : ''}.</p>

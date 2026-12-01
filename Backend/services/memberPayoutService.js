@@ -66,10 +66,13 @@ const recordForTeam = async (parentId) => {
     const cash = isCashAssignment(a, parent);
     if (!cash && !member?.isOfflineMember) continue; // online pay already in the member's own wallet
     let payout;
+    const confirmMethod = member?.isOfflineMember
+      ? (member?.phone ? 'sms_otp' : 'leader_confirm')
+      : 'member_app';
     try {
       payout = await MemberPayout.create({
         parentRequestId: parent._id, assignmentId: a._id, leaderId, memberId: a.workerId, amount, workTitle: parent.workTitle || null,
-        source: cash ? 'cash' : 'online_held', confirmMethod: member?.isOfflineMember ? 'sms_otp' : 'member_app'
+        source: cash ? 'cash' : 'online_held', confirmMethod
       });
     } catch (e) {
       if (e && e.code === 11000) continue; // already recorded
@@ -79,7 +82,7 @@ const recordForTeam = async (parentId) => {
     const job = parent.workTitle ? ` for ${parent.workTitle}` : '';
     if (payout.confirmMethod === 'sms_otp') {
       await sendCode(payout, member);
-    } else {
+    } else if (payout.confirmMethod === 'member_app') {
       await notify({
         workerId: a.workerId, type: 'payment_received', priority: 'high',
         title: 'Your Team Leader has your pay',
@@ -92,7 +95,9 @@ const recordForTeam = async (parentId) => {
       title: `Give ₹${amount} to ${member?.name || 'your team member'}`,
       message: payout.confirmMethod === 'sms_otp'
         ? `${member?.name || 'Your member'} got a code by SMS. Pay them ₹${amount}${job}, then enter the code they give you.`
-        : `Pay ${member?.name || 'your member'} ₹${amount}${job}. They confirm it in their app.`,
+        : payout.confirmMethod === 'leader_confirm'
+          ? `${member?.name || 'Your member'} has no phone on file. Pay them ₹${amount}${job}, then mark it as paid in Team Payments.`
+          : `Pay ${member?.name || 'your member'} ₹${amount}${job}. They confirm it in their app.`,
       relatedId: payout._id, relatedType: 'MemberPayout', data: { payoutId: payout._id, link: '/worker/team-payouts' }
     });
   }
@@ -115,11 +120,12 @@ const markPaid = async (payout, by) => {
   return done;
 };
 
-/** The leader enters the receiving OTP the offline member gave them. */
+/** The leader enters the receiving OTP the offline member gave them (or confirms directly when the member has no phone). */
 const confirmByOtp = async ({ payoutId, leaderId, otp }) => {
   const p = await MemberPayout.findOne({ _id: payoutId, leaderId });
   if (!p) throw fail(404, 'Payment not found.');
   if (p.status === 'PAID') return p;
+  if (p.confirmMethod === 'leader_confirm') return markPaid(p, 'leader_confirm');
   if (p.confirmMethod !== 'sms_otp') throw fail(400, 'This member confirms the payment in their own app.');
   if (!p.otpHash || (p.otpExpiresAt && p.otpExpiresAt < new Date())) throw fail(410, 'The code has expired. Send a new code to the member.');
   if ((p.otpAttempts || 0) >= OTP_MAX_ATTEMPTS) throw fail(429, 'Too many wrong codes. Send a new code to the member.');
@@ -162,18 +168,20 @@ const resendOtp = async ({ payoutId, leaderId }) => {
   const p = await MemberPayout.findOne({ _id: payoutId, leaderId });
   if (!p) throw fail(404, 'Payment not found.');
   if (p.status === 'PAID') throw fail(400, 'This payment is already confirmed.');
+  if (p.confirmMethod === 'leader_confirm') throw fail(400, 'This member has no phone number on file. Mark it as paid directly.');
   if (p.confirmMethod !== 'sms_otp') throw fail(400, 'This member confirms the payment in their own app.');
   if ((p.otpSends || 0) >= MAX_SENDS) throw fail(429, 'The code was sent too many times. Please contact support.');
   if (p.otpSentAt && Date.now() - p.otpSentAt.getTime() < RESEND_GAP_MS) throw fail(429, 'Please wait a minute before sending a new code.');
   const member = await Worker.findById(p.memberId).select('phone').lean();
+  if (!member?.phone) throw fail(400, 'This member has no phone number on file.');
   await sendCode(p, member);
   return MemberPayout.findById(p._id);
 };
 
-/** ₹ held in the leader's wallet for offline members (not withdrawable). */
+/** ₹ held in the leader's wallet for offline members with SMS OTP confirmation (not withdrawable until confirmed). */
 const heldForLeader = async (leaderId) => {
   const rows = await MemberPayout.aggregate([
-    { $match: { leaderId: new (require('mongoose').Types.ObjectId)(String(leaderId)), status: 'HELD', source: 'online_held' } },
+    { $match: { leaderId: new (require('mongoose').Types.ObjectId)(String(leaderId)), status: 'HELD', source: 'online_held', confirmMethod: 'sms_otp' } },
     { $group: { _id: null, sum: { $sum: '$amount' } } }
   ]);
   return round2(rows[0]?.sum || 0);
@@ -186,9 +194,10 @@ const listFor = async (workerId) => {
   return rows.map(r => ({
     _id: r._id, amount: r.amount, workTitle: r.workTitle, status: r.status, source: r.source, confirmMethod: r.confirmMethod,
     role: String(r.leaderId?._id || r.leaderId) === String(workerId) ? 'leader' : 'member',
-    member: r.memberId ? { _id: r.memberId._id, name: r.memberId.name, isOfflineMember: !!r.memberId.isOfflineMember } : null,
+    member: r.memberId ? { _id: r.memberId._id, name: r.memberId.name, isOfflineMember: !!r.memberId.isOfflineMember, hasPhone: Boolean(r.memberId.phone) } : null,
     leader: r.leaderId ? { _id: r.leaderId._id, name: r.leaderId.name } : null,
-    createdAt: r.createdAt, confirmedAt: r.confirmedAt, otpSentAt: r.otpSentAt, canResend: r.status === 'HELD' && r.confirmMethod === 'sms_otp' && (r.otpSends || 0) < MAX_SENDS
+    createdAt: r.createdAt, confirmedAt: r.confirmedAt, otpSentAt: r.otpSentAt,
+    canResend: r.status === 'HELD' && r.confirmMethod === 'sms_otp' && Boolean(r.memberId?.phone) && (r.otpSends || 0) < MAX_SENDS
   }));
 };
 
