@@ -25,13 +25,13 @@ import AddWorkersModal from './components/AddWorkersModal';
 import workerBookingService from '../../../../services/workerBookingService';
 import { walletService } from '../../../../services/walletService';
 import { requestRef } from '../../../../utils/bookingRef';
-import { fmtMinutesExact } from '../../../../utils/serverClock';
+import { fmtMinutesExact, syncServerClock, nowMs } from '../../../../utils/serverClock';
 
 
 // Helper to format relative time
 const formatRelativeTime = (dateStr) => {
   if (!dateStr) return 'Location not available';
-  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000));
+  const diffSec = Math.max(0, Math.floor((nowMs() - new Date(dateStr).getTime()) / 1000));
   if (diffSec < 10) return 'Live (Just now)';
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);
@@ -334,8 +334,14 @@ const BookingTrack = () => {
     // Explicitly join tracking room
     socket.emit('join_tracking', id);
 
+    const syncFromEvent = (data) => {
+      syncServerClock(data?.serverTime || data?.serverTimestamp);
+    };
+    const serverIso = () => new Date(nowMs()).toISOString();
+
     // A. Worker Started Journey
     const handleJourneyStarted = (data) => {
+      syncFromEvent(data);
       const targetId = data.assignmentId || data.bookingId || data.workerId;
       setWorkersMap(prev => {
         const existing = prev[targetId] || {};
@@ -345,7 +351,7 @@ const BookingTrack = () => {
             ...existing,
             ...data,
             journeyStatus: 'JOURNEY_STARTED',
-            journeyStartedAt: data.journeyStartedAt || new Date().toISOString()
+            journeyStartedAt: data.journeyStartedAt || serverIso()
           }
         };
       });
@@ -354,6 +360,7 @@ const BookingTrack = () => {
 
     // B. Worker Location Updated
     const handleLocationUpdated = (data) => {
+      syncFromEvent(data);
       const targetId = data.assignmentId || data.bookingId || data.workerId;
       setWorkersMap(prev => {
         const existing = prev[targetId];
@@ -363,7 +370,7 @@ const BookingTrack = () => {
           [targetId]: {
             ...existing,
             currentLocation: data.location || { lat: data.lat, lng: data.lng, heading: data.heading || 0 },
-            lastLocationAt: data.lastLocationAt || new Date().toISOString()
+            lastLocationAt: data.lastLocationAt || serverIso()
           }
         };
       });
@@ -371,6 +378,7 @@ const BookingTrack = () => {
 
     // C. Worker Arrived at Farm
     const handleArrived = (data) => {
+      syncFromEvent(data);
       const targetId = data.assignmentId || data.bookingId || data.workerId;
       setWorkersMap(prev => {
         const existing = prev[targetId] || {};
@@ -380,7 +388,7 @@ const BookingTrack = () => {
             ...existing,
             ...data,
             journeyStatus: 'ARRIVED',
-            arrivedAt: data.arrivedAt || new Date().toISOString()
+            arrivedAt: data.arrivedAt || serverIso()
           }
         };
       });
@@ -389,6 +397,7 @@ const BookingTrack = () => {
 
     // D. OTP Verified / Work Started
     const handleOtpVerified = (data) => {
+      syncFromEvent(data);
       const targetId = data.assignmentId || data.bookingId || data.workerId;
       setWorkersMap(prev => {
         const existing = prev[targetId] || {};
@@ -398,7 +407,7 @@ const BookingTrack = () => {
             ...existing,
             ...data,
             journeyStatus: 'IN_PROGRESS',
-            otpVerifiedAt: data.otpVerifiedAt || new Date().toISOString()
+            otpVerifiedAt: data.otpVerifiedAt || serverIso()
           }
         };
       });
@@ -407,6 +416,7 @@ const BookingTrack = () => {
 
     // E. Work Completed
     const handleWorkCompleted = (data) => {
+      syncFromEvent(data);
       const targetId = data.assignmentId || data.bookingId || data.workerId;
       setWorkersMap(prev => {
         const existing = prev[targetId] || {};
@@ -416,7 +426,7 @@ const BookingTrack = () => {
             ...existing,
             ...data,
             journeyStatus: 'COMPLETED',
-            completedAt: data.completedAt || new Date().toISOString()
+            completedAt: data.completedAt || serverIso()
           }
         };
       });
@@ -431,6 +441,7 @@ const BookingTrack = () => {
 
     // F. Legacy single location fallback
     const handleLegacyLocation = (data) => {
+      syncFromEvent(data);
       if (data.lat && data.lng) {
         const targetId = data.bookingId || data.workerId || id;
         setWorkersMap(prev => {
@@ -442,7 +453,7 @@ const BookingTrack = () => {
             [matchedKey]: {
               ...prev[matchedKey],
               currentLocation: { lat: Number(data.lat), lng: Number(data.lng), heading: Number(data.heading || 0) },
-              lastLocationAt: data.updatedAt || new Date().toISOString()
+              lastLocationAt: data.updatedAt || serverIso()
             }
           };
         });

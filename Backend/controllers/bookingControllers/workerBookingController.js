@@ -358,8 +358,8 @@ const getJobById = async (req, res) => {
           const { getWorkerFinancialSettings } = require('../../services/workerFinancialService');
           syntheticBooking.startWindows = computeStartWindows(parent, assignDoc, assignDoc.currentDayIndex || 1, await getWorkerFinancialSettings());
           syntheticBooking.reportingTime = parent?.reportingTime || null;
-          syntheticBooking.serverTime = new Date();
         } catch (e) { /* windows are informational; the endpoints enforce them */ }
+        syntheticBooking.serverTime = new Date();
 
         try {
           const breakSvc = require('../../services/workerBreakService');
@@ -494,7 +494,6 @@ const getJobById = async (req, res) => {
             jobData.breakMaxMinutes    = bv.breakMaxMinutes;
             jobData.breakRemainingSeconds = bv.remainingSeconds;
             jobData.lastBreakStartedBy = (currentDayLog?.lastBreakStartedBy) || assignment.lastBreakStartedBy || null;
-            jobData.serverTime = new Date();
           }
           // an extra worker added to a running booking: say which booking (so the worker knows what the job belongs to)
           if (pReq && pReq.addOnOfRequestId) {
@@ -528,6 +527,8 @@ const getJobById = async (req, res) => {
       }
     }
 
+    // serverTime lets the app correct a wrong phone clock across both modern assignment and legacy worker jobs
+    jobData.serverTime = new Date();
     res.status(200).json({
       success: true,
       data: jobData

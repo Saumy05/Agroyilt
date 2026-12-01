@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FiClock, FiCalendar, FiCheck, FiX, FiAlertCircle } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import api from '../../../services/api';
+import { nowMs } from '../../../utils/serverClock';
 
 /**
  * ExtensionResponseCard
@@ -34,19 +35,20 @@ const ExtensionResponseCard = ({ extension, workerId, memberId, onResponded }) =
     if (!extension?.expiresAt) return;
 
     const updateTimer = () => {
-      const diff = new Date(extension.expiresAt) - new Date();
+      const diff = new Date(extension.expiresAt).getTime() - nowMs();
       if (diff <= 0) {
-        setTimeLeft('Expired');
-        setIsExpired(true);
+        setTimeLeft(prev => (prev === 'Expired' ? prev : 'Expired'));
+        setIsExpired(prev => (prev ? prev : true));
       } else {
         const m = Math.floor(diff / 60000);
         const s = Math.floor((diff % 60000) / 1000);
-        setTimeLeft(`${m}m ${s < 10 ? '0' : ''}${s}s`);
+        const next = `${m}m ${s < 10 ? '0' : ''}${s}s`;
+        setTimeLeft(prev => (prev === next ? prev : next));
       }
     };
 
     updateTimer();
-    const interval = setInterval(updateTimer, 1000);
+    const interval = setInterval(updateTimer, 500);
     return () => clearInterval(interval);
   }, [extension?.expiresAt]);
 

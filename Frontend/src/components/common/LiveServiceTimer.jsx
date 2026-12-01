@@ -73,7 +73,6 @@ export const LiveServiceTimer = ({
 }) => {
   const socket = useSocket();
   const bookingId = booking?._id;
-  syncServerClock(booking?.serverTime);
 
   // Dynamic domain label & emoji for agriculture & equipment categories
   const serviceLabel = useMemo(() => {
@@ -253,23 +252,23 @@ export const LiveServiceTimer = ({
       if (timerData.status === 'RUNNING' && timerData.currentSessionStartedAt) {
         const startMs = new Date(timerData.currentSessionStartedAt).getTime();
         const deltaSec = Math.max(0, Math.floor((now - startMs) / 1000));
-        setTimerData(prev => ({
-          ...prev,
-          liveActiveSeconds: (prev.accumulatedActiveSeconds || 0) + deltaSec
-        }));
+        setTimerData(prev => {
+          const nextActive = (prev.accumulatedActiveSeconds || 0) + deltaSec;
+          return prev.liveActiveSeconds === nextActive ? prev : { ...prev, liveActiveSeconds: nextActive };
+        });
       } else if (timerData.status === 'PAUSED' && timerData.currentPauseStartedAt) {
         const pauseMs = new Date(timerData.currentPauseStartedAt).getTime();
         const deltaSec = Math.max(0, Math.floor((now - pauseMs) / 1000));
-        setTimerData(prev => ({
-          ...prev,
-          livePausedSeconds: (prev.accumulatedPausedSeconds || 0) + deltaSec
-        }));
+        setTimerData(prev => {
+          const nextPaused = (prev.accumulatedPausedSeconds || 0) + deltaSec;
+          return prev.livePausedSeconds === nextPaused ? prev : { ...prev, livePausedSeconds: nextPaused };
+        });
       }
     };
 
     // tick at once too, so a fresh status or socket update never shows the clock a second behind
     tick();
-    const interval = setInterval(tick, 1000);
+    const interval = setInterval(tick, 500);
 
     return () => clearInterval(interval);
   }, [timerData.status, timerData.currentSessionStartedAt, timerData.currentPauseStartedAt, timerData.accumulatedActiveSeconds, timerData.accumulatedPausedSeconds]);

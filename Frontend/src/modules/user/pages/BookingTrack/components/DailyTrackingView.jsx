@@ -24,7 +24,7 @@ const BreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinutes = 0,
       const elapsedMs = nowMs() - startMs;
       const leftMs = Math.max(0, totalMs - elapsedMs);
       const secs = Math.floor(leftMs / 1000);
-      setRemainingSecs(secs);
+      setRemainingSecs(prev => (prev === secs ? prev : secs));
       if (secs <= 0 && firedFor.current !== breakStartedAt) {
         firedFor.current = breakStartedAt;
         if (onCompleteRef.current) onCompleteRef.current();
@@ -32,7 +32,7 @@ const BreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinutes = 0,
     };
 
     tick();
-    const timer = setInterval(tick, 1000);
+    const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
   }, [breakStartedAt, breakMaxMinutes, usedMinutes]);
 

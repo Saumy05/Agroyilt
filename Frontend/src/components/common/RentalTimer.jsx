@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { FiClock, FiAlertTriangle, FiPhone } from 'react-icons/fi';
-import { syncServerClock, nowMs } from '../../utils/serverClock';
+import { nowMs } from '../../utils/serverClock';
 
 /**
  * Rate of a time-based rental per hour / day / month, the way the server prices it: the machine's own rate,
@@ -38,7 +38,6 @@ export const rentalUnitRate = (booking) => {
  * @param {'farmer'|'vendor'} props.role - Viewer role
  */
 export const RentalTimer = ({ booking, role = 'farmer' }) => {
-  syncServerClock(booking?.serverTime);
   const [timeLeft, setTimeLeft] = useState(0);
   const [isOverdue, setIsOverdue] = useState(false);
   const [overdueMs, setOverdueMs] = useState(0);
@@ -62,10 +61,16 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
 
     const targetMs = startedTime + durationMs;
 
+    let lastKey = null;
     const updateTimer = () => {
       const now = nowMs();
       const remaining = targetMs - now;
-      if (remaining <= 0) {
+      const overdueFlag = remaining <= 0;
+      const secs = Math.floor(Math.abs(remaining) / 1000);
+      const key = `${overdueFlag ? 'O' : 'R'}:${secs}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      if (overdueFlag) {
         setTimeLeft(0);
         setIsOverdue(true);
         setOverdueMs(Math.abs(remaining));
@@ -77,7 +82,7 @@ export const RentalTimer = ({ booking, role = 'farmer' }) => {
     };
 
     updateTimer();
-    const timer = setInterval(updateTimer, 1000);
+    const timer = setInterval(updateTimer, 500);
 
     return () => clearInterval(timer);
   }, [booking]);

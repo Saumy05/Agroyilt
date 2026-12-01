@@ -18,10 +18,25 @@ const WorkerTimesList = ({ workers = [], isDaily = false }) => {
   const anyRunning = rows.some(r => r.input.startMs && !r.input.stopMs);
   const [now, setNow] = useState(() => nowMs());
   useEffect(() => {
-    setNow(nowMs());
-    if (!anyRunning) return undefined;
-    const t = setInterval(() => setNow(nowMs()), 1000);
-    return () => clearInterval(t);
+    const tick = () => {
+      const next = nowMs();
+      setNow(prev => {
+        const changed = rows.some(r => {
+          const a = workClock(r.input, next);
+          const b = workClock(r.input, prev);
+          return Math.floor(a.workMs / 1000) !== Math.floor(b.workMs / 1000) ||
+            Math.floor(a.breakMs / 1000) !== Math.floor(b.breakMs / 1000);
+        });
+        return changed ? next : prev;
+      });
+    };
+    const t0 = setTimeout(tick, 0);
+    if (!anyRunning) return () => clearTimeout(t0);
+    const t = setInterval(tick, 500);
+    return () => {
+      clearTimeout(t0);
+      clearInterval(t);
+    };
   }, [anyRunning, rows]);
 
   if (rows.length < 2) return null;

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { apiCache } from '../utils/apiCache';
 import authStorage, { normalizeRole, getCurrentPortalRole } from '../utils/authStorage';
+import { syncServerClock } from '../utils/serverClock';
 
 // API Base URL
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
@@ -93,6 +94,12 @@ const processQueue = (error, token = null) => {
 // Response interceptor - Handle role-scoped token refresh
 api.interceptors.response.use(
   (response) => {
+    const serverTime =
+      response?.data?.data?.serverTime ||
+      response?.data?.serverTime ||
+      response?.data?.data?.serverTimestamp ||
+      response?.data?.serverTimestamp;
+    if (serverTime) syncServerClock(serverTime);
     return response;
   },
   async (error) => {

@@ -1,4 +1,4 @@
-import { syncServerClock, nowMs } from '../../../../utils/serverClock';
+import { nowMs, getServerOffsetMs } from '../../../../utils/serverClock';
 import { workClock, fmtClock } from '../../../../utils/workClock';
 import { confirmAction } from '../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../utils/languageUtils';
@@ -34,9 +34,6 @@ const ActiveWorkStopwatch = ({ job }) => {
   const [work, setWork] = useState('00:00:00');
   const [breakUsed, setBreakUsed] = useState('00:00:00');
   const [breakTaken, setBreakTaken] = useState(false);
-
-  // Sync server clock so worker and farmer timers are identical regardless of local device time
-  syncServerClock(job?.serverTime);
 
   const currentDayLog = job?.dailyLogs?.find(l => l.dayNumber === (job?.currentDayIndex || 1));
 
@@ -79,14 +76,17 @@ const ActiveWorkStopwatch = ({ job }) => {
     const updateTimer = () => {
       // the same maths as the farmer's per-worker rows (utils/workClock)
       const c = workClock({ startMs: startTimestamp, stopMs: stopTimestamp, doneBreakMinutes, breakStartMs, breakMaxMinutes }, nowMs());
-      setWork(fmtClock(c.workMs));
-      setBreakUsed(fmtClock(c.breakMs));
-      setBreakTaken(c.breakMs > 0);
+      const nextWork = fmtClock(c.workMs);
+      const nextBreak = fmtClock(c.breakMs);
+      const nextBreakTaken = c.breakMs > 0;
+      setWork(prev => (prev === nextWork ? prev : nextWork));
+      setBreakUsed(prev => (prev === nextBreak ? prev : nextBreak));
+      setBreakTaken(prev => (prev === nextBreakTaken ? prev : nextBreakTaken));
     };
 
     updateTimer();
     if (isStopped && stopTimestamp) return undefined;
-    const interval = setInterval(updateTimer, 1000);
+    const interval = setInterval(updateTimer, 500);
     return () => clearInterval(interval);
   }, [startTimestamp, stopTimestamp, isStopped, doneBreakMinutes, breakStartMs, breakMaxMinutes]);
 
@@ -215,7 +215,7 @@ const WorkerBreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinute
       const elapsedMs = nowMs() - startMs;
       const leftMs = Math.max(0, totalMs - elapsedMs);
       const secs = Math.floor(leftMs / 1000);
-      setRemainingSecs(secs);
+      setRemainingSecs(prev => (prev === secs ? prev : secs));
       if (secs <= 0 && firedFor.current !== breakStartedAt) {
         firedFor.current = breakStartedAt;
         if (onCompleteRef.current) onCompleteRef.current();
@@ -223,7 +223,7 @@ const WorkerBreakCountdown = ({ breakStartedAt, breakMaxMinutes = 60, usedMinute
     };
 
     tick();
-    const interval = setInterval(tick, 1000);
+    const interval = setInterval(tick, 500);
     return () => clearInterval(interval);
   }, [breakStartedAt, breakMaxMinutes, usedMinutes]);
 
@@ -353,8 +353,7 @@ const JobDetails = () => {
   const [job, setJob] = useState(null);
   const [loading, setLoading] = useState(true);
   // server time drives when Start Journey / Start OTP open (a phone's clock may be wrong)
-  const [serverOffsetMs, setServerOffsetMs] = useState(0);
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [, setNowTick] = useState(() => Date.now());
   const [actionLoading, setActionLoading] = useState(false);
   const [isCompletionModalOpen, setIsCompletionModalOpen] = useState(false);
   const [isVisitModalOpen, setIsVisitModalOpen] = useState(false);
@@ -431,7 +430,6 @@ const JobDetails = () => {
         data.commissionRate = commRate;
         data.commissionAmount = commAmt;
         data.workerNetEarning = net;
-        setServerOffsetMs(data.serverTime ? new Date(data.serverTime).getTime() - Date.now() : 0);
         setJob({
           ...data,
           items: data.bookedItems || []
@@ -502,7 +500,8 @@ const JobDetails = () => {
   // Start Journey opens N hours before the booked start, Start OTP N minutes before (admin settings, enforced by the server)
   const journeyOpensAt = job?.startWindows?.journeyOpensAt ? new Date(job.startWindows.journeyOpensAt).getTime() : null;
   const startOtpOpensAt = job?.startWindows?.startOtpOpensAt ? new Date(job.startWindows.startOtpOpensAt).getTime() : null;
-  const serverNow = nowTick + serverOffsetMs;
+  const serverOffsetMs = getServerOffsetMs();
+  const serverNow = nowMs();
   const journeyLocked = journeyOpensAt !== null && serverNow < journeyOpensAt;
   const startOtpLocked = startOtpOpensAt !== null && serverNow < startOtpOpensAt;
   useEffect(() => {

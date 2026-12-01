@@ -7,7 +7,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { toastManager } from '../../../../../utils/toastManager';
 import { workLength, workTimePayNote } from '../../../../../utils/workerPayment';
-import { syncServerClock, nowMs } from '../../../../../utils/serverClock';
+import { nowMs } from '../../../../../utils/serverClock';
 import { workClock, fmtClock } from '../../../../../utils/workClock';
 import WorkerTimesList from './WorkerTimesList';
 import PayFullTimeCard from './PayFullTimeCard';
@@ -29,7 +29,6 @@ const ActiveWorkMonitoringHub = ({
   showNextStepTip = true,
   onChanged
 }) => {
-  syncServerClock(trackingData?.serverTime);
   const [elapsed, setElapsed] = useState('00:00:00');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -107,7 +106,7 @@ const ActiveWorkMonitoringHub = ({
     return times.length ? Math.max(...times) : null;
   }, [allStopped, activeWorkers]);
 
-  // Live stopwatch ticking every 1 second (frozen once work has stopped)
+  // Live stopwatch ticking smoothly without re-rendering unless a visible value changes (frozen once work has stopped)
   useEffect(() => {
     const updateStopwatch = () => {
       // the same maths as the worker's own timer and the per-worker rows (utils/workClock)
@@ -115,15 +114,18 @@ const ActiveWorkMonitoringHub = ({
         startMs: startTimestamp, stopMs: stopTimestamp, doneBreakMinutes: doneBreakMs / 60000,
         breakStartMs: onBreak ? breakStartMs : null, breakMaxMinutes
       }, nowMs());
-      setElapsedSeconds(Math.floor(c.workMs / 1000));
-      setBreakTotalMs(c.breakMs);
-      setBreakUsed(fmtClock(c.breakMs));
-      setElapsed(fmtClock(c.workMs));
+      const nextSecs = Math.floor(c.workMs / 1000);
+      const nextBreakUsed = fmtClock(c.breakMs);
+      const nextElapsed = fmtClock(c.workMs);
+      setElapsedSeconds(prev => (prev === nextSecs ? prev : nextSecs));
+      setBreakTotalMs(prev => ((prev > 0) === (c.breakMs > 0) ? prev : c.breakMs));
+      setBreakUsed(prev => (prev === nextBreakUsed ? prev : nextBreakUsed));
+      setElapsed(prev => (prev === nextElapsed ? prev : nextElapsed));
     };
 
     updateStopwatch();
     if (allStopped) return undefined;
-    const interval = setInterval(updateStopwatch, 1000);
+    const interval = setInterval(updateStopwatch, 500);
     return () => clearInterval(interval);
   }, [startTimestamp, stopTimestamp, allStopped, doneBreakMs, onBreak, breakStartMs, breakMaxMinutes]);
 
