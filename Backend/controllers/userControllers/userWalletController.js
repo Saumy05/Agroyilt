@@ -186,13 +186,42 @@ const getWalletTransactions = async (req, res) => {
       }).sort({ createdAt: -1 }).limit(500).lean()
     ]);
 
-    // Build fast lookup map for generalTxns by referenceId and _id
-    const gtMap = new Map();
+    // Pair each wallet row with its passbook row. Keyed writes (ledgerService) store the SAME key on both
+    // (WalletTransaction.idempotencyKey = Transaction.metadata.idempotencyKey), so that is the exact match.
+    // Several rows can share one referenceId (e.g. a removed-worker refund and the final reserve refund of
+    // one booking), so the referenceId is only a fallback, and each passbook row is used once.
+    const gtByKey = new Map();
+    const gtByRef = new Map();
     generalTxns.forEach(gt => {
-      const ref = gt.referenceId || (gt.bookingId ? gt.bookingId.toString() : null) || gt._id.toString();
-      if (ref) gtMap.set(ref, gt);
-      gtMap.set(gt._id.toString(), gt);
+      const key = gt.metadata && gt.metadata.idempotencyKey;
+      if (key) gtByKey.set(String(key), gt);
+      const ref = String(gt.referenceId || (gt.bookingId ? gt.bookingId.toString() : null) || gt._id.toString());
+      if (!gtByRef.has(ref)) gtByRef.set(ref, []);
+      gtByRef.get(ref).push(gt);
     });
+    const walletKeys = new Set(walletTxns.map(wt => wt.idempotencyKey).filter(Boolean).map(String));
+    const usedGt = new Set();
+    const findPassbook = (wt, ref) => {
+      if (wt.idempotencyKey) {
+        const exact = gtByKey.get(String(wt.idempotencyKey));
+        if (exact && !usedGt.has(String(exact._id))) return exact;
+        // some flows key the wallet row and the passbook row differently but end the wallet key with the
+        // passbook's referenceId (wallet_pay_<paymentId> ↔ referenceId <paymentId>)
+        const parts = String(wt.idempotencyKey).split('_');
+        for (let i = 1; i < parts.length; i++) {
+          const hit = (gtByRef.get(parts.slice(i).join('_')) || []).find(gt => !usedGt.has(String(gt._id)));
+          if (hit) return hit;
+        }
+      }
+      const refs = [ref, wt.referenceId && String(wt.referenceId)].filter(Boolean);
+      // a passbook row whose key belongs to another wallet row is that row's, never this one's
+      const candidates = [...new Set(refs.flatMap(r => gtByRef.get(String(r)) || []))]
+        .filter(gt => !usedGt.has(String(gt._id)))
+        .filter(gt => !(gt.metadata && gt.metadata.idempotencyKey && walletKeys.has(String(gt.metadata.idempotencyKey))));
+      if (candidates.length === 1) return candidates[0];
+      // still ambiguous: only take one with the same amount, else fall back to the wallet row itself
+      return candidates.find(gt => Math.abs(Number(gt.amount) - Number(wt.amount)) < 0.005) || null;
+    };
 
     // Merge and deduplicate by referenceId / idempotencyKey
     const seenRefs = new Set();
@@ -203,7 +232,8 @@ const getWalletTransactions = async (req, res) => {
       seenRefs.add(ref);
       if (wt.referenceId) seenRefs.add(wt.referenceId.toString());
 
-      const matchingGt = gtMap.get(ref) || (wt.referenceId ? gtMap.get(wt.referenceId.toString()) : null);
+      const matchingGt = findPassbook(wt, ref);
+      if (matchingGt) usedGt.add(String(matchingGt._id));
 
       // Resolve authoritative amount in INR
       let finalAmount = wt.amount;
@@ -248,7 +278,8 @@ const getWalletTransactions = async (req, res) => {
 
     generalTxns.forEach(gt => {
       const ref = gt.referenceId || (gt.bookingId ? gt.bookingId.toString() : null) || gt._id.toString();
-      if (!seenRefs.has(ref) && !seenRefs.has(gt._id.toString())) {
+      // a passbook row already shown through its wallet row must not be listed a second time
+      if (!usedGt.has(gt._id.toString()) && !seenRefs.has(ref) && !seenRefs.has(gt._id.toString())) {
         seenRefs.add(ref);
         merged.push({
           id: gt._id,
@@ -270,7 +301,7 @@ const getWalletTransactions = async (req, res) => {
     // Only settled money counts: a payment still processing has not moved anything yet
     const settled = merged.filter(t => String(t.status || '').toLowerCase() !== 'pending');
     const totalSpent = settled
-      .filter(t => ['payment', 'withdrawal', 'platform_fee', 'convenience_fee', 'gst', 'worker_payment'].includes(t.type))
+      .filter(t => ['payment', 'booking_payment', 'withdrawal', 'platform_fee', 'convenience_fee', 'gst', 'worker_payment'].includes(t.type))
       .reduce((sum, t) => sum + (t.amount || 0), 0) -
       settled
       .filter(t => ['refund', 'cashback'].includes(t.type))
