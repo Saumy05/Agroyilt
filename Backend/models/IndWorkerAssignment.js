@@ -475,6 +475,21 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
     // and "pay full" stays allowed.
     dailyPayMode:   { type: String, enum: ['time', 'fixed', null], default: null },
     fullPayAllowed: { type: Boolean, default: null },
+    // null = job from before Resume existed: not offered
+    resumeRules: {
+      type: new mongoose.Schema({ enabled: Boolean, windowMinutes: Number, expiryMinutes: Number, maxPerJob: Number }, { _id: false }),
+      default: null
+    },
+    resumeRequests: [{
+      dayNumber:   { type: Number, default: null },
+      by:          { type: String, enum: ['farmer', 'worker'] },
+      byId:        { type: mongoose.Schema.Types.ObjectId },
+      at:          { type: Date },
+      stoppedAt:   { type: Date },
+      expiresAt:   { type: Date },
+      status:      { type: String, enum: ['pending', 'accepted', 'declined'], default: 'pending' },
+      respondedAt: { type: Date, default: null }
+    }],
 
     // DAILY lifecycle counters
     workedDays:      { type: Number, default: 0 },    // actual completed days
@@ -530,10 +545,16 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
 indWorkerAssignmentSchema.pre('validate', async function freezeJobRules() {
   if (!this.isNew || this.fullPayAllowed !== null) return;
   const sibling = await this.constructor.findOne({ parentRequestId: this.parentRequestId, fullPayAllowed: { $ne: null } })
-    .select('dailyPayMode fullPayAllowed workDurationHours').lean();
+    .select('dailyPayMode fullPayAllowed workDurationHours resumeRules').lean();
   const s = sibling ? null : await require('./Settings').findOne({ type: 'global' })
-    .select('workerDailyPayByTime workerDailyFullDayHours workerPayFullEnabled').lean();
+    .select('workerDailyPayByTime workerDailyFullDayHours workerPayFullEnabled workerResumeHourlyEnabled workerResumeDailyEnabled workerResumeWindowMinutes workerResumeExpiryMinutes workerResumeMaxPerJob').lean();
   this.fullPayAllowed = sibling ? sibling.fullPayAllowed : s?.workerPayFullEnabled !== false;
+  this.resumeRules = sibling ? sibling.resumeRules : {
+    enabled: this.bookingType === 'DAILY' ? s?.workerResumeDailyEnabled !== false : s?.workerResumeHourlyEnabled !== false,
+    windowMinutes: s?.workerResumeWindowMinutes || 120,
+    expiryMinutes: s?.workerResumeExpiryMinutes || 10,
+    maxPerJob: s?.workerResumeMaxPerJob || 3
+  };
   if (this.bookingType !== 'DAILY') return;
   this.dailyPayMode = sibling ? sibling.dailyPayMode : (s?.workerDailyPayByTime === false ? 'fixed' : 'time');
   this.workDurationHours = sibling ? sibling.workDurationHours : (Number(s?.workerDailyFullDayHours) || 8);

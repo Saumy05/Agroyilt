@@ -11,6 +11,8 @@ import { nowMs } from '../../../../../utils/serverClock';
 import { workClock, fmtClock } from '../../../../../utils/workClock';
 import WorkerTimesList from './WorkerTimesList';
 import PayFullTimeCard from './PayFullTimeCard';
+import ResumeControls from '../../../../../components/common/ResumeControls';
+import workerBookingService from '../../../../../services/workerBookingService';
 
 // The last minutes of a booking in which the farmer may ask for more time (the server enforces it too)
 const EXTENSION_WINDOW_MINUTES = 10;
@@ -329,6 +331,21 @@ const ActiveWorkMonitoringHub = ({
 
       {/* ── HOURLY / DAILY, stopped early: optionally pay the full booked time ── */}
       <PayFullTimeCard requestId={trackingData?.requestId} workers={workers} isDaily={isDaily} onChanged={onChanged} />
+
+      {/* ── Resume: one control per stopped worker ── */}
+      {workers.filter(w => w.resume).map(w => (
+        <div key={`resume-${w.assignmentId}`} className="space-y-1">
+          {multiWorker && <p className="text-[11px] font-black text-slate-600">{w.workerName || 'Worker'}</p>}
+          <ResumeControls
+            resume={w.resume}
+            side="farmer"
+            otherName={w.workerName}
+            onRequest={() => workerBookingService.requestResume(trackingData?.requestId, w.assignmentId)}
+            onRespond={(accept) => workerBookingService.respondResume(trackingData?.requestId, w.assignmentId, accept)}
+            onChanged={onChanged}
+          />
+        </div>
+      ))}
 
       {/* ── Next Step: End OTP Card ── */}
       {workerWithEndOtp?.completionOtp ? (

@@ -397,6 +397,12 @@ const settingsSchema = new mongoose.Schema({
   workerDailyPayByTime:     { type: Boolean, default: true },            // DAILY: pay for the time worked (off = fixed day rate)
   workerDailyFullDayHours:  { type: Number, default: 8, min: 1, max: 14 },
   workerPayFullEnabled:     { type: Boolean, default: true },            // farmer may "pay the full booked time"
+  // Resume after Stop Work (services/workerResumeService.js)
+  workerResumeHourlyEnabled: { type: Boolean, default: true },
+  workerResumeDailyEnabled:  { type: Boolean, default: true },
+  workerResumeWindowMinutes: { type: Number, default: 120, min: 5, max: 720 },
+  workerResumeExpiryMinutes: { type: Number, default: 10, min: 1, max: 60 },
+  workerResumeMaxPerJob:     { type: Number, default: 3, min: 1, max: 20 },   // DAILY: per day
   // Support: how many open tickets one agent may hold at a time (super admin is exempt)
   supportMaxOpenClaims:     { type: Number, default: 5, min: 1, max: 50 },
 

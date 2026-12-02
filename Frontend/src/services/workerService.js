@@ -92,6 +92,15 @@ const workerService = {
     return response.data;
   },
 
+  requestResume: async (assignmentId) => {
+    const response = await api.post(`/workers/assignments/${assignmentId}/resume-request`);
+    return response.data;
+  },
+  respondResume: async (assignmentId, accept) => {
+    const response = await api.post(`/workers/assignments/${assignmentId}/resume-respond`, { accept });
+    return response.data;
+  },
+
   // Team theka: what a Team Leader owes each member / what a member is owed
   getMemberPayouts: async () => (await api.get('/workers/member-payouts')).data,
   confirmMemberPayout: async (id, otp) => (await api.post(`/workers/member-payouts/${id}/confirm`, { otp })).data,

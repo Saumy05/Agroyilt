@@ -161,4 +161,4 @@ const timingForAdmin = (a, nowMs = Date.now()) => {
   };
 };
 
-module.exports = { timingForAdmin, DEFAULT_MAX_MINUTES, breakView, allowanceLeftMinutes, endBreak, newDayBreakReset, resumeExpiredBreaks };
+module.exports = { timingForAdmin, DEFAULT_MAX_MINUTES, dayBreakSource, breakView, allowanceLeftMinutes, endBreak, newDayBreakReset, resumeExpiredBreaks };

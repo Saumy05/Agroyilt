@@ -259,6 +259,15 @@ confirmFarmerRequest: async (id, accept) => {
   },
 
   /** HOURLY, after Stop Work: farmer chooses to pay the worker for the full booked time instead of the time worked */
+  requestResume: async (requestId, assignmentId) => {
+    const response = await api.post(`/users/farmer-worker-request/${requestId}/assignment/${assignmentId}/resume-request`);
+    return response.data;
+  },
+  respondResume: async (requestId, assignmentId, accept) => {
+    const response = await api.post(`/users/farmer-worker-request/${requestId}/assignment/${assignmentId}/resume-respond`, { accept });
+    return response.data;
+  },
+
   payFullTime: async (requestId, assignmentId) => {
     const response = await api.post(`/users/farmer-worker-request/${requestId}/assignment/${assignmentId}/pay-full-time`);
     return response.data;

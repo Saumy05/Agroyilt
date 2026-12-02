@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount resumeRequests')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -409,6 +409,7 @@ const getAdminDisputeById = async (req, res) => {
         workedMinutes: a.workedMinutes ?? null, bookedMinutes: a.bookedBaseMinutes ?? null, payFullTime: Boolean(a.payFullTime), travelCharge: a.travelCharge || 0,
         isCash: isCashAssignment(a, dispute.workerRequestId),
         workStarted: a.visitOtpStatus === 'VERIFIED', workStopped: a.workStatus === 'SUBMITTED',
+        resumes: require('../../services/workerResumeService').resumeHistory(a),
         canDecide: a.assignmentStatus === 'CONFIRMED' && a.completionStatus === 'PENDING' && ['PENDING', 'FAILED'].includes(a.settlementStatus),
         proofUrl: a.completionProof?.fileUrl || null,
         ruling: a.endOtpDispute?.workerPercent != null ? { workerPercent: a.endOtpDispute.workerPercent, resolvedAt: a.endOtpDispute.resolvedAt } : null

@@ -76,6 +76,11 @@ const AdminSettings = () => {
     workerDailyPayByTime: true,
     workerDailyFullDayHours: 8,
     workerPayFullEnabled: true,
+    workerResumeHourlyEnabled: true,
+    workerResumeDailyEnabled: true,
+    workerResumeWindowMinutes: 120,
+    workerResumeExpiryMinutes: 10,
+    workerResumeMaxPerJob: 3,
     workerPenaltyEnabled: false,
     workerPenaltyType: 'fixed',
     workerPenaltyAmount: 50,
@@ -416,6 +421,11 @@ const AdminSettings = () => {
             workerDailyPayByTime: res.settings.workerDailyPayByTime ?? true,
             workerDailyFullDayHours: res.settings.workerDailyFullDayHours ?? 8,
             workerPayFullEnabled: res.settings.workerPayFullEnabled ?? true,
+            workerResumeHourlyEnabled: res.settings.workerResumeHourlyEnabled ?? true,
+            workerResumeDailyEnabled: res.settings.workerResumeDailyEnabled ?? true,
+            workerResumeWindowMinutes: res.settings.workerResumeWindowMinutes ?? 120,
+            workerResumeExpiryMinutes: res.settings.workerResumeExpiryMinutes ?? 10,
+            workerResumeMaxPerJob: res.settings.workerResumeMaxPerJob ?? 3,
             workerPenaltyEnabled: res.settings.workerPenaltyEnabled ?? false,
             workerPenaltyType: res.settings.workerPenaltyType || 'fixed',
             workerPenaltyAmount: res.settings.workerPenaltyAmount ?? 50,
@@ -532,6 +542,11 @@ const AdminSettings = () => {
         workerDailyPayByTime: Boolean(systemSettings.workerDailyPayByTime),
         workerDailyFullDayHours: Number(systemSettings.workerDailyFullDayHours) || 8,
         workerPayFullEnabled: Boolean(systemSettings.workerPayFullEnabled),
+        workerResumeHourlyEnabled: Boolean(systemSettings.workerResumeHourlyEnabled),
+        workerResumeDailyEnabled: Boolean(systemSettings.workerResumeDailyEnabled),
+        workerResumeWindowMinutes: Number(systemSettings.workerResumeWindowMinutes) || 120,
+        workerResumeExpiryMinutes: Number(systemSettings.workerResumeExpiryMinutes) || 10,
+        workerResumeMaxPerJob: Number(systemSettings.workerResumeMaxPerJob) || 3,
         workerPenaltyEnabled: Boolean(systemSettings.workerPenaltyEnabled),
         workerPenaltyType: systemSettings.workerPenaltyType || 'fixed',
         workerPenaltyAmount: Number(systemSettings.workerPenaltyAmount) || 0,
@@ -1500,6 +1515,32 @@ const AdminSettings = () => {
                       <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Working hours in a full day</label>
                       <input type="number" name="workerDailyFullDayHours" min="1" max="14" step="0.5" value={systemSettings.workerDailyFullDayHours} onChange={handleSystemChange}
                         className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-green-500" />
+                    </div>
+                  </div>
+
+                  {/* Resume after Stop Work */}
+                  <div className="md:col-span-2 space-y-3">
+                    <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider">Resume Work (after Stop, before End OTP)</h3>
+                    <label className="flex items-center gap-2.5 text-sm text-gray-800">
+                      <input type="checkbox" name="workerResumeHourlyEnabled" checked={Boolean(systemSettings.workerResumeHourlyEnabled)} onChange={handleSystemChange} />
+                      Allowed on hourly bookings
+                    </label>
+                    <label className="flex items-center gap-2.5 text-sm text-gray-800">
+                      <input type="checkbox" name="workerResumeDailyEnabled" checked={Boolean(systemSettings.workerResumeDailyEnabled)} onChange={handleSystemChange} />
+                      Allowed on daily bookings
+                    </label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {[
+                        ['workerResumeWindowMinutes', 'Allowed for (minutes after Stop)', 5, 720],
+                        ['workerResumeExpiryMinutes', 'Request expires in (minutes)', 1, 60],
+                        ['workerResumeMaxPerJob', 'Most resumes per job (daily: per day)', 1, 20]
+                      ].map(([name, label, min, max]) => (
+                        <div key={name}>
+                          <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">{label}</label>
+                          <input type="number" name={name} min={min} max={max} value={systemSettings[name]} onChange={handleSystemChange}
+                            className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-green-500" />
+                        </div>
+                      ))}
                     </div>
                   </div>
 

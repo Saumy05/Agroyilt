@@ -576,6 +576,12 @@ exports.submitProof = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Your Team Leader stops the work for the whole team when the task is done.' });
     }
 
+    // a break still running ends at Stop Work, so it is never priced as work
+    if (existing.bookingType === 'DAILY' && existing.workStatus === 'IN_PROGRESS' && breakSvc.dayBreakSource(existing).breakStatus === 'ON_BREAK') {
+      breakSvc.endBreak(existing, 'worker');
+      await existing.save();
+    }
+
     // only while the work is open: never after completion / settlement
     let assignment = await IndWorkerAssignment.findOneAndUpdate(
       {
@@ -584,7 +590,9 @@ exports.submitProof = async (req, res) => {
       },
       {
         $set: {
-          workStatus: 'SUBMITTED', workSubmittedAt: new Date(),
+          workStatus: 'SUBMITTED',
+          // a repeated Stop (retry, old screen) keeps the first Stop time: the stopped gap must never become paid work
+          workSubmittedAt: existing.workStatus === 'SUBMITTED' && existing.workSubmittedAt ? existing.workSubmittedAt : new Date(),
           completionProof: {
             fileUrl: fileUrl || existing.completionProof?.fileUrl || null,
             publicId: publicId || null, notes: typeof notes === 'string' ? notes.slice(0, 1000) : '', uploadedAt: new Date()
@@ -1417,3 +1425,54 @@ exports.reportEndOtpUnavailable = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Could not report this. Please try again.' });
   }
 };
+
+// ── Resume after Stop Work (services/workerResumeService.js) ─────────────────────────────────────
+const resumeSvc = require('../../services/workerResumeService');
+
+const resumeHandler = (action) => async (req, res) => {
+  try {
+    const assignmentId = req.params.assignmentId || req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(assignmentId)) return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    const a = await IndWorkerAssignment.findById(assignmentId).select('workerId farmerId parentRequestId');
+    if (!a || (req.params.assignmentId && req.params.id && String(a.parentRequestId) !== String(req.params.id))) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+    const side = (await isWorkerSideOf(req, a)) ? 'worker' : (isFarmerSideOf(req, a) ? 'farmer' : null);
+    if (!side) return res.status(403).json({ success: false, message: 'This is not your booking.' });
+
+    const accept = req.body?.accept === true;
+    const r = action === 'request'
+      ? await resumeSvc.requestResume({ assignmentId, side, actorId: req.user._id })
+      : await resumeSvc.respondResume({ assignmentId, side, actorId: req.user._id, accept });
+
+    emitSafe(`booking_req:${a.parentRequestId}`, 'assignment_pay_updated', { requestId: a.parentRequestId, assignmentId: a._id, workerId: a.workerId, resume: true, serverTimestamp: new Date() });
+
+    if (action === 'respond' || r.created) {
+      const member = await Worker.findById(a.workerId).select('name isOfflineMember managedByLeaderId').lean();
+      const workerSideId = member?.isOfflineMember && member.managedByLeaderId ? member.managedByLeaderId : a.workerId;
+      const toFarmer = side === 'worker';
+      const who = toFarmer ? (member?.name || 'The worker') : 'The farmer';
+      const text = action === 'request'
+        ? { title: 'Resume work?', message: `${who} wants to continue the work. It restarts only if you accept.` }
+        : r.accepted
+          ? { title: 'Work resumed', message: `${who} accepted. The work timer is running again.` }
+          : { title: 'Resume declined', message: `${who} did not agree to continue. The work stays stopped.` };
+      await notify({
+        recipientType: toFarmer ? 'user' : 'worker', recipientId: toFarmer ? a.farmerId : workerSideId,
+        type: 'worker_resume', ...text,
+        relatedId: toFarmer ? a.parentRequestId : a._id, relatedType: toFarmer ? 'WorkerBookingRequest' : 'IndWorkerAssignment'
+      });
+    }
+    return res.json({
+      success: true,
+      message: action === 'request' ? 'Request sent. The work restarts when the other side accepts.' : (r.accepted ? 'Work resumed.' : 'Request declined.'),
+      data: resumeSvc.resumeState(r.assignment, r.parent)
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message });
+    console.error('[resume]', err);
+    return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+  }
+};
+exports.requestResume = resumeHandler('request');
+exports.respondResume = resumeHandler('respond');

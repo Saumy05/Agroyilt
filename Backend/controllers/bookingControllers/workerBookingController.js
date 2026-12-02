@@ -46,6 +46,7 @@ const assignmentLifecycleFields = (a, parent = null) => ({
   workedMs: workedMsOf(a),
   dailyPayMode: a.dailyPayMode || null,
   fullPayChosen: fullPayChosenOf(a, parent),
+  resume: require('../../services/workerResumeService').resumeState(a, parent),
   status: assignmentJobStatus(a),
   assignmentId: a._id,
   assignmentStatus: a.assignmentStatus,
@@ -500,6 +501,8 @@ const getJobById = async (req, res) => {
             const currentDayLog = assignment.dailyLogs?.find(l => l.dayNumber === (assignment.currentDayIndex || 1));
             jobData.startWindows = computeStartWindows(pReq, assignment, assignment.currentDayIndex || 1, await getWorkerFinancialSettings());
             jobData.reportingTime = pReq.reportingTime || null;
+            // the booked time of an hourly job is on the request: Resume needs it
+            jobData.resume = require('../../services/workerResumeService').resumeState(assignment, pReq);
             if ((assignment.bookingType || pReq.bookingType) !== 'DAILY') jobData.bookedMinutes = require('../../utils/workerBookingMath').bookedMinutes(pReq);
             jobData.shiftDurationHours = assignment.shiftDurationHours || pReq.shiftDurationHours || 9;
             jobData.breakDurationHours = assignment.breakDurationHours || pReq.breakDurationHours || 1;

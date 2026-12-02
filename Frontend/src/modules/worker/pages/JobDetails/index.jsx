@@ -24,6 +24,7 @@ import { useLocationTracking } from '../../../../hooks/useLocationTracking';
 import authStorage from '../../../../utils/authStorage';
 import flutterBridge from '../../../../utils/flutterBridge';
 import { rupees, paymentLineLabel, workTimePayNote } from '../../../../utils/workerPayment';
+import ResumeControls from '../../../../components/common/ResumeControls';
 import { to12HourText } from '../../../../utils/bookingDisplay';
 
 
@@ -1020,6 +1021,13 @@ const JobDetails = () => {
       const qrNotToday = job.cashCollection?.today && !job.cashCollection.today.isLastDay;
       return (
         <div className={`space-y-2.5 ${isSticky ? '' : 'mb-4'}`}>
+          <ResumeControls
+            resume={job.resume}
+            side="worker"
+            onRequest={() => workerService.requestResume(job.assignmentId)}
+            onRespond={(accept) => workerService.respondResume(job.assignmentId, accept)}
+            onChanged={fetchJobDetails}
+          />
           {typeof job.fullPayChosen === 'boolean' && (
             <p className={`text-xs font-black text-center rounded-xl border py-2.5 px-3 ${job.fullPayChosen ? 'text-emerald-800 bg-emerald-50 border-emerald-300' : 'text-amber-900 bg-amber-50 border-amber-300'}`}>
               {job.fullPayChosen

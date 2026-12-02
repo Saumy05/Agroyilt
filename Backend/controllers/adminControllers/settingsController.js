@@ -91,6 +91,11 @@ exports.updateSettings = async (req, res, next) => {
       workerDailyPayByTime,
       workerDailyFullDayHours,
       workerPayFullEnabled,
+      workerResumeHourlyEnabled,
+      workerResumeDailyEnabled,
+      workerResumeWindowMinutes,
+      workerResumeExpiryMinutes,
+      workerResumeMaxPerJob,
       workerJourneyWindowMinutes,
       workerEarlyStartMinutes,
       // Support desk
@@ -323,6 +328,20 @@ exports.updateSettings = async (req, res, next) => {
       if (workerCashPaymentEnabled !== undefined) settings.workerCashPaymentEnabled = Boolean(workerCashPaymentEnabled);
       if (workerDailyPayByTime !== undefined) settings.workerDailyPayByTime = Boolean(workerDailyPayByTime);
       if (workerPayFullEnabled !== undefined) settings.workerPayFullEnabled = Boolean(workerPayFullEnabled);
+      if (workerResumeHourlyEnabled !== undefined) settings.workerResumeHourlyEnabled = Boolean(workerResumeHourlyEnabled);
+      if (workerResumeDailyEnabled !== undefined) settings.workerResumeDailyEnabled = Boolean(workerResumeDailyEnabled);
+      for (const [field, value, min, max, label] of [
+        ['workerResumeWindowMinutes', workerResumeWindowMinutes, 5, 720, 'Resume allowed after stop'],
+        ['workerResumeExpiryMinutes', workerResumeExpiryMinutes, 1, 60, 'Resume request expiry'],
+        ['workerResumeMaxPerJob', workerResumeMaxPerJob, 1, 20, 'Most resumes per job']
+      ]) {
+        if (value === undefined) continue;
+        const val = Math.floor(Number(value));
+        if (!Number.isFinite(val) || val < min || val > max) {
+          return res.status(400).json({ success: false, message: `${label} must be between ${min} and ${max}.` });
+        }
+        settings[field] = val;
+      }
       if (workerDailyFullDayHours !== undefined) {
         const val = Number(workerDailyFullDayHours);
         if (!Number.isFinite(val) || val < 1 || val > 14) {

@@ -17,6 +17,8 @@ router.post('/:id/start-break',           authenticate, isWorker, wac.startBreak
 router.post('/:id/resume-break',          authenticate, isWorker, wac.resumeBreak);
 router.post('/:id/cancel',                authenticate, isWorker, wac.workerWithdraw);
 router.post('/:id/submit-proof',          authenticate, isWorker, wac.submitProof);
+router.post('/:id/resume-request',        authenticate, isWorker, wac.requestResume);
+router.post('/:id/resume-respond',        authenticate, isWorker, wac.respondResume);
 router.post('/:id/verify-completion-otp', authenticate, isWorker, wac.verifyCompletionOtp);
 router.post('/:id/report-otp-unavailable', authenticate, isWorker, wac.reportEndOtpUnavailable);
 router.patch('/:id/location',             authenticate, isWorker, wac.updateLocation);

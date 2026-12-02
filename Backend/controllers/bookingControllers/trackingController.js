@@ -427,6 +427,7 @@ exports.getTrackingSnapshot = async (req, res) => {
         rateUnit: isDailyBooking ? 'daily' : (b.rateUnit || 'hourly'),
         // DAILY fields
         dailyPayMode: b.dailyPayMode || null,
+        resume: isIndAssign ? require('../../services/workerResumeService').resumeState(b, parentRequest) : null,
         bookedDays: b.bookedDays || (isDailyBooking ? (parentRequest?.numberOfDays || 1) : null),
         workedDays: b.workedDays || 0,
         currentDayIndex: b.currentDayIndex || 1,

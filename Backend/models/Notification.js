@@ -174,6 +174,7 @@ const notificationSchema = new mongoose.Schema({
       'completion_otp_generated',
       'day_completed',
       'assignment_settled',
+      'worker_resume',          // resume asked / answered (farmer or worker)
       'worker_pay_full_time',   // worker: the farmer chose to pay the full booked time
       // Time Extensions
       'extension_requested',

@@ -42,6 +42,16 @@ const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }
                     {job.isTeamContract ? `Leader ${job.workerName}` : job.workerName}{job.isOfflineMember ? ' (offline member, paid via Team Leader)' : ''} · {kind} · agreed {inr(job.agreedPay)}{job.isTeamContract ? ' total' : isDaily ? '/day' : ''} · {job.isCash ? 'Cash job' : 'Paid online'}
                     {!job.workStopped && (isDaily ? ' · worker never tapped Stop Today' : ' · worker never tapped Stop Work')}
                 </p>
+                {job.resumes?.length > 0 && (
+                    <ul className="mt-1.5 text-[11px] text-gray-700 list-disc pl-4">
+                        {job.resumes.map((r, i) => (
+                            <li key={i}>
+                                {r.dayNumber ? `Day ${r.dayNumber}: ` : ''}{r.by === 'farmer' ? 'Farmer' : 'Worker'} asked to resume at {new Date(r.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                                {' · '}{r.status === 'accepted' ? 'accepted' : r.status === 'declined' ? 'declined by the other side' : r.status === 'expired' ? 'no answer (expired)' : 'waiting'}
+                            </li>
+                        ))}
+                    </ul>
+                )}
             </div>
             <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-gray-700 shrink-0">{who} gets</span>
