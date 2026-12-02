@@ -92,6 +92,9 @@ const workerService = {
     return response.data;
   },
 
+  getFarmerReview: async (assignmentId) => (await api.get(`/workers/farmer-reviews/${assignmentId}`)).data,
+  reviewFarmer: async (assignmentId, body) => (await api.post(`/workers/farmer-reviews/${assignmentId}`, body)).data,
+
   requestResume: async (assignmentId) => {
     const response = await api.post(`/workers/assignments/${assignmentId}/resume-request`);
     return response.data;

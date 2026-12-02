@@ -24,6 +24,10 @@ const reviewService = {
     return response.data;
   },
 
+  // Workers' reviews of farmers
+  getFarmerReviews: async () => (await api.get('/admin/farmer-reviews')).data,
+  setFarmerReviewStatus: async (id, status) => (await api.patch(`/admin/farmer-reviews/${id}/status`, { status })).data,
+
   /**
    * Get review statistics
    */

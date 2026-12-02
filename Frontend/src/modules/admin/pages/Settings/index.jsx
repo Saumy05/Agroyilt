@@ -82,6 +82,7 @@ const AdminSettings = () => {
     workerResumeExpiryMinutes: 10,
     workerResumeMaxPerJob: 3,
     workerDisputeReplyHours: 48,
+    workerReviewFarmerEnabled: true,
     workerPenaltyEnabled: false,
     workerPenaltyType: 'fixed',
     workerPenaltyAmount: 50,
@@ -428,6 +429,7 @@ const AdminSettings = () => {
             workerResumeExpiryMinutes: res.settings.workerResumeExpiryMinutes ?? 10,
             workerResumeMaxPerJob: res.settings.workerResumeMaxPerJob ?? 3,
             workerDisputeReplyHours: res.settings.workerDisputeReplyHours ?? 48,
+            workerReviewFarmerEnabled: res.settings.workerReviewFarmerEnabled ?? true,
             workerPenaltyEnabled: res.settings.workerPenaltyEnabled ?? false,
             workerPenaltyType: res.settings.workerPenaltyType || 'fixed',
             workerPenaltyAmount: res.settings.workerPenaltyAmount ?? 50,
@@ -550,6 +552,7 @@ const AdminSettings = () => {
         workerResumeExpiryMinutes: Number(systemSettings.workerResumeExpiryMinutes) || 10,
         workerResumeMaxPerJob: Number(systemSettings.workerResumeMaxPerJob) || 3,
         workerDisputeReplyHours: Number(systemSettings.workerDisputeReplyHours) || 48,
+        workerReviewFarmerEnabled: Boolean(systemSettings.workerReviewFarmerEnabled),
         workerPenaltyEnabled: Boolean(systemSettings.workerPenaltyEnabled),
         workerPenaltyType: systemSettings.workerPenaltyType || 'fixed',
         workerPenaltyAmount: Number(systemSettings.workerPenaltyAmount) || 0,
@@ -1531,6 +1534,10 @@ const AdminSettings = () => {
                     <label className="flex items-center gap-2.5 text-sm text-gray-800">
                       <input type="checkbox" name="workerResumeDailyEnabled" checked={Boolean(systemSettings.workerResumeDailyEnabled)} onChange={handleSystemChange} />
                       Allowed on daily bookings
+                    </label>
+                    <label className="flex items-center gap-2.5 text-sm text-gray-800">
+                      <input type="checkbox" name="workerReviewFarmerEnabled" checked={Boolean(systemSettings.workerReviewFarmerEnabled)} onChange={handleSystemChange} />
+                      Workers can rate the farmer after a job
                     </label>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       {[

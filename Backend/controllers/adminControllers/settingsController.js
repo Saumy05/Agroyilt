@@ -97,6 +97,7 @@ exports.updateSettings = async (req, res, next) => {
       workerResumeExpiryMinutes,
       workerResumeMaxPerJob,
       workerDisputeReplyHours,
+      workerReviewFarmerEnabled,
       workerJourneyWindowMinutes,
       workerEarlyStartMinutes,
       // Support desk
@@ -329,6 +330,7 @@ exports.updateSettings = async (req, res, next) => {
       if (workerCashPaymentEnabled !== undefined) settings.workerCashPaymentEnabled = Boolean(workerCashPaymentEnabled);
       if (workerDailyPayByTime !== undefined) settings.workerDailyPayByTime = Boolean(workerDailyPayByTime);
       if (workerPayFullEnabled !== undefined) settings.workerPayFullEnabled = Boolean(workerPayFullEnabled);
+      if (workerReviewFarmerEnabled !== undefined) settings.workerReviewFarmerEnabled = Boolean(workerReviewFarmerEnabled);
       if (workerResumeHourlyEnabled !== undefined) settings.workerResumeHourlyEnabled = Boolean(workerResumeHourlyEnabled);
       if (workerResumeDailyEnabled !== undefined) settings.workerResumeDailyEnabled = Boolean(workerResumeDailyEnabled);
       for (const [field, value, min, max, label] of [

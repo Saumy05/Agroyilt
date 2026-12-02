@@ -14,6 +14,7 @@ import {
 import { toastManager } from '../../../../utils/toastManager';
 import reviewService from '../../services/reviewService';
 import CardShell from '../UserCategories/components/CardShell';
+import FarmerReviews from './FarmerReviews';
 
 const ReviewsPage = () => {
   const [reviews, setReviews] = useState([]);
@@ -285,6 +286,8 @@ const ReviewsPage = () => {
           </div>
         )}
       </CardShell>
+
+      <FarmerReviews />
     </div>
   );
 };

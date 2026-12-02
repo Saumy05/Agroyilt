@@ -256,6 +256,7 @@ app.use('/api/workers', require('./routes/worker-routes/dashboard.routes'));
 app.use('/api/workers/wallet', require('./routes/worker-routes/wallet.routes'));
 app.use('/api/workers/team', require('./routes/worker-routes/team.routes'));
 app.use('/api/workers', require('./routes/worker-routes/workerRequests.routes'));
+app.use('/api/workers/farmer-reviews', require('./routes/worker-routes/farmerReview.routes')); // before /api/workers (its /:id)
 app.use('/api/workers/member-payouts', require('./routes/worker-routes/memberPayout.routes')); // before /api/workers (its /:id)
 app.use('/api/workers/assignments', require('./routes/worker-routes/assignment.routes'));
 app.use('/api/workers', require('./routes/worker-routes/assignment.routes'));
