@@ -8,7 +8,7 @@ import { toastManager } from '../../../../utils/toastManager';
 const inr = (n) => `₹${(Math.round(Number(n || 0) * 100) / 100).toLocaleString('en-IN')}`;
 
 /**
- * Team theka payments.
+ * Team payments: team theka shares, and offline members' pay for any job.
  * Leader: what they owe each member. An offline member got a code by SMS and gives it only after being paid; the
  * leader enters it here. Members with the app confirm on their own phone.
  * Member: what their leader owes them, with "I received it".
@@ -72,7 +72,7 @@ const TeamPayouts = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-sm font-black text-gray-900">Give {inr(r.amount)} to {r.member?.name || 'member'}</p>
-                    <p className="text-[11px] text-gray-500">{r.workTitle || 'Team theka'} · {r.source === 'cash' ? 'from the cash you collected' : 'held in your wallet'}</p>
+                    <p className="text-[11px] text-gray-500">{r.workTitle || 'Team job'} · {r.source === 'cash' ? 'from the cash you collected' : 'held in your wallet'}</p>
                   </div>
                   {r.status === 'PAID'
                     ? <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 flex items-center gap-1"><FiCheckCircle /> Paid</span>
@@ -122,7 +122,7 @@ const TeamPayouts = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-sm font-black text-gray-900">{inr(r.amount)} from {r.leader?.name || 'your Team Leader'}</p>
-                    <p className="text-[11px] text-gray-500">{r.workTitle || 'Team theka'}</p>
+                    <p className="text-[11px] text-gray-500">{r.workTitle || 'Team job'}</p>
                   </div>
                   {r.status === 'PAID' && <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 flex items-center gap-1"><FiCheckCircle /> Received</span>}
                 </div>

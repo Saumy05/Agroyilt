@@ -416,6 +416,10 @@ const settleAssignment = async (assignmentId, { useStoredAmounts = false } = {})
         });
       }
       await require('./workerDuesService').syncDuesRestriction(debtorId);
+      // cash: the leader collected it, so the leader owes an offline member their pay
+      await require('./memberPayoutService').recordForOfflineMember({
+        assignment: a, cash: true, amount: toINR(toP(net) + toP(a.travelCharge || 0))
+      });
 
       // Emit wallet update to the debtor (Team Leader)
       if (debtorId.toString() !== a.workerId.toString()) {
@@ -460,6 +464,11 @@ const settleAssignment = async (assignmentId, { useStoredAmounts = false } = {})
           metadata: { ...job, type: 'travel_charge', travelCharge: travel, distanceKm: a.travelDistanceKm, memberId: a.workerId }
         });
       }
+      // an offline member's money is the leader's to pass on: record (and lock) it BEFORE any dues are taken from the wallet
+      await require('./memberPayoutService').recordForOfflineMember({
+        assignment: a, cash: false,
+        amount: toINR(toP(net) + toP(a.travelCharge || 0)), heldAmount: toINR(toP(creditNet) + toP(travel > 0 ? travel : 0))
+      });
       // money just landed in the wallet: pay any outstanding dues from it first
       await require('./workerDuesService').recoverDuesFromWallet({ workerId: recipientId, key: `${key}_dues_recovery`, referenceId: a._id });
       if (recipientId.toString() !== a.workerId.toString()) {

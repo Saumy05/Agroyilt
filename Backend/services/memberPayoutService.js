@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Team THEKA: the Team Leader passing each member their share (models/MemberPayout.js).
+ * The Team Leader passing members their pay (models/MemberPayout.js): team THEKA shares, and offline members' pay on any job.
  *
  *   recordForTeam(parentId)  after the team job is settled: one record per member whose money the leader holds
  *                            (online job → offline members, whose share went to the leader's wallet and is HELD there;
@@ -48,6 +48,67 @@ const sendCode = async (payout, member) => {
   return otp.code;
 };
 
+/** One record per job (assignment): tells the leader and the member, and sends the offline member the receiving code. */
+const createPayout = async ({ parent, a, member, leaderId, amount, source, heldAmount = null }) => {
+  const confirmMethod = member?.isOfflineMember
+    ? (member?.phone ? 'sms_otp' : 'leader_confirm')
+    : 'member_app';
+  let payout;
+  try {
+    payout = await MemberPayout.create({
+      parentRequestId: parent._id, assignmentId: a._id, leaderId, memberId: a.workerId, amount, heldAmount,
+      workTitle: parent.workTitle || null, source, confirmMethod
+    });
+  } catch (e) {
+    if (e && e.code === 11000) return false; // already recorded
+    throw e;
+  }
+  const job = parent.workTitle ? ` for ${parent.workTitle}` : '';
+  if (confirmMethod === 'sms_otp') {
+    await sendCode(payout, member);
+  } else if (confirmMethod === 'member_app') {
+    await notify({
+      workerId: a.workerId, type: 'payment_received', priority: 'high',
+      title: 'Your Team Leader has your pay',
+      message: `Your Team Leader collected ₹${amount}${job} for you. Once you get it, tap "I received it" so the job is closed.`,
+      relatedId: payout._id, relatedType: 'MemberPayout', data: { payoutId: payout._id, link: '/worker/wallet' }
+    });
+  }
+  await notify({
+    workerId: leaderId, type: 'payment_received', priority: 'high',
+    title: `Give ₹${amount} to ${member?.name || 'your team member'}`,
+    message: confirmMethod === 'sms_otp'
+      ? `${member?.name || 'Your member'} got a code by SMS. Pay them ₹${amount}${job}, then enter the code they give you.`
+      : confirmMethod === 'leader_confirm'
+        ? `${member?.name || 'Your member'} has no phone on file. Pay them ₹${amount}${job}, then mark it as paid in Team Payments.`
+        : `Pay ${member?.name || 'your member'} ₹${amount}${job}. They confirm it in their app.`,
+    relatedId: payout._id, relatedType: 'MemberPayout', data: { payoutId: payout._id, link: '/worker/team-payouts' }
+  });
+  return true;
+};
+
+/**
+ * HOURLY, DAILY and per-worker THEKA jobs of an OFFLINE member: their pay went to (or was collected by) the Team Leader,
+ * so the leader owes it. Called by settleAssignment, after the wallet credit and before the leader's dues are recovered
+ * from it. Online members are paid on their own. Team THEKA is left to recordForTeam.
+ *   amount     what the member is owed (net pay + travel)
+ *   heldAmount how much of it was credited to the leader's wallet now (locked until confirmed)
+ */
+const recordForOfflineMember = async ({ assignment: a, amount, heldAmount = 0, cash }) => {
+  const owed = round2(amount);
+  if (!(owed > 0)) return false;
+  const member = await Worker.findById(a.workerId).select('name phone isOfflineMember managedByLeaderId').lean();
+  if (!member?.isOfflineMember) return false;
+  const leaderId = a.teamLeaderId || member.managedByLeaderId;
+  if (!leaderId || String(leaderId) === String(a.workerId)) return false;
+  const parent = await WorkerBookingRequest.findById(a.parentRequestId).select('teamLeaderId workTitle bookingType contractTotal bookingMode requestType');
+  if (!parent || require('./teamThekaService').isTeamContract(parent)) return false;
+  return createPayout({
+    parent, a, member, leaderId, amount: owed,
+    source: cash ? 'cash' : 'online_held', heldAmount: cash ? null : round2(Math.min(heldAmount, owed))
+  });
+};
+
 /**
  * After a team THEKA job is settled: record what the leader holds for each member. Idempotent (one per job).
  * @returns {number} records created
@@ -65,41 +126,7 @@ const recordForTeam = async (parentId) => {
     const member = await Worker.findById(a.workerId).select('name phone isOfflineMember').lean();
     const cash = isCashAssignment(a, parent);
     if (!cash && !member?.isOfflineMember) continue; // online pay already in the member's own wallet
-    let payout;
-    const confirmMethod = member?.isOfflineMember
-      ? (member?.phone ? 'sms_otp' : 'leader_confirm')
-      : 'member_app';
-    try {
-      payout = await MemberPayout.create({
-        parentRequestId: parent._id, assignmentId: a._id, leaderId, memberId: a.workerId, amount, workTitle: parent.workTitle || null,
-        source: cash ? 'cash' : 'online_held', confirmMethod
-      });
-    } catch (e) {
-      if (e && e.code === 11000) continue; // already recorded
-      throw e;
-    }
-    created++;
-    const job = parent.workTitle ? ` for ${parent.workTitle}` : '';
-    if (payout.confirmMethod === 'sms_otp') {
-      await sendCode(payout, member);
-    } else if (payout.confirmMethod === 'member_app') {
-      await notify({
-        workerId: a.workerId, type: 'payment_received', priority: 'high',
-        title: 'Your Team Leader has your pay',
-        message: `Your Team Leader collected ₹${amount}${job} for you. Once you get it, tap "I received it" so the job is closed.`,
-        relatedId: payout._id, relatedType: 'MemberPayout', data: { payoutId: payout._id, link: '/worker/wallet' }
-      });
-    }
-    await notify({
-      workerId: parent.teamLeaderId, type: 'payment_received', priority: 'high',
-      title: `Give ₹${amount} to ${member?.name || 'your team member'}`,
-      message: payout.confirmMethod === 'sms_otp'
-        ? `${member?.name || 'Your member'} got a code by SMS. Pay them ₹${amount}${job}, then enter the code they give you.`
-        : payout.confirmMethod === 'leader_confirm'
-          ? `${member?.name || 'Your member'} has no phone on file. Pay them ₹${amount}${job}, then mark it as paid in Team Payments.`
-          : `Pay ${member?.name || 'your member'} ₹${amount}${job}. They confirm it in their app.`,
-      relatedId: payout._id, relatedType: 'MemberPayout', data: { payoutId: payout._id, link: '/worker/team-payouts' }
-    });
+    if (await createPayout({ parent, a, member, leaderId: parent.teamLeaderId, amount, source: cash ? 'cash' : 'online_held' })) created++;
   }
   return created;
 };
@@ -182,7 +209,7 @@ const resendOtp = async ({ payoutId, leaderId }) => {
 const heldForLeader = async (leaderId) => {
   const rows = await MemberPayout.aggregate([
     { $match: { leaderId: new (require('mongoose').Types.ObjectId)(String(leaderId)), status: 'HELD', source: 'online_held', confirmMethod: 'sms_otp' } },
-    { $group: { _id: null, sum: { $sum: '$amount' } } }
+    { $group: { _id: null, sum: { $sum: { $ifNull: ['$heldAmount', '$amount'] } } } }
   ]);
   return round2(rows[0]?.sum || 0);
 };
@@ -227,4 +254,4 @@ const flagOverdue = async () => {
   return flagged;
 };
 
-module.exports = { recordForTeam, confirmByOtp, confirmByMember, confirmByAdmin, forDispute, resendOtp, heldForLeader, listFor, flagOverdue, OVERDUE_MS };
+module.exports = { recordForTeam, recordForOfflineMember, confirmByOtp, confirmByMember, confirmByAdmin, forDispute, resendOtp, heldForLeader, listFor, flagOverdue, OVERDUE_MS };
