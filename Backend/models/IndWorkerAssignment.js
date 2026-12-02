@@ -471,6 +471,11 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
       payFullTimeAt:   { type: Date,    default: null }
     }],
 
+    // Admin rules frozen when the job is created. null = created before the rule existed: DAILY stays a fixed day rate,
+    // and "pay full" stays allowed.
+    dailyPayMode:   { type: String, enum: ['time', 'fixed', null], default: null },
+    fullPayAllowed: { type: Boolean, default: null },
+
     // DAILY lifecycle counters
     workedDays:      { type: Number, default: 0 },    // actual completed days
     bookedDays:      { type: Number, default: null },  // original days booked
@@ -520,6 +525,19 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+// Freeze the admin's worker-job rules on a new job. Workers added to a booking later take the booking's own rules.
+indWorkerAssignmentSchema.pre('validate', async function freezeJobRules() {
+  if (!this.isNew || this.fullPayAllowed !== null) return;
+  const sibling = await this.constructor.findOne({ parentRequestId: this.parentRequestId, fullPayAllowed: { $ne: null } })
+    .select('dailyPayMode fullPayAllowed workDurationHours').lean();
+  const s = sibling ? null : await require('./Settings').findOne({ type: 'global' })
+    .select('workerDailyPayByTime workerDailyFullDayHours workerPayFullEnabled').lean();
+  this.fullPayAllowed = sibling ? sibling.fullPayAllowed : s?.workerPayFullEnabled !== false;
+  if (this.bookingType !== 'DAILY') return;
+  this.dailyPayMode = sibling ? sibling.dailyPayMode : (s?.workerDailyPayByTime === false ? 'fixed' : 'time');
+  this.workDurationHours = sibling ? sibling.workDurationHours : (Number(s?.workerDailyFullDayHours) || 8);
+});
 
 // ── Default-deny serialization of secrets ───────────────────────────────────
 // Plaintext OTPs are kept only so the FARMER can be shown the code. They (and their hashes) must never

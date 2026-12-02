@@ -88,6 +88,9 @@ exports.updateSettings = async (req, res, next) => {
       // Worker dues & cash
       maxWorkerDues,
       workerCashPaymentEnabled,
+      workerDailyPayByTime,
+      workerDailyFullDayHours,
+      workerPayFullEnabled,
       workerJourneyWindowMinutes,
       workerEarlyStartMinutes,
       // Support desk
@@ -318,6 +321,15 @@ exports.updateSettings = async (req, res, next) => {
       // Dues above this block a worker from new jobs (see services/workerDuesService.syncDuesRestriction)
       if (maxWorkerDues !== undefined) settings.maxWorkerDues = Math.max(0, Number(maxWorkerDues) || 0);
       if (workerCashPaymentEnabled !== undefined) settings.workerCashPaymentEnabled = Boolean(workerCashPaymentEnabled);
+      if (workerDailyPayByTime !== undefined) settings.workerDailyPayByTime = Boolean(workerDailyPayByTime);
+      if (workerPayFullEnabled !== undefined) settings.workerPayFullEnabled = Boolean(workerPayFullEnabled);
+      if (workerDailyFullDayHours !== undefined) {
+        const val = Number(workerDailyFullDayHours);
+        if (!Number.isFinite(val) || val < 1 || val > 14) {
+          return res.status(400).json({ success: false, message: 'A full day must be between 1 and 14 hours.' });
+        }
+        settings.workerDailyFullDayHours = val;
+      }
       // How long before the booked start a worker may Start Journey / enter the Start OTP (services/workerScheduleService)
       if (workerJourneyWindowMinutes !== undefined) settings.workerJourneyWindowMinutes = Math.min(1440, Math.max(0, Number(workerJourneyWindowMinutes) || 0));
       if (workerEarlyStartMinutes !== undefined) settings.workerEarlyStartMinutes = Math.min(1440, Math.max(0, Number(workerEarlyStartMinutes) || 0));

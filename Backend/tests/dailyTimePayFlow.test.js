@@ -30,7 +30,7 @@ const today = (dayNumber, workedHours) => ({
 });
 
 // one worker, ₹800/day, 8 hour day, 10% commission and 10% platform fee
-const seed = async ({ cash = false, days = 1 } = {}) => {
+const seed = async ({ cash = false, days = 1, mode = 'time' } = {}) => {
   const worker = await Worker.create({ name: 'Ramesh', phone: String(phone++), workerType: 'WORKER', approvalStatus: 'approved', isActive: true });
   const farmerId = oid(); const parentId = oid(); const id = oid();
   await WorkerBookingRequest.collection.insertOne({
@@ -39,7 +39,7 @@ const seed = async ({ cash = false, days = 1 } = {}) => {
     financialSnapshot: { maximumWorkerAmount: 800 * days, totalPayable: 880 * days, commissionRate: 10, platformChargeRate: 10 }
   });
   await IndWorkerAssignment.collection.insertOne({
-    _id: id, parentRequestId: parentId, farmerId, workerId: worker._id, workerType: 'INDEPENDENT', bookingType: 'DAILY',
+    _id: id, parentRequestId: parentId, farmerId, workerId: worker._id, workerType: 'INDEPENDENT', bookingType: 'DAILY', dailyPayMode: mode,
     agreedRate: 800, commissionRate: 10, grossAmount: 800 * days, commissionAmount: 80 * days, netEarning: 720 * days,
     paymentMethod: cash ? 'cash' : 'online', isCashBooking: cash, assignmentStatus: 'CONFIRMED', settlementStatus: 'PENDING',
     completionStatus: 'PENDING', journeyStatus: 'ARRIVED', visitOtpStatus: 'VERIFIED', workStatus: 'IN_PROGRESS',
@@ -97,4 +97,25 @@ test('cash, two days: each day collects its own pay and the totals match', async
   a = await get(s.id);
   assert.deepEqual([a.settlementStatus, a.grossAmount, a.commissionAmount], ['SETTLED', 1200, 120]);
   assert.equal(a.cashPlatformFee, 120);
+});
+
+test('a booking on the fixed day rate (or from before the rule) is paid in full whatever the time', async () => {
+  const s = await seed({ mode: null });
+  await stop(s);
+  await endOtp(s);
+  assert.equal((await get(s.id)).grossAmount, 800);
+  assert.equal(await walletOf(s.farmerId), 0);
+});
+
+test('the admin rules are frozen on a new job, and a worker added later gets the same ones', async () => {
+  const Settings = require('../models/Settings');
+  await Settings.updateOne({ type: 'global' }, { workerDailyFullDayHours: 7, workerPayFullEnabled: false }, { upsert: true });
+  const parentRequestId = oid();
+  const base = { parentRequestId, farmerId: oid(), bookingType: 'DAILY', agreedRate: 800, workerType: 'INDEPENDENT', grossAmount: 800, commissionRate: 10, commissionAmount: 80, netEarning: 720 };
+  const first = new IndWorkerAssignment({ ...base, workerId: oid() });
+  await first.save();
+  assert.deepEqual([first.dailyPayMode, first.fullPayAllowed, first.workDurationHours], ['time', false, 7]);
+  await Settings.updateOne({ type: 'global' }, { workerDailyPayByTime: false, workerDailyFullDayHours: 9, workerPayFullEnabled: true });
+  const [later] = await IndWorkerAssignment.insertMany([{ ...base, workerId: oid() }]);
+  assert.deepEqual([later.dailyPayMode, later.fullPayAllowed, later.workDurationHours], ['time', false, 7]);
 });

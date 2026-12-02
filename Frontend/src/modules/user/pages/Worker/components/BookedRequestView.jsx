@@ -135,6 +135,12 @@ const BookedRequestView = ({ request, onRefresh }) => {
   const allDone = request.status === 'completed' || (workers.length > 0 && done.length === workers.length);
   const unrated = done.filter(w => !rated[w.bookingId]);
 
+  const openHelp = () => {
+    const bNum = request.bookingNumber || requestRef(request._id);
+    const title = request.workTitle || 'Worker Hiring';
+    navigate(`/user/help-support?category=WORKER&bookingNumber=${encodeURIComponent(bNum)}&bookingId=${request._id}&subject=${encodeURIComponent(`Help with worker request #${bNum} (${title})`)}&openCreate=true`);
+  };
+
   // ── schedule: booked vs actual ──
   const extMinutes = Number(request.paymentSummary?.extensionsSummary?.totalExtensionMinutes) || 0;
   const bookedStart = isDaily ? null : atTime(request.scheduledDate, request.startTime);
@@ -446,6 +452,15 @@ const BookedRequestView = ({ request, onRefresh }) => {
                 </div>
               ))}
             </div>
+            {codes.some(c => c.kind.startsWith('End OTP')) && request.paymentMethod === 'cash' && (
+              <p className="mt-3 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                Give the End OTP as soon as you hand over the cash. Do not give it before paying.
+              </p>
+            )}
+            <button type="button" onClick={openHelp}
+              className="mt-3 w-full py-2.5 rounded-xl border border-blue-200 text-blue-700 text-xs font-black flex items-center justify-center gap-1.5">
+              <FiHelpCircle size={14} /> Help
+            </button>
           </div>
         )}
 
@@ -563,11 +578,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                const bNum = request.bookingNumber || requestRef(request._id);
-                const title = request.workTitle || 'Worker Hiring';
-                navigate(`/user/help-support?category=WORKER&bookingNumber=${encodeURIComponent(bNum)}&bookingId=${request._id}&subject=${encodeURIComponent(`Help with worker request #${bNum} (${title})`)}&openCreate=true`);
-              }}
+              onClick={openHelp}
               className="p-3 rounded-2xl border border-slate-200 text-left hover:bg-slate-50 transition-colors"
             >
               <FiHelpCircle className="text-blue-600 mb-1" />

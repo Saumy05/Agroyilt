@@ -426,6 +426,7 @@ exports.getTrackingSnapshot = async (req, res) => {
         netEarning: b.netEarning || 0,
         rateUnit: isDailyBooking ? 'daily' : (b.rateUnit || 'hourly'),
         // DAILY fields
+        dailyPayMode: b.dailyPayMode || null,
         bookedDays: b.bookedDays || (isDailyBooking ? (parentRequest?.numberOfDays || 1) : null),
         workedDays: b.workedDays || 0,
         currentDayIndex: b.currentDayIndex || 1,

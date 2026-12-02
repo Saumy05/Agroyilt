@@ -127,7 +127,7 @@ const repriceHourlyByTime = async (assignmentId) => {
  */
 const repriceDailyDay = async (assignmentId) => {
   const a = await IndWorkerAssignment.findById(assignmentId);
-  if (!a || a.bookingType !== 'DAILY' || a.settlementStatus !== 'PENDING' || a.completionStatus !== 'PENDING' || a.workStatus !== 'SUBMITTED') return { repriced: false };
+  if (!a || a.bookingType !== 'DAILY' || a.dailyPayMode !== 'time' || a.settlementStatus !== 'PENDING' || a.completionStatus !== 'PENDING' || a.workStatus !== 'SUBMITTED') return { repriced: false };
   if (a.endOtpDispute && a.endOtpDispute.workerPercent != null) return { repriced: false };
   const dayNumber = Number(a.currentDayIndex) || 1;
   const log = dailyPay.dayLog(a, dayNumber);
@@ -190,7 +190,7 @@ const fullTimeOption = (a, parent) => {
     && !(a.endOtpDispute && (a.endOtpDispute.isActive || a.endOtpDispute.workerPercent != null));
   return {
     chosen,
-    available: open && !chosen && workedMinutes < fullMinutes && extraP > 0,
+    available: a.fullPayAllowed !== false && open && !chosen && workedMinutes < fullMinutes && extraP > 0,
     workedMinutes,
     bookedMinutes: fullMinutes,
     extraAmount: toINR(extraP),

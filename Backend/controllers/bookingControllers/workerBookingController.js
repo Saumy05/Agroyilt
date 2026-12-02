@@ -36,8 +36,16 @@ const workedMsOf = (a) => {
   return total || null;
 };
 
+// Whether the farmer chose "pay full" for what was just stopped: true / false, or null when the question does not arise
+const fullPayChosenOf = (a, parent) => {
+  const o = require('../../services/workerSettlementService').fullTimeOption(a, parent);
+  return o && (o.chosen || o.available) ? o.chosen : null;
+};
+
 const assignmentLifecycleFields = (a, parent = null) => ({
   workedMs: workedMsOf(a),
+  dailyPayMode: a.dailyPayMode || null,
+  fullPayChosen: fullPayChosenOf(a, parent),
   status: assignmentJobStatus(a),
   assignmentId: a._id,
   assignmentStatus: a.assignmentStatus,

@@ -73,6 +73,9 @@ const AdminSettings = () => {
     teamLeaderWaveDelaySeconds: 60,
     maxIndependentWorkerRequest: 5,
     workerSearchRadiusKm: 25,
+    workerDailyPayByTime: true,
+    workerDailyFullDayHours: 8,
+    workerPayFullEnabled: true,
     workerPenaltyEnabled: false,
     workerPenaltyType: 'fixed',
     workerPenaltyAmount: 50,
@@ -410,6 +413,9 @@ const AdminSettings = () => {
             teamLeaderWaveDelaySeconds: res.settings.teamLeaderWaveDelaySeconds ?? 60,
             maxIndependentWorkerRequest: res.settings.maxIndependentWorkerRequest ?? 5,
             workerSearchRadiusKm: res.settings.workerSearchRadiusKm ?? 25,
+            workerDailyPayByTime: res.settings.workerDailyPayByTime ?? true,
+            workerDailyFullDayHours: res.settings.workerDailyFullDayHours ?? 8,
+            workerPayFullEnabled: res.settings.workerPayFullEnabled ?? true,
             workerPenaltyEnabled: res.settings.workerPenaltyEnabled ?? false,
             workerPenaltyType: res.settings.workerPenaltyType || 'fixed',
             workerPenaltyAmount: res.settings.workerPenaltyAmount ?? 50,
@@ -523,6 +529,9 @@ const AdminSettings = () => {
       );
       await updateSettings({
         ...payload,
+        workerDailyPayByTime: Boolean(systemSettings.workerDailyPayByTime),
+        workerDailyFullDayHours: Number(systemSettings.workerDailyFullDayHours) || 8,
+        workerPayFullEnabled: Boolean(systemSettings.workerPayFullEnabled),
         workerPenaltyEnabled: Boolean(systemSettings.workerPenaltyEnabled),
         workerPenaltyType: systemSettings.workerPenaltyType || 'fixed',
         workerPenaltyAmount: Number(systemSettings.workerPenaltyAmount) || 0,
@@ -1473,6 +1482,27 @@ const AdminSettings = () => {
                       <input type="number" name="cancellationPenalty" value={financialSettings.cancellationPenalty} onChange={handleFinancialChange}
                         className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-all" />
                     </div>
+                  {/* Worker jobs: how pay works. Applies to bookings made after saving. */}
+                  <div className="md:col-span-2 space-y-3">
+                    <div>
+                      <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider">Worker Jobs</h3>
+                      <p className="text-xs text-gray-500">Changes apply to new bookings only. Existing bookings keep the rules they were made with.</p>
+                    </div>
+                    <label className="flex items-center gap-2.5 text-sm text-gray-800">
+                      <input type="checkbox" name="workerDailyPayByTime" checked={Boolean(systemSettings.workerDailyPayByTime)} onChange={handleSystemChange} />
+                      Daily bookings are paid for the time worked (off = fixed day rate)
+                    </label>
+                    <label className="flex items-center gap-2.5 text-sm text-gray-800">
+                      <input type="checkbox" name="workerPayFullEnabled" checked={Boolean(systemSettings.workerPayFullEnabled)} onChange={handleSystemChange} />
+                      Farmer can choose to pay the full time (hourly and daily)
+                    </label>
+                    <div className="max-w-xs">
+                      <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Working hours in a full day</label>
+                      <input type="number" name="workerDailyFullDayHours" min="1" max="14" step="0.5" value={systemSettings.workerDailyFullDayHours} onChange={handleSystemChange}
+                        className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-green-500" />
+                    </div>
+                  </div>
+
                   {/* Worker Late-Arrival Penalty Rules (Hourly Only) */}
                   <div className="md:col-span-2">
                     <div className="flex items-center justify-between mb-4">

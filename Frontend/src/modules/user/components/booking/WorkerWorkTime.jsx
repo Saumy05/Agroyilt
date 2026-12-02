@@ -44,7 +44,7 @@ const WorkerWorkTime = ({ workTime }) => {
             {workTime.workedDays || 0} of {workTime.bookedDays || '?'} days done · {workLength({ minutes: workTime.minutes })} in total
           </p>
         )}
-        <p className="text-[10px] text-slate-400 mt-1">{workTimePayNote({ bookingType: workTime.bookingType })}</p>
+        <p className="text-[10px] text-slate-400 mt-1">{workTimePayNote({ bookingType: workTime.bookingType, dailyPayMode: workTime.dailyPayMode })}</p>
       </div>
     </div>
   );

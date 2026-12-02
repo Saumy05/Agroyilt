@@ -1020,6 +1020,13 @@ const JobDetails = () => {
       const qrNotToday = job.cashCollection?.today && !job.cashCollection.today.isLastDay;
       return (
         <div className={`space-y-2.5 ${isSticky ? '' : 'mb-4'}`}>
+          {typeof job.fullPayChosen === 'boolean' && (
+            <p className={`text-xs font-black text-center rounded-xl border py-2.5 px-3 ${job.fullPayChosen ? 'text-emerald-800 bg-emerald-50 border-emerald-300' : 'text-amber-900 bg-amber-50 border-amber-300'}`}>
+              {job.fullPayChosen
+                ? 'The farmer chose to pay the full time.'
+                : 'The farmer has not chosen full payment: you are paid for the time worked.'}
+            </p>
+          )}
           <button
             onClick={() => handleStatusUpdate('complete')}
             disabled={actionLoading}
@@ -1061,6 +1068,16 @@ const JobDetails = () => {
               <FiAlertTriangle className="w-3.5 h-3.5" /> Farmer not giving the End OTP?
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              const ref = job.bookingNumber || job.assignmentId || job._id;
+              navigate(`/worker/help-support?category=WORKER&bookingNumber=${encodeURIComponent(ref)}&subject=${encodeURIComponent(`Help with job #${ref}`)}&openCreate=true`);
+            }}
+            className="w-full py-2.5 rounded-xl font-bold text-blue-700 bg-white border border-blue-200 flex items-center justify-center text-xs"
+          >
+            Help
+          </button>
         </div>
       );
     }

@@ -262,7 +262,7 @@ const ActiveWorkMonitoringHub = ({
           </div>
 
           <div className="flex items-center justify-between text-xs text-white/80 pt-2 border-t border-white/20">
-            <span className="text-[11px] font-semibold">{workTimePayNote({ bookingType: trackingData?.bookingType })}</span>
+            <span className="text-[11px] font-semibold">{workTimePayNote({ bookingType: trackingData?.bookingType, dailyPayMode: primaryWorker.dailyPayMode })}</span>
             <span className="font-bold text-white text-[11px]">{allStopped ? `⏹ Stopped ${stopDisplay}` : onBreak ? '☕ On break' : '🟢 Running'}</span>
           </div>
         </div>

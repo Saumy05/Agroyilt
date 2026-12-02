@@ -393,6 +393,10 @@ const settingsSchema = new mongoose.Schema({
   workerJourneyWindowMinutes: { type: Number, default: 120, min: 0 },
   workerEarlyStartMinutes:    { type: Number, default: 30,  min: 0 },
   workerCashPaymentEnabled: { type: Boolean, default: true },
+  // Worker jobs: frozen on each booking's assignments when they are created
+  workerDailyPayByTime:     { type: Boolean, default: true },            // DAILY: pay for the time worked (off = fixed day rate)
+  workerDailyFullDayHours:  { type: Number, default: 8, min: 1, max: 14 },
+  workerPayFullEnabled:     { type: Boolean, default: true },            // farmer may "pay the full booked time"
   // Support: how many open tickets one agent may hold at a time (super admin is exempt)
   supportMaxOpenClaims:     { type: Number, default: 5, min: 1, max: 50 },
 

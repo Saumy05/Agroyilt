@@ -54,8 +54,9 @@ export const paymentLineLabel = (line) =>
  * HOURLY is paid for the time worked (Start OTP -> Stop Work, breaks left out), never more than the booked time
  * (server: workerSettlementService.repriceHourlyByTime). DAILY and THEKA have a fixed price, so their timer is information only.
  */
-export const workTimePayNote = ({ bookingType, rateUnit } = {}, role = 'farmer') => {
+export const workTimePayNote = ({ bookingType, rateUnit, dailyPayMode } = {}, role = 'farmer') => {
   if (bookingType === 'DAILY' || rateUnit === 'daily') {
+    if (dailyPayMode !== 'time') return 'For information only — the daily rate is fixed';
     return role === 'worker'
       ? 'Each day is paid for the time worked (breaks not counted), up to a full day'
       : 'You pay each day for the time worked (breaks not counted), up to a full day';

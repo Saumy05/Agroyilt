@@ -1683,6 +1683,7 @@ const getBookingById = async (req, res) => {
           bookingData.workTime = isDaily
             ? {
                 bookingType: 'DAILY',
+                dailyPayMode: own.dailyPayMode || null,
                 startedAt: days[0]?.workStartedAt || null,
                 stoppedAt: days.length && days[days.length - 1].completedAt ? days[days.length - 1].completedAt : null,
                 minutes: days.reduce((sum, l) => sum + span(l.workStartedAt, l.completedAt), 0),
