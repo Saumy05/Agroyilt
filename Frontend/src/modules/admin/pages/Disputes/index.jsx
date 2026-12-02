@@ -22,22 +22,25 @@ const RESOLUTIONS = [
 const bookingOf = (d) => d?.vendorBookingId || d?.workerRequestId || null;
 const inr = (n) => `₹${(Math.round(Number(n || 0) * 100) / 100).toLocaleString('en-IN')}`;
 
-/** Support decides one HOURLY / THEKA worker job: the worker's share of the agreed pay (the server settles it). */
+/** Support decides one worker job: the worker's share of the agreed pay (or current day's pay for DAILY). */
 const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }) => {
     const p = Math.min(100, Math.max(0, Number(pct) || 0));
     const workerGross = Math.round(job.agreedPay * p) / 100;
     const workerNet = Math.round((workerGross - Math.floor(workerGross * job.commissionRate) / 100) * 100) / 100;
+    const isDaily = job.bookingType === 'DAILY';
     const kind = job.isTeamContract
         ? `Team theka · ${job.teamSize || '?'} people started`
+        : isDaily
+        ? `Daily · Day ${job.currentDayIndex || 1} of ${job.bookedDays || 1}${job.priorDays > 0 ? ` (${job.priorDays} earlier day${job.priorDays === 1 ? '' : 's'} already completed)` : ''}`
         : job.bookingType === 'THEKA' ? 'Theka (fixed contract)' : `Hourly${job.workedMinutes ? ` · ${job.workedMinutes} min worked` : ''}${job.payFullTime ? ` · farmer chose to pay the full ${job.bookedMinutes || ''} min booked` : ''}`;
     const who = job.isTeamContract ? 'Team' : 'Worker';
     return (
         <div className="p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/60 space-y-3">
             <div>
-                <p className="text-sm font-black text-gray-900">{job.isTeamContract ? "Decide the team's pay (whole contract)" : "Decide the worker's pay"}</p>
+                <p className="text-sm font-black text-gray-900">{job.isTeamContract ? "Decide the team's pay (whole contract)" : isDaily ? `Decide Day ${job.currentDayIndex || 1}'s pay` : "Decide the worker's pay"}</p>
                 <p className="text-[11px] text-gray-600">
-                    {job.isTeamContract ? `Leader ${job.workerName}` : job.workerName}{job.isOfflineMember ? ' (offline member, paid via Team Leader)' : ''} · {kind} · agreed {inr(job.agreedPay)}{job.isTeamContract ? ' total' : ''} · {job.isCash ? 'Cash job' : 'Paid online'}
-                    {!job.workStopped && ' · worker never tapped Stop Work'}
+                    {job.isTeamContract ? `Leader ${job.workerName}` : job.workerName}{job.isOfflineMember ? ' (offline member, paid via Team Leader)' : ''} · {kind} · agreed {inr(job.agreedPay)}{job.isTeamContract ? ' total' : isDaily ? '/day' : ''} · {job.isCash ? 'Cash job' : 'Paid online'}
+                    {!job.workStopped && (isDaily ? ' · worker never tapped Stop Today' : ' · worker never tapped Stop Work')}
                 </p>
             </div>
             <div className="flex items-center gap-2">

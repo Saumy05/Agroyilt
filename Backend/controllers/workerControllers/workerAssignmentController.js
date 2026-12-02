@@ -765,7 +765,12 @@ exports.verifyCompletionOtp = async (req, res) => {
         await IndWorkerAssignment.updateOne(
           { _id: assignmentId },
           {
-            $set: { currentDayIndex: next, journeyStatus: 'NOT_STARTED', visitOtpStatus: 'PENDING', workStatus: 'NOT_STARTED', completionStatus: 'PENDING', ...breakSvc.newDayBreakReset() },
+            $set: {
+              currentDayIndex: next, journeyStatus: 'NOT_STARTED', visitOtpStatus: 'PENDING', workStatus: 'NOT_STARTED', completionStatus: 'PENDING',
+              'overdueCheck.remindedAt': null, 'overdueCheck.disputeId': null,
+              'endOtpDispute.isActive': false, 'endOtpDispute.disputeId': null, 'endOtpDispute.workerPercent': null, 'endOtpDispute.originalGross': null, 'endOtpDispute.resolvedAt': null,
+              ...breakSvc.newDayBreakReset()
+            },
             $push: { dailyLogs: nextDayLog(next), auditLog: audit('day_completed', 'worker', workerId, { day: after.workedDays }) }
           }
         );

@@ -456,6 +456,10 @@ exports.workerRespondToRequest = async (req, res) => {
     }
 
     if (action === 'accept') {
+      const { hasOverdueUnclosedWork } = require('../../services/workerEndOtpDisputeService');
+      if (await hasOverdueUnclosedWork(workerId)) {
+        return res.status(403).json({ success: false, message: 'You have an unfinished job past its end time. Please close it with the End OTP (or contact support) before accepting new work.' });
+      }
       // Use the last negotiation rate (last farmer offer or last accepted rate)
       const lastStep = request.negotiation[request.negotiation.length - 1];
       const agreedRate = lastStep?.rate || request.farmerOfferedRate;

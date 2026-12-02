@@ -852,6 +852,10 @@ exports.leaderRespondToRequest = async (req, res) => {
     }
 
     if (action === 'accept') {
+      const { hasOverdueUnclosedWork } = require('../../services/workerEndOtpDisputeService');
+      if (await hasOverdueUnclosedWork(leaderId)) {
+        return res.status(403).json({ success: false, message: 'You have an unfinished job past its end time. Please close it with the End OTP (or contact support) before accepting new work.' });
+      }
       const lastStep = request.negotiation[request.negotiation.length - 1];
       const agreedRate = lastStep?.rate || request.farmerOfferedRatePerWorker;
       request.agreedRatePerWorker = agreedRate;

@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -381,19 +381,29 @@ const getAdminDisputeById = async (req, res) => {
 
     const [withRaiser] = await attachRaisers(dispute);
 
-    // one HOURLY / THEKA worker job: what support's "worker gets X %" decision is based on
+    // one worker job: what support's "worker gets X %" decision is based on (HOURLY, THEKA, or current day of DAILY)
     const a = dispute.assignmentId;
-    if (a && a.bookingType && a.bookingType !== 'DAILY') {
+    if (a && a.bookingType) {
       const { isCashAssignment } = require('../../services/workerSettlementService');
       const worker = await Worker.findById(a.workerId).select('name phone isOfflineMember').lean();
       // team THEKA: the decision is for the whole team contract (split equally among those who started)
       const teamSvc = require('../../services/teamThekaService');
-      const team = teamSvc.isTeamContract(dispute.workerRequestId) ? dispute.workerRequestId : null;
+      const team = a.bookingType !== 'DAILY' && teamSvc.isTeamContract(dispute.workerRequestId) ? dispute.workerRequestId : null;
       const teamSize = team ? await IndWorkerAssignment.countDocuments({ parentRequestId: team._id, assignmentStatus: { $ne: 'CANCELLED' }, visitOtpStatus: 'VERIFIED' }) : null;
-      const original = team ? require('../../utils/workerBookingMath').toINR(teamSvc.contractPaise(team)) : (a.endOtpDispute?.originalGross ?? a.grossAmount);
+      const isDaily = a.bookingType === 'DAILY';
+      const original = team
+        ? require('../../utils/workerBookingMath').toINR(teamSvc.contractPaise(team))
+        : isDaily
+        ? (a.endOtpDispute?.originalGross ?? a.agreedRate)
+        : (a.endOtpDispute?.originalGross ?? a.grossAmount);
+      const dayIdx = isDaily ? (Number(a.currentDayIndex) || 1) : null;
+      const priorDays = isDaily ? Math.min(Number(a.workedDays) || 0, Math.max(0, dayIdx - 1)) : 0;
       withRaiser.workerJob = {
         isTeamContract: !!team, teamSize,
         bookingType: a.bookingType,
+        currentDayIndex: dayIdx,
+        bookedDays: isDaily ? (Number(a.bookedDays) || 1) : null,
+        priorDays,
         workerName: worker?.name || '', workerPhone: worker?.phone || '', isOfflineMember: !!worker?.isOfflineMember,
         agreedPay: original, commissionRate: a.commissionRate ?? 10,
         workedMinutes: a.workedMinutes ?? null, bookedMinutes: a.bookedBaseMinutes ?? null, payFullTime: Boolean(a.payFullTime), travelCharge: a.travelCharge || 0,

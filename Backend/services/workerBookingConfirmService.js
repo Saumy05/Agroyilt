@@ -58,14 +58,18 @@ const refundCapturedPayment = async ({ request, paymentId, amountPaise, reason }
 const validateSelectedWorkers = async (request) => {
   // lazy: the conflict engine lives with the request controller
   const ctl = require('../controllers/workerControllers/farmerWorkerRequestController');
+  const { overdueUnclosedWorkerIds } = require('./workerEndOtpDisputeService');
   const ids = (request.selectedWorkerIds || []).map(String);
-  const workers = await Worker.find({ _id: { $in: ids } }).select('isActive isRestricted approvalStatus').lean();
+  const [workers, overdueBlocked] = await Promise.all([
+    Worker.find({ _id: { $in: ids } }).select('isActive isRestricted approvalStatus').lean(),
+    overdueUnclosedWorkerIds(ids)
+  ]);
   const byId = new Map(workers.map(w => [String(w._id), w]));
   const unavailable = [];
 
   for (const id of ids) {
     const w = byId.get(id);
-    if (!w || w.isActive === false || w.isRestricted === true || ['rejected', 'suspended'].includes(w.approvalStatus)) {
+    if (!w || w.isActive === false || w.isRestricted === true || ['rejected', 'suspended'].includes(w.approvalStatus) || overdueBlocked.has(id)) {
       unavailable.push(id);
       continue;
     }

@@ -33,6 +33,8 @@ const {
   getIstDateString,
   addDaysToIstDate
 } = require('../../services/workerBookingExpiryService');
+const { hasOverdueUnclosedWork, overdueUnclosedWorkerIds } = require('../../services/workerEndOtpDisputeService');
+const OVERDUE_BLOCK_MSG = 'You have an unfinished job past its end time. Please close it with the End OTP (or contact support) before accepting new work.';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -1277,7 +1279,7 @@ exports.createFarmerRequest = async (req, res) => {
       const target = OID(wantedWorkerId)
         ? await Worker.findById(wantedWorkerId).select('isActive isRestricted approvalStatus')
         : null;
-      if (!target || target.isActive === false || target.isRestricted === true || ['rejected', 'suspended'].includes(target.approvalStatus)) {
+      if (!target || target.isActive === false || target.isRestricted === true || ['rejected', 'suspended'].includes(target.approvalStatus) || await hasOverdueUnclosedWork(wantedWorkerId)) {
         return res.status(400).json({ success: false, message: 'The selected worker is not available.' });
       }
     }
@@ -1642,17 +1644,20 @@ async function getLiveTeamCapacity(leaderId, bookingType, schedule, requiredSkil
     });
 
     if (!members.length) return 0;
+    const overdueBlocked = await overdueUnclosedWorkerIds(members.map(m => m._id));
+    const freeMembers = overdueBlocked.size ? members.filter(m => !overdueBlocked.has(String(m._id))) : members;
+    if (!freeMembers.length) return 0;
     let availableCount = 0;
 
     if (bookingType === 'DAILY') {
       const { startDate, endDate } = schedule;
-      for (const m of members) {
+      for (const m of freeMembers) {
         const conflict = await hasDailyConflict(m._id, startDate, endDate);
         if (!conflict) availableCount++;
       }
     } else {
       const { scheduledDate, startTime, endTime } = schedule;
-      for (const m of members) {
+      for (const m of freeMembers) {
         const conflict = await hasTimeConflict(m._id, scheduledDate, startTime, endTime);
         if (!conflict) availableCount++;
       }
@@ -2041,6 +2046,8 @@ async function dispatchToIndependentWorkers({
       ...(request.excludeWorkerIds || []).map(String)
     ]);
     candidates = candidates.filter(w => !excludeSet.has(String(w._id)));
+    const overdueHourly = await overdueUnclosedWorkerIds(candidates.map(w => w._id));
+    if (overdueHourly.size) candidates = candidates.filter(w => !overdueHourly.has(String(w._id)));
 
     // Filter by HOURLY time conflict
     const available = [];
@@ -2108,6 +2115,8 @@ async function dispatchToIndependentWorkersForDaily({
       ...(request.excludeWorkerIds || []).map(String)
     ]);
     candidates = candidates.filter(w => !excludeSet.has(String(w._id)));
+    const overdueDaily = await overdueUnclosedWorkerIds(candidates.map(w => w._id));
+    if (overdueDaily.size) candidates = candidates.filter(w => !overdueDaily.has(String(w._id)));
 
     const available = [];
     for (const w of candidates) {
@@ -2282,9 +2291,11 @@ async function findEligibleTeamLeaders({
     : { scheduledDate, startTime, endTime };
 
   const eligibleLeaders = [];
+  const overdueLeaders = await overdueUnclosedWorkerIds(leaders.map(l => l._id));
 
   for (const leader of leaders) {
     if (excludeIds.has(String(leader._id))) continue;
+    if (overdueLeaders.has(String(leader._id))) continue;
     if (!leader.teamId || leader.teamId.status !== 'ACTIVE') continue;
 
     // Leader themselves must be online and free of schedule conflicts
@@ -3034,6 +3045,9 @@ exports.addCrewMember = async (req, res) => {
     if (member.isActive === false || member.isRestricted === true || member.isDeleted === true || ['rejected', 'suspended'].includes(member.approvalStatus)) {
       return res.status(409).json({ success: false, message: `${member.name} can't take jobs right now.` });
     }
+    if (await hasOverdueUnclosedWork(memberId)) {
+      return res.status(409).json({ success: false, message: `${member.name} has an unfinished job past its end time.` });
+    }
     if (!member.isOfflineMember && !ONLINE_STATUSES.includes(String(member.status || '').toUpperCase())) {
       return res.status(409).json({ success: false, message: `${member.name} is not online.` });
     }
@@ -3241,6 +3255,9 @@ exports.memberRespondToRequest = async (req, res) => {
         if (workerDoc.isActive === false || workerDoc.isRestricted === true || ['rejected', 'suspended'].includes(workerDoc.approvalStatus)) {
           return res.status(403).json({ success: false, message: 'Your account is not eligible to accept requests.' });
         }
+        if (await hasOverdueUnclosedWork(workerId)) {
+          return res.status(403).json({ success: false, message: OVERDUE_BLOCK_MSG });
+        }
         const conflict = bookingReq.bookingType === 'DAILY'
           ? await hasDailyConflict(workerId, bookingReq.startDate, bookingReq.endDate, bookingReq._id)
           : await hasTimeConflict(workerId, bookingReq.scheduledDate, bookingReq.startTime, bookingReq.endTime, bookingReq._id);
@@ -3408,6 +3425,14 @@ exports.memberRespondToRequest = async (req, res) => {
       if (['rejected', 'member_rejected'].includes(invite.status)) {
         return res.status(400).json({ success: false, message: 'You have already declined this invitation.' });
       }
+      if (action === 'accept') {
+        if (workerDoc.isActive === false || workerDoc.isRestricted === true || ['rejected', 'suspended'].includes(workerDoc.approvalStatus)) {
+          return res.status(403).json({ success: false, message: 'Your account is not eligible to accept requests.' });
+        }
+        if (await hasOverdueUnclosedWork(workerId)) {
+          return res.status(403).json({ success: false, message: OVERDUE_BLOCK_MSG });
+        }
+      }
 
       invite.status = action === 'accept' ? 'accepted' : 'rejected';
       invite.respondedAt = respondedAt;
@@ -3522,6 +3547,9 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
     if (action === 'accept' && (respondingWorker.isActive === false || respondingWorker.isRestricted === true ||
         ['rejected', 'suspended'].includes(respondingWorker.approvalStatus))) {
       return res.status(403).json({ success: false, message: 'Your account is not eligible to accept requests.' });
+    }
+    if (action === 'accept' && await hasOverdueUnclosedWork(workerId)) {
+      return res.status(403).json({ success: false, message: OVERDUE_BLOCK_MSG });
     }
 
     // Verify this worker was dispatched to; an open-broadcast self-registration must also match the skills.
@@ -3693,9 +3721,14 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
                 if (leaderPicked && candidates.length < memberIdsToProcess.length) {
                     skippedMembers.push('a member who is no longer active in your team');
                 }
+                const overdueCrew = await overdueUnclosedWorkerIds(candidates.map(tm => tm._id));
 
                 for (const tm of candidates) {
                     if (eligibleMembers.length >= neededMembersCount) break;
+                    if (overdueCrew.has(String(tm._id))) {
+                        skippedMembers.push(`${tm.name} (has an unfinished overdue job)`);
+                        continue;
+                    }
                     // 1. Check online status (offline members are deployable by their leader)
                     const tmStatus = String(tm.status || '').toUpperCase();
                     if (!tm.isOfflineMember && !ONLINE_STATUSES.includes(tmStatus)) {

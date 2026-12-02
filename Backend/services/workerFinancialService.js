@@ -484,7 +484,7 @@ exports.buildWorkerCashCollection = (assignment, request, extensions = [], { gro
     const collectedP = sumP(done, d => toP(d.cashAmount));
     const dayIdx = Math.max(1, Number(assignment.currentDayIndex) || 1);
     const totalDays = Math.max(schedule.length, Number(assignment.bookedDays) || 0, 1);
-    const isLastDay = dayIdx >= totalDays;
+    const isLastDay = dayIdx >= totalDays || (Boolean(assignment.isDecreased) && dayRateP > 0 && grossP <= dayRateP * dayIdx);
     const planned = schedule[dayIdx - 1];
     // the last day also settles whatever earlier days did not cover, so the days always add up to the full amount
     const todayP = isLastDay || !planned ? Math.max(0, totalP - collectedP) : toP(planned.cashAmount);
