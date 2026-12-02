@@ -115,6 +115,15 @@ const disputeSchema = new mongoose.Schema({
     maxlength: 2000
   },
 
+  // DAILY worker jobs: the day this dispute is about (a decision must never land on another day's pay)
+  dayNumber: { type: Number, default: null },
+  // the farmer's side of a worker's report
+  farmerReply: {
+    paidCash: { type: Boolean, default: null },
+    note:     { type: String, trim: true, maxlength: 500, default: null },
+    at:       { type: Date, default: null }
+  },
+
   // ── 5. Evidence ───────────────────────────────────────────────────────────
   evidence: [evidenceSchema],
   attachments: [{ type: String }], // Legacy flat URLs

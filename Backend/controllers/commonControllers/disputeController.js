@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount dailyLogs.workStartedAt dailyLogs.breakDurationMinutes resumeRequests workStartedAt workSubmittedAt breakDurationMinutes')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount dailyLogs.workStartedAt dailyLogs.breakDurationMinutes dailyLogs.payFullTime resumeRequests workStartedAt workSubmittedAt breakDurationMinutes')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -398,6 +398,9 @@ const getAdminDisputeById = async (req, res) => {
         : (a.endOtpDispute?.originalGross ?? a.grossAmount);
       const dayIdx = isDaily ? (Number(a.currentDayIndex) || 1) : null;
       const priorDays = isDaily ? Math.min(Number(a.workedDays) || 0, Math.max(0, dayIdx - 1)) : 0;
+      const aboutDay = isDaily ? require('../../services/workerEndOtpDisputeService').disputeDay(dispute) : null;
+      const staleDay = Boolean(aboutDay && aboutDay !== dayIdx);
+      const dayEntry = isDaily ? (a.dailyLogs || []).find(l => l.dayNumber === (aboutDay || dayIdx)) : null;
       withRaiser.workerJob = {
         isTeamContract: !!team, teamSize,
         bookingType: a.bookingType,
@@ -406,7 +409,7 @@ const getAdminDisputeById = async (req, res) => {
         priorDays,
         workerName: worker?.name || '', workerPhone: worker?.phone || '', isOfflineMember: !!worker?.isOfflineMember,
         agreedPay: original, commissionRate: a.commissionRate ?? 10,
-        workedMinutes: a.workedMinutes ?? null, bookedMinutes: a.bookedBaseMinutes ?? null, payFullTime: Boolean(a.payFullTime), travelCharge: a.travelCharge || 0,
+        workedMinutes: a.workedMinutes ?? null, bookedMinutes: a.bookedBaseMinutes ?? null, payFullTime: Boolean(isDaily ? dayEntry?.payFullTime : a.payFullTime), travelCharge: a.travelCharge || 0,
         isCash: isCashAssignment(a, dispute.workerRequestId),
         workStarted: a.visitOtpStatus === 'VERIFIED', workStopped: a.workStatus === 'SUBMITTED',
         resumes: require('../../services/workerResumeService').resumeHistory(a),
@@ -418,10 +421,10 @@ const getAdminDisputeById = async (req, res) => {
           const end = a.workSubmittedAt || new Date();
           return Math.max(0, Math.round((new Date(end) - new Date(start)) / 60000 - (Number(log?.breakDurationMinutes ?? a.breakDurationMinutes) || 0)));
         })(),
-        farmerReplyDueAt: a.endOtpDispute?.isActive ? a.endOtpDispute.farmerReplyDueAt || null : null,
-        farmerRepliedAt: a.endOtpDispute?.farmerRepliedAt || null,
-        farmerPaidCash: a.endOtpDispute?.farmerPaidCash ?? null,
-        canDecide: a.assignmentStatus === 'CONFIRMED' && a.completionStatus === 'PENDING' && ['PENDING', 'FAILED'].includes(a.settlementStatus),
+        farmerReplyDueAt: a.endOtpDispute?.farmerReplyDueAt || null,
+        farmerReply: dispute.farmerReply?.at ? dispute.farmerReply : null,
+        staleDay, disputeDay: aboutDay,
+        canDecide: !staleDay && a.assignmentStatus === 'CONFIRMED' && a.completionStatus === 'PENDING' && ['PENDING', 'FAILED'].includes(a.settlementStatus),
         proofUrl: a.completionProof?.fileUrl || null,
         ruling: a.endOtpDispute?.workerPercent != null ? { workerPercent: a.endOtpDispute.workerPercent, resolvedAt: a.endOtpDispute.resolvedAt } : null
       };
@@ -711,6 +714,7 @@ const resolveDispute = async (req, res) => {
     // ── Determine new terminal status ───────────────────────────────────────
     let newStatus;
     if (resolutionType === 'DISMISSED_NO_ACTION') {
+      await require('../../services/workerEndOtpDisputeService').releaseDismissed(dispute);
       newStatus = 'DISMISSED';
     } else if (resolutionType === 'PARTIAL_SETTLEMENT') {
       newStatus = 'PARTIAL_SETTLEMENT';

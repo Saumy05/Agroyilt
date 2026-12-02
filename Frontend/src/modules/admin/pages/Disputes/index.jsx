@@ -45,8 +45,11 @@ const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }
                 {job.workedSoFarMinutes != null && (
                     <p className="text-[11px] text-gray-700">Time on the clock so far: <b>{job.workedSoFarMinutes} min</b></p>
                 )}
-                {job.farmerRepliedAt ? (
-                    <p className="text-[11px] font-bold text-emerald-800">Farmer has replied{job.farmerPaidCash ? ' and says the cash was paid' : ''} (see the description).</p>
+                {!job.isTeamContract && job.bookingType !== 'THEKA' && (
+                    <p className="text-[11px] text-gray-700">Farmer chose "pay full time"{job.disputeDay ? ` for day ${job.disputeDay}` : ''}: <b>{job.payFullTime ? 'Yes' : 'No'}</b></p>
+                )}
+                {job.farmerReply ? (
+                    <p className="text-[11px] font-bold text-emerald-800">Farmer's reply{job.farmerReply.paidCash ? ' (says the cash was paid)' : ''}: {job.farmerReply.note || 'no note'}</p>
                 ) : job.farmerReplyDueAt && new Date(job.farmerReplyDueAt) > new Date() ? (
                     <p className="text-[11px] font-bold text-red-700">Farmer has not replied yet. Please wait until {new Date(job.farmerReplyDueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} unless you have spoken to them.</p>
                 ) : null}
@@ -530,7 +533,7 @@ const AdminDisputes = () => {
                                         <WorkerJobDecision job={selectedDispute.workerJob} pct={workerPct} setPct={setWorkerPct} cashCollected={cashCollected} setCashCollected={setCashCollected} />
                                     ) : (<>
                                     {selectedDispute.workerJob && (
-                                        <p className="text-[11px] p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-gray-600">This worker job is already completed or cancelled{selectedDispute.workerJob.ruling ? ` (worker got ${selectedDispute.workerJob.ruling.workerPercent}%)` : ''}. Dismiss the dispute if nothing else is needed.</p>
+                                        <p className="text-[11px] p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-gray-600">{selectedDispute.workerJob.staleDay ? `This dispute is about day ${selectedDispute.workerJob.disputeDay}, which is already closed. It cannot change another day's pay. ` : `This worker job is already completed or cancelled${selectedDispute.workerJob.ruling ? ` (worker got ${selectedDispute.workerJob.ruling.workerPercent}%)` : ''}. `}Dismiss the dispute if nothing else is needed.</p>
                                     )}
                                     <select
                                         value={resolutionType}

@@ -30,6 +30,9 @@ const REASON_LABEL = {
 };
 const OPEN_DISPUTE = { $nin: ['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed'] };
 
+/** The DAILY day a dispute is about, or null (not a daily day's dispute). Older ones only carry a DAY_n tag. */
+const disputeDay = (d) => d?.dayNumber || Number((d?.internalTags || []).map((t) => /^DAY_(\d+)$/.exec(t)?.[1]).find(Boolean)) || null;
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const isUrl = (v) => typeof v === 'string' && /^https?:\/\//i.test(v) && v.length < 2048;
 const entry = (event, actor, actorId, meta) => ({ at: new Date(), actor, actorId: actorId || null, event, meta: meta || null });
@@ -103,7 +106,9 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
     const kind = a.bookingType === 'THEKA' ? 'Theka (fixed contract)' : a.bookingType === 'DAILY' ? `Daily (day ${a.currentDayIndex || 1})` : 'Hourly';
     const description = `${REASON_LABEL[reason]}. ${kind} job: the worker stopped work and could not get the End OTP.${cleanNotes ? ` Notes: ${cleanNotes}` : ''}`;
 
-    dispute = await Dispute.findOne({ assignmentId: a._id, raisedBy: workerId, status: OPEN_DISPUTE });
+    const day = a.bookingType === 'DAILY' ? Number(a.currentDayIndex) || 1 : null;
+    // only a dispute about the same day is reused
+    dispute = await Dispute.findOne({ assignmentId: a._id, raisedBy: workerId, status: OPEN_DISPUTE, dayNumber: day });
     if (dispute) {
       dispute.evidence.push(...evidence);
       dispute.priority = 'URGENT';
@@ -120,11 +125,12 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
         raisedByRole: 'WORKER',
         reason: 'OTP Refusal',
         description,
+        dayNumber: day,
         evidence,
         attachments: evidence.map((e) => e.url),
         status: 'OPEN',
         priority: 'URGENT',
-        internalTags: ['END_OTP_UNAVAILABLE', reason, a.bookingType || 'HOURLY']
+        internalTags: ['END_OTP_UNAVAILABLE', reason, a.bookingType || 'HOURLY', ...(day ? [`DAY_${day}`] : [])]
       });
     }
   } catch (err) {
@@ -203,6 +209,10 @@ const resolveWorkerJob = async (dispute, { workerPercent, cashCollected = false,
   // ── DAILY: support decides the current unfinished day (`dayIdx`); earlier completed days stay intact ──
   if (isDaily) {
     const dayIdx = Number(a.currentDayIndex) || 1;
+    const about = disputeDay(dispute);
+    if (about && about !== dayIdx) {
+      throw fail(409, `This dispute is about day ${about}, which is already closed. Today is day ${dayIdx}: its pay cannot be changed from here. Dismiss it, or settle day ${about} separately.`);
+    }
     const bookedDays = Number(a.bookedDays) || 1;
     const priorDays = Math.min(Number(a.workedDays) || 0, Math.max(0, dayIdx - 1));
     // today's pay as priced at Stop Work (the full day rate if the work was never stopped)
@@ -271,7 +281,7 @@ const resolveWorkerJob = async (dispute, { workerPercent, cashCollected = false,
           $set: {
             currentDayIndex: next, journeyStatus: 'NOT_STARTED', visitOtpStatus: 'PENDING', workStatus: 'NOT_STARTED', completionStatus: 'PENDING',
             'overdueCheck.remindedAt': null, 'overdueCheck.disputeId': null,
-            'endOtpDispute.isActive': false, 'endOtpDispute.disputeId': null, 'endOtpDispute.workerPercent': null, 'endOtpDispute.originalGross': null, 'endOtpDispute.resolvedAt': null,
+            'endOtpDispute.isActive': false, 'endOtpDispute.disputeId': null, 'endOtpDispute.workerPercent': null, 'endOtpDispute.originalGross': null, 'endOtpDispute.resolvedAt': null, 'endOtpDispute.farmerReplyDueAt': null, 'endOtpDispute.farmerRepliedAt': null,
             ...breakSvc.newDayBreakReset()
           },
           $push: { dailyLogs: wac._nextDayLog(next), auditLog: log }
@@ -432,19 +442,32 @@ const farmerReply = async ({ assignmentId, farmerId, paidCash = false, note = ''
   if (!paidCash && !clean) throw fail(400, 'Write what happened, or tick that you already paid the cash.');
   const now = new Date();
   const a = await IndWorkerAssignment.findOneAndUpdate(
-    { _id: assignmentId, farmerId, 'endOtpDispute.isActive': true, 'endOtpDispute.farmerRepliedAt': null },
+    {
+      _id: assignmentId, farmerId, completionStatus: 'PENDING', 'endOtpDispute.farmerRepliedAt': null,
+      // a worker's report, or the dispute the system opened for a job left unclosed
+      $or: [{ 'endOtpDispute.isActive': true }, { 'overdueCheck.disputeId': { $ne: null }, 'endOtpDispute.farmerReplyDueAt': { $ne: null } }]
+    },
     { $set: { 'endOtpDispute.farmerRepliedAt': now, 'endOtpDispute.farmerPaidCash': !!paidCash }, $push: { auditLog: entry('farmer_replied_to_report', 'farmer', farmerId, { paidCash: !!paidCash }) } },
     { new: true }
   );
   if (!a) throw fail(409, 'There is no open report to answer, or you already answered it.');
-  const dispute = await Dispute.findById(a.endOtpDispute.disputeId);
-  if (dispute) {
-    const line = `Farmer's reply: ${paidCash ? 'says the cash was already paid. ' : ''}${clean}`.trim();
-    dispute.description = `${dispute.description}\n${line}`.slice(0, 2000);
-    dispute.internalTags = [...new Set([...(dispute.internalTags || []), 'FARMER_REPLIED', ...(paidCash ? ['FARMER_SAYS_CASH_PAID'] : [])])];
-    await dispute.save();
-  }
+  const id = a.endOtpDispute.isActive ? a.endOtpDispute.disputeId : a.overdueCheck.disputeId;
+  await Dispute.updateOne({ _id: id }, {
+    $set: { farmerReply: { paidCash: !!paidCash, note: clean || null, at: now } },
+    $addToSet: { internalTags: { $each: ['FARMER_REPLIED', ...(paidCash ? ['FARMER_SAYS_CASH_PAID'] : [])] } }
+  });
   return a;
+};
+
+/** Support dismissed a dispute: the job is no longer "reported", so it can be reported again, resumed or closed normally. */
+const releaseDismissed = async (dispute) => {
+  if (!dispute?.assignmentId) return;
+  await IndWorkerAssignment.updateOne(
+    { _id: dispute.assignmentId, 'endOtpDispute.disputeId': dispute._id, 'endOtpDispute.isActive': true },
+    { $set: { 'endOtpDispute.isActive': false, 'endOtpDispute.farmerReplyDueAt': null }, $push: { auditLog: entry('report_dismissed', 'admin', null, { disputeId: dispute._id }) } }
+  );
+  // the farmer's reply card of an automatic dispute goes too (the overdue claim stays, so it is not opened again)
+  await IndWorkerAssignment.updateOne({ _id: dispute.assignmentId, 'overdueCheck.disputeId': dispute._id }, { $set: { 'endOtpDispute.farmerReplyDueAt': null } });
 };
 
 const HOUR = 60 * 60 * 1000;
@@ -557,9 +580,11 @@ const checkUnfinishedJobs = async () => {
         raisedBy: a.workerId, raisedByModel: 'Worker', raisedByRole: 'WORKER',
         reason: kind === 'WORK_NOT_STOPPED' ? 'Work Not Completed' : 'OTP Refusal', description: text,
         evidence: a.completionProof?.fileUrl ? [{ url: a.completionProof.fileUrl, caption: 'Work proof photo (at Stop Work)', uploadedBy: a.workerId, uploaderModel: 'Worker', uploaderRole: 'WORKER', fileType: 'image' }] : [],
+        dayNumber: isDaily ? dayIdx : null,
         status: 'OPEN', priority: 'URGENT', internalTags: [kind, a.bookingType, ...(isDaily ? [`DAY_${dayIdx}`] : [])]
       });
-      await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'overdueCheck.disputeId': d._id }, $push: { auditLog: entry(kind === 'WORK_NOT_STOPPED' ? 'overdue_not_stopped_dispute' : 'overdue_no_end_otp_dispute', 'system', null, { disputeId: d._id, ...(isDaily ? { dayNumber: dayIdx } : {}) }) } });
+      const replyHours = Number((await require('../models/Settings').findOne({ type: 'global' }).select('workerDisputeReplyHours').lean())?.workerDisputeReplyHours) || 48;
+      await IndWorkerAssignment.updateOne({ _id: a._id }, { $set: { 'overdueCheck.disputeId': d._id, 'endOtpDispute.farmerReplyDueAt': new Date(Date.now() + replyHours * HOUR), 'endOtpDispute.farmerRepliedAt': null }, $push: { auditLog: entry(kind === 'WORK_NOT_STOPPED' ? 'overdue_not_stopped_dispute' : 'overdue_no_end_otp_dispute', 'system', null, { disputeId: d._id, ...(isDaily ? { dayNumber: dayIdx } : {}) }) } });
       emitAdmin({ disputeId: d._id, bookingDomain: 'WORKER_BOOKING', reason: d.reason, priority: 'URGENT', raisedByRole: 'WORKER', createdAt: d.createdAt });
       await notifyUser({ workerId: who.to, type: 'dispute_update', priority: 'high', title: 'Support is checking your job', message: `${job} was not closed in the app. Support will call you and the farmer to settle the pay.`, relatedId: a._id, relatedType: 'IndWorkerAssignment' });
       await notifyUser({ userId: parent.farmerId, type: 'dispute_update', priority: 'high', title: 'Support is checking your booking', message: `${job} was not closed in the app. Support will call you and the worker.`, relatedId: parent._id, relatedType: 'WorkerBookingRequest' });
@@ -632,4 +657,4 @@ const hasOverdueUnclosedWork = async (workerId, nowMs = Date.now()) => {
   return blocked.has(String(workerId));
 };
 
-module.exports = { REASONS, REASON_LABEL, farmerReply, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp, checkUnfinishedJobs, overdueUnclosedWorkerIds, hasOverdueUnclosedWork };
+module.exports = { REASONS, REASON_LABEL, disputeDay, releaseDismissed, farmerReply, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp, checkUnfinishedJobs, overdueUnclosedWorkerIds, hasOverdueUnclosedWork };

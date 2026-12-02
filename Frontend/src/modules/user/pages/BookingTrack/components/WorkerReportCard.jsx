@@ -32,10 +32,12 @@ const WorkerReportCard = ({ requestId, worker, onChanged }) => {
   return (
     <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 space-y-2.5">
       <p className="text-sm font-black text-amber-900 flex items-center gap-2">
-        <FiAlertTriangle /> {`${worker.workerName || 'The worker'} reported a problem to support`}
+        <FiAlertTriangle /> {report.automatic ? 'Support is checking this job' : `${worker.workerName || 'The worker'} reported a problem to support`}
       </p>
       <p className="text-xs text-amber-900">
-        {report.fullPayRefused
+        {report.automatic
+          ? 'The job was not closed in the app.'
+          : report.fullPayRefused
           ? 'They say you promised full payment and then refused.'
           : 'They say the work was stopped but they could not get the End OTP.'}
         {' '}If the work is done and paid, you can still give the End OTP.

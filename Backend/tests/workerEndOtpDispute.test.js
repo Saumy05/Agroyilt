@@ -83,7 +83,7 @@ test('DAILY: the current day can be reported, and the farmer can answer once', a
   await assert.rejects(svc.farmerReply({ assignmentId: s.id, farmerId: oid(), paidCash: true }), /no open report/);
   await svc.farmerReply({ assignmentId: s.id, farmerId: s.farmerId, paidCash: true, note: 'Paid at 5 pm' });
   const d = await Dispute.findById(dispute._id).lean();
-  assert.match(d.description, /cash was already paid\. Paid at 5 pm/);
+  assert.deepEqual([d.farmerReply.paidCash, d.farmerReply.note, d.dayNumber], [true, 'Paid at 5 pm', 1]);
   assert.ok(d.internalTags.includes('FARMER_SAYS_CASH_PAID'));
   await assert.rejects(svc.farmerReply({ assignmentId: s.id, farmerId: s.farmerId, note: 'again' }), /already answered/);
 });
@@ -468,4 +468,30 @@ test('DAILY cash (Day 2 of 3), cashCollected=false, 50%: lowers today collectibl
   const a1 = await IndWorkerAssignment.findById(s.id);
   assert.equal(a1.isDecreased, true);
   assert.equal(a1.grossAmount, 750);
+});
+
+test('DAILY: an old day\'s dispute cannot change today\'s pay, and a new day gets its own dispute', async () => {
+  const s = await seed({ bookingType: 'DAILY', assignment: { currentDayIndex: 1, bookedDays: 2 } });
+  const { dispute } = await report(s);
+  await IndWorkerAssignment.collection.updateOne({ _id: s.id }, { $set: { currentDayIndex: 2, 'endOtpDispute.isActive': false } });
+  await assert.rejects(svc.resolveWorkerJob(await Dispute.findById(dispute._id), { workerPercent: 0, adminId: admin._id }), /about day 1/);
+  const second = await report(s);
+  assert.notEqual(String(second.dispute._id), String(dispute._id));
+  assert.equal(second.dispute.dayNumber, 2);
+});
+
+test('a dismissed report is released, so it can be reported again', async () => {
+  const s = await seed();
+  const { dispute } = await report(s);
+  await svc.releaseDismissed(dispute);
+  assert.equal((await IndWorkerAssignment.findById(s.id).lean()).endOtpDispute.isActive, false);
+  await assert.doesNotReject(report(s));
+});
+
+test('the farmer can answer a dispute the system opened itself', async () => {
+  const dId = oid();
+  const s = await seed({ assignment: { overdueCheck: { disputeId: dId }, endOtpDispute: { isActive: false, farmerReplyDueAt: new Date(Date.now() + 3600000) } } });
+  await Dispute.collection.insertOne({ _id: dId, internalTags: [] });
+  await svc.farmerReply({ assignmentId: s.id, farmerId: s.farmerId, note: 'He left early' });
+  assert.equal((await Dispute.collection.findOne({ _id: dId })).farmerReply.note, 'He left early');
 });
