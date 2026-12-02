@@ -117,6 +117,17 @@ export const workerService = {
   },
 
   /**
+   * Cancel an open / unconfirmed farmer worker request by admin
+   */
+  cancelWorkerRequest: async (id, reason = '') => {
+    const response = await api.post(`/admin/workers/requests/${id}/cancel`, {
+      reason,
+      cancellationReason: reason
+    });
+    return response.data;
+  },
+
+  /**
    * Get worker analytics overview
    */
   getWorkerAnalytics: async (params = {}) => {

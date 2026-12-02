@@ -4297,7 +4297,7 @@ const announceCancellation = async ({ request, workerIds, refundAmount, wasConfi
   const farmerId = request.farmerId;
   const who = by === 'parent' ? 'because the booking this extra worker was added to was cancelled' : by === 'system' ? 'automatically (the worker did not show up)' : by === 'worker' ? 'because the worker withdrew' : by === 'admin' ? 'by the admin' : 'by the farmer';
 
-  if (wasConfirmed) {
+  if (wasConfirmed || by === 'admin') {
     await notify({
       recipientType: 'user',
       recipientId: farmerId,

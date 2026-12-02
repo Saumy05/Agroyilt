@@ -1,4 +1,6 @@
-﻿export const formatCurrency = (value) => {
+import authStorage from '../../../utils/authStorage';
+
+export const formatCurrency = (value) => {
   const n = Number(value || 0);
   return `₹${n.toLocaleString('en-IN')}`;
 };
@@ -56,4 +58,24 @@ export const formatRupeeAxis = (value) => {
 export const formatCountAxis = (value) => {
   const v = Number(value) || 0;
   return Math.abs(v) >= 1000 ? `${trim(v / 1000, 1)}k` : String(Math.round(v));
+};
+
+/** Check whether the currently signed-in admin holds a given permission key. */
+export const hasAdminPermission = (permissionKey) => {
+  const admin = authStorage.getUserData('admin');
+  if (!admin) return false;
+  if (admin.role === 'super_admin' || admin.role === 'SUPER_ADMIN') return true;
+  return admin.permissions?.[permissionKey] === true;
+};
+
+const TERMINAL_BOOKING_STATUSES = new Set(['completed', 'cancelled', 'rejected', 'expired']);
+const WORKER_ACTIVE_STATUSES = new Set(['in_progress', 'partially_completed']);
+
+/** Whether an admin can cancel this booking or worker request via standard cancellation. */
+export const canCancelAdminBooking = (item, { isWorker = false } = {}) => {
+  const st = String(item?.status || '').toLowerCase();
+  if (!st || TERMINAL_BOOKING_STATUSES.has(st)) return false;
+  const workerLinked = isWorker || Boolean(item?.workerRequestId) || item?.bookingType === 'worker';
+  if (workerLinked && WORKER_ACTIVE_STATUSES.has(st)) return false;
+  return true;
 };

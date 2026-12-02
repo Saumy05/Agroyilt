@@ -57,7 +57,12 @@ const cancelWorkerBooking = async ({ requestId, farmerId = null, actor = 'farmer
   const prev = await WorkerBookingRequest.findOneAndUpdate(
     { _id: request._id, status: { $in: CANCELLABLE }, paymentStatus: { $ne: 'processing' } },
     {
-      $set: { status: 'cancelled', cancelledAt: new Date(), cancelledBy: actor },
+      $set: {
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancelledBy: actor,
+        ...(actor === 'admin' && reason ? { rejectionReason: reason } : {})
+      },
       $push: { auditLog: { at: new Date(), actor, actorId, event: 'cancelled', meta: { reason, wasConfirmed } } }
     },
     { new: false }

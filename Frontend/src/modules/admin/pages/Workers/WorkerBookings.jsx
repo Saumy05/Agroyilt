@@ -24,10 +24,13 @@ import {
 } from 'react-icons/fi';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import workerService from '../../services/workerService';
+import { adminBookingService } from '../../../../services/adminBookingService';
 import LogoLoader from '../../../../components/common/LogoLoader';
 import { toastManager } from '../../../../utils/toastManager';
 import { to12HourText } from '../../../../utils/bookingDisplay';
 import { hourlyPayText } from '../../../../utils/workerPayment';
+import CancelBookingModal from '../../components/CancelBookingModal';
+import { canCancelAdminBooking, hasAdminPermission } from '../../utils/adminHelpers';
 
 // What a farmer's open request is waiting on
 const OPEN_REQUEST_STATUS = {
@@ -85,6 +88,34 @@ const WorkerBookings = () => {
   );
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null); // { kind: 'request' | 'booking', item }
+  const [cancelling, setCancelling] = useState(false);
+  const canCancelPerm = hasAdminPermission('bookings.cancel');
+
+  const handleConfirmCancel = async (reason) => {
+    if (!cancelTarget?.item?._id) return;
+    try {
+      setCancelling(true);
+      const res = cancelTarget.kind === 'request'
+        ? await workerService.cancelWorkerRequest(cancelTarget.item._id, reason)
+        : await adminBookingService.cancelBooking(cancelTarget.item._id, reason);
+
+      if (res.success) {
+        toastManager.success(res.message || 'Cancelled successfully');
+        setCancelTarget(null);
+        setSelectedBooking(null);
+        workerBookingsCache.data = {};
+        workerBookingsCache.lastStats = null;
+        fetchBookings(pagination.page || 1);
+      } else {
+        toastManager.error(res.message || 'Cancellation failed');
+      }
+    } catch (error) {
+      toastManager.error(error?.response?.data?.message || error?.message || 'Cancellation failed');
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   // Debounce search
   useEffect(() => {
@@ -431,6 +462,19 @@ const WorkerBookings = () => {
                       </div>
                     ))}
                   </div>
+
+                  {filterStatus === 'open_requests' && canCancelPerm && canCancelAdminBooking(r, { isWorker: true }) && (
+                    <div className="pt-3 border-t border-slate-100 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget({ kind: 'request', item: r })}
+                        className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <FiXCircle className="w-3.5 h-3.5" />
+                        Cancel Request
+                      </button>
+                    </div>
+                  )}
                 </motion.div>
               );
             })}
@@ -928,33 +972,55 @@ const WorkerBookings = () => {
               </div>
 
               {/* Modal Footer */}
-              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap">
                 <button
                   onClick={() => setSelectedBooking(null)}
                   className="px-5 py-2.5 rounded-xl font-bold text-xs text-slate-600 hover:bg-slate-200 transition-colors"
                 >
                   Close
                 </button>
-                <button
-                  onClick={() => {
-                    const id = selectedBooking._id;
-                    const url = `/admin/bookings/${id}`;
-                    const win = window.open(url, '_blank');
-                    if (!win) {
-                      setSelectedBooking(null);
-                      navigate(url);
-                    }
-                  }}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md shadow-blue-500/20 transition-colors flex items-center gap-1.5 cursor-pointer"
-                  title="Opens full booking details in a new tab"
-                >
-                  Open Full Admin Page <FiExternalLink />
-                </button>
+                <div className="flex items-center gap-2">
+                  {canCancelPerm && canCancelAdminBooking(selectedBooking, { isWorker: true }) && (
+                    <button
+                      type="button"
+                      onClick={() => setCancelTarget({ kind: 'booking', item: selectedBooking })}
+                      className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FiXCircle /> Cancel Booking
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      const id = selectedBooking._id;
+                      const url = `/admin/bookings/${id}`;
+                      const win = window.open(url, '_blank');
+                      if (!win) {
+                        setSelectedBooking(null);
+                        navigate(url);
+                      }
+                    }}
+                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md shadow-blue-500/20 transition-colors flex items-center gap-1.5 cursor-pointer"
+                    title="Opens full booking details in a new tab"
+                  >
+                    Open Full Admin Page <FiExternalLink />
+                  </button>
+                </div>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      <CancelBookingModal
+        isOpen={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={handleConfirmCancel}
+        loading={cancelling}
+        title={cancelTarget?.kind === 'request' ? 'Cancel Worker Request' : 'Cancel Worker Booking'}
+        reference={cancelTarget?.item?.bookingNumber || cancelTarget?.item?._id?.slice(-8)}
+        farmerName={cancelTarget?.item?.farmerId?.name || cancelTarget?.item?.userId?.name || ''}
+        subtitle={cancelTarget?.item?.workTitle || cancelTarget?.item?.workCategory || ''}
+      />
     </div>
   );
 };

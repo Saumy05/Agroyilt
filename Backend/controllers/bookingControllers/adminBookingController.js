@@ -245,6 +245,13 @@ const cancelBooking = async (req, res) => {
       });
     }
 
+    if (booking.status === BOOKING_STATUS.REJECTED) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot cancel rejected booking'
+      });
+    }
+
     const reason = cancellationReason || 'Cancelled by admin';
     const User = require('../../models/User');
     const { announceCancellation } = require('../workerControllers/farmerWorkerRequestController');
@@ -259,7 +266,7 @@ const cancelBooking = async (req, res) => {
 
     if (parentRequest) {
       const result = await require('../../services/workerBookingCancelService').cancelWorkerBooking({
-        requestId: parentRequest._id, actor: 'admin', actorId: req.user?.id || null, reason
+        requestId: parentRequest._id, actor: 'admin', actorId: req.user?.id || req.user?._id || null, reason
       });
       if (!result.ok) return res.status(result.code).json({ success: false, message: result.reason });
       refundAmount = result.refundAmount || 0;
@@ -272,7 +279,7 @@ const cancelBooking = async (req, res) => {
       // and refunds the farmer's whole advance (the farmer did nothing wrong, so no cancellation fee)
       const settlementSvc = require('../../services/bookingSettlementService');
       const result = await settlementSvc.cancelBookingWithRefund(booking._id, {
-        allowedStatuses: Object.values(BOOKING_STATUS).filter(st => ![BOOKING_STATUS.CANCELLED, BOOKING_STATUS.COMPLETED].includes(st)),
+        allowedStatuses: Object.values(BOOKING_STATUS).filter(st => ![BOOKING_STATUS.CANCELLED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.REJECTED].includes(st)),
         by: 'admin',
         reason
       });

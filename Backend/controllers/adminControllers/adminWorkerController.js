@@ -1275,6 +1275,77 @@ const getOpenWorkerRequests = async (req, res) => {
 };
 
 /**
+ * Cancel an unconfirmed / open farmer WorkerBookingRequest (or confirmed request via its request ID)
+ */
+const cancelWorkerRequest = async (req, res) => {
+  try {
+    const mongoose = require('mongoose');
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid worker request ID' });
+    }
+
+    const request = await WorkerBookingRequest.findById(id);
+    if (!request) {
+      return res.status(404).json({ success: false, message: 'Worker request not found' });
+    }
+
+    const locObj = request.location?.toObject ? request.location.toObject() : (request.location || {});
+    if (!verifyResourceScope(req.user, { ...locObj, address: locObj }, 'booking')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. This request is outside your assigned geographic scope.'
+      });
+    }
+
+    const rawReason = req.body?.cancellationReason || req.body?.reason || '';
+    const reason = String(rawReason).trim() || 'Cancelled by admin';
+
+    const result = await require('../../services/workerBookingCancelService').cancelWorkerBooking({
+      requestId: request._id,
+      actor: 'admin',
+      actorId: req.user?.id || req.user?._id || null,
+      reason
+    });
+    if (!result.ok) {
+      return res.status(result.code || 400).json({ success: false, message: result.reason });
+    }
+
+    const refundAmount = result.refundAmount || 0;
+    const { announceCancellation } = require('../workerControllers/farmerWorkerRequestController');
+    await announceCancellation({
+      request: result.request,
+      workerIds: result.workerIds,
+      refundAmount,
+      wasConfirmed: result.wasConfirmed,
+      by: 'admin'
+    });
+
+    await auditAdminAction(
+      req,
+      'CANCEL_WORKER_REQUEST',
+      'WORKER_MANAGEMENT',
+      `Cancelled worker request ${request.bookingNumber || request._id} (${reason})`,
+      request._id,
+      'WorkerBookingRequest',
+      request.workTitle || request.workCategory || null,
+      { reason, refundAmount, wasConfirmed: result.wasConfirmed }
+    );
+
+    res.status(200).json({
+      success: true,
+      message: refundAmount > 0
+        ? `Worker request cancelled. ₹${refundAmount} refunded to the farmer's wallet.`
+        : 'Worker request cancelled successfully',
+      data: result.request
+    });
+  } catch (error) {
+    console.error('Admin cancel worker request error:', error);
+    res.status(500).json({ success: false, message: 'Failed to cancel worker request' });
+  }
+};
+
+/**
  * Add worker directly by Admin
  */
 const addWorker = async (req, res) => {
@@ -1397,6 +1468,7 @@ module.exports = {
   getAllWorkers,
   getWorkerDetails,
   getOpenWorkerRequests,
+  cancelWorkerRequest,
   approveWorker,
   rejectWorker,
   suspendWorker,

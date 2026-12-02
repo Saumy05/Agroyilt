@@ -5,19 +5,24 @@ import { motion } from 'framer-motion';
 import { 
     FiArrowLeft, FiClock, FiCheckCircle, FiTruck, 
     FiPackage, FiUser, FiHome, FiCreditCard, 
-    FiAlertCircle, FiCamera 
+    FiAlertCircle, FiCamera, FiXCircle 
 } from 'react-icons/fi';
 import { adminBookingService } from '../../../../services/adminBookingService';
 import { toastManager } from '../../../../utils/toastManager';
 import { formatFullAddress } from '../../../../utils/formatAddress';
 import { formatDateTimeDDMMYYYY } from '../../../../utils/formatDate';
 import { hourlyPayText } from '../../../../utils/workerPayment';
+import CancelBookingModal from '../../components/CancelBookingModal';
+import { canCancelAdminBooking, hasAdminPermission } from '../../utils/adminHelpers';
 
 const BookingDetailsPage = () => {
     const { id } = useParams();
     const navigate = useNavigate();
     const [booking, setBooking] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [showCancelModal, setShowCancelModal] = useState(false);
+    const [cancelling, setCancelling] = useState(false);
+    const canCancelPerm = hasAdminPermission('bookings.cancel');
 
     const fetchBookingDetails = async () => {
         try {
@@ -37,6 +42,25 @@ const BookingDetailsPage = () => {
     useEffect(() => {
         fetchBookingDetails();
     }, [id]);
+
+    const handleConfirmCancel = async (reason) => {
+        if (!booking?._id) return;
+        try {
+            setCancelling(true);
+            const res = await adminBookingService.cancelBooking(booking._id, reason);
+            if (res.success) {
+                toastManager.success(res.message || 'Booking cancelled successfully');
+                setShowCancelModal(false);
+                fetchBookingDetails();
+            } else {
+                toastManager.error(res.message || 'Failed to cancel booking');
+            }
+        } catch (error) {
+            toastManager.error(error?.response?.data?.message || error?.message || 'Failed to cancel booking');
+        } finally {
+            setCancelling(false);
+        }
+    };
 
     const getStatusColor = (status) => {
         const s = status?.toLowerCase();
@@ -99,10 +123,20 @@ const BookingDetailsPage = () => {
                         </p>
                     </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2.5 flex-wrap">
                     <span className={`px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider ${getStatusColor(booking.status)}`}>
                         {booking.status?.replace('_', ' ')}
                     </span>
+                    {canCancelPerm && canCancelAdminBooking(booking) && (
+                        <button
+                            type="button"
+                            onClick={() => setShowCancelModal(true)}
+                            className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                        >
+                            <FiXCircle className="w-3.5 h-3.5" />
+                            Cancel Booking
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -390,6 +424,16 @@ const BookingDetailsPage = () => {
                     })()}
                 </div>
             </div>
+
+            <CancelBookingModal
+                isOpen={showCancelModal}
+                onClose={() => setShowCancelModal(false)}
+                onConfirm={handleConfirmCancel}
+                loading={cancelling}
+                reference={booking.bookingNumber || booking._id?.slice(-8)}
+                farmerName={booking.userId?.name || ''}
+                subtitle={booking.status ? `Status: ${booking.status.replace(/_/g, ' ')}` : ''}
+            />
         </motion.div>
     );
 };

@@ -7,6 +7,8 @@ import {
 } from 'react-icons/fi';
 import { toastManager } from '../../../../utils/toastManager';
 import { adminBookingService } from '../../../../services/adminBookingService';
+import CancelBookingModal from '../../components/CancelBookingModal';
+import { canCancelAdminBooking, hasAdminPermission } from '../../utils/adminHelpers';
 
 const BookingStatsCard = ({ title, subtitle, count, icon: Icon, colorClass, bgClass, active, onClick }) => (
   <button
@@ -97,9 +99,31 @@ const Bookings = () => {
   const [groups, setGroups] = useState({});
   const totalAll = Object.values(counts).reduce((sum, n) => sum + (n || 0), 0);
 
-  // Row action menu
+  // Row action menu & cancel modal
   const navigate = useNavigate();
   const [menu, setMenu] = useState(null); // { booking, top, right }
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+  const canCancelPerm = hasAdminPermission('bookings.cancel');
+
+  const handleConfirmCancel = async (reason) => {
+    if (!cancelTarget) return;
+    try {
+      setCancelling(true);
+      const res = await adminBookingService.cancelBooking(cancelTarget._id, reason);
+      if (res.success) {
+        toastManager.success(res.message || 'Booking cancelled successfully');
+        setCancelTarget(null);
+        fetchData();
+      } else {
+        toastManager.error(res.message || 'Failed to cancel booking');
+      }
+    } catch (error) {
+      toastManager.error(error?.response?.data?.message || error?.message || 'Failed to cancel booking');
+    } finally {
+      setCancelling(false);
+    }
+  };
   useEffect(() => {
     if (!menu) return undefined;
     const close = () => setMenu(null);
@@ -431,9 +455,32 @@ const Bookings = () => {
             >
               <FiCopy className="w-4 h-4 text-gray-500" /> Copy booking ID
             </button>
+            {canCancelPerm && canCancelAdminBooking(menu.booking) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = menu.booking;
+                  setMenu(null);
+                  setCancelTarget(target);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 border-t border-gray-100"
+              >
+                <FiXCircle className="w-4 h-4" /> Cancel booking
+              </button>
+            )}
           </div>
         </>
       )}
+
+      <CancelBookingModal
+        isOpen={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={handleConfirmCancel}
+        loading={cancelling}
+        reference={cancelTarget?.bookingNumber || cancelTarget?._id?.slice(-8)}
+        farmerName={cancelTarget?.userId?.name || ''}
+        subtitle={cancelTarget?.status ? `Status: ${cancelTarget.status.replace(/_/g, ' ')}` : ''}
+      />
     </motion.div>
   );
 };
