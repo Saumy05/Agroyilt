@@ -6,11 +6,11 @@ import { confirmAction } from '../../../../../utils/confirmAction';
 import { workLength, rupees } from '../../../../../utils/workerPayment';
 
 /**
- * HOURLY, after a worker taps Stop Work and before the End OTP: the farmer may pay that worker for the full booked time instead
- * of the time worked. Optional; it only ever raises the pay, and the app commission is taken as normal.
+ * HOURLY and DAILY (today), after a worker taps Stop Work and before the End OTP: the farmer may pay that worker for the full
+ * booked time instead of the time worked. Optional; it only ever raises the pay, and the app commission is taken as normal.
  * The amounts come from the server (fullTimeOption), so they are the same numbers the bill, the cash and the refund use.
  */
-const PayFullTimeCard = ({ requestId, workers = [], onChanged }) => {
+const PayFullTimeCard = ({ requestId, workers = [], isDaily = false, onChanged }) => {
   const [busy, setBusy] = useState(null);
   const rows = workers.filter(w => w.payFullTime && (w.payFullTime.available || w.payFullTime.chosen));
   if (!requestId || rows.length === 0) return null;
@@ -50,7 +50,7 @@ const PayFullTimeCard = ({ requestId, workers = [], onChanged }) => {
       <div className="flex items-start gap-2.5">
         <FiHeart className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
         <div>
-          <p className="text-sm font-black text-slate-900">Stopped before the booked time</p>
+          <p className="text-sm font-black text-slate-900">{isDaily ? 'Stopped before a full day' : 'Stopped before the booked time'}</p>
           <p className="text-[11px] text-slate-600 mt-0.5">
             You pay only for the time worked. If you are happy with the work, you can choose to pay the full booked time.
           </p>

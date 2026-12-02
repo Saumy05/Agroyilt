@@ -349,7 +349,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
           </button>
           <div className="min-w-0 flex-1">
             <h1 className="text-base font-black text-slate-900 truncate">{request.workTitle}</h1>
-            <p className="text-[11px] text-slate-500">#{request.bookingNumber || requestRef(id)} · {request.paymentMethod === 'cash' ? 'Cash on service' : 'Paid online'}</p>
+            <p className="text-[11px] text-slate-500"><span translate="no">#{request.bookingNumber || requestRef(id)}</span> · {request.paymentMethod === 'cash' ? 'Cash on service' : 'Paid online'}</p>
           </div>
           <span className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${allDone ? 'bg-violet-100 text-violet-800' : anyStarted ? 'bg-blue-100 text-blue-800' : 'bg-emerald-100 text-emerald-800'}`}>
             {statusLabel}

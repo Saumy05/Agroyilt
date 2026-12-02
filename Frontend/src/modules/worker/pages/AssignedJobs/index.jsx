@@ -282,31 +282,21 @@ const AssignedJobs = () => {
 
               // Time formatting
               let startTimeStr = to12HourText(job.scheduledTime) || '';
-              let startDate = null;
-              if (job.startedAt) startDate = new Date(job.startedAt);
-              else if (job.inProgressAt) startDate = new Date(job.inProgressAt);
-              else if (job.createdAt) startDate = new Date(job.createdAt);
-
-              if (!startTimeStr && startDate) {
+              // Only real work timestamps: the booking's creation time is never treated as the start of work
+              const startDate = job.workStartedAt ? new Date(job.workStartedAt) : null;
+              if (startDate && (isCompleted || !startTimeStr)) {
                 startTimeStr = startDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: true });
               }
 
-              let endDate = null;
               let endTimeStr = '';
-              if (isCompleted) {
-                if (job.completedAt) endDate = new Date(job.completedAt);
-                else if (job.workDoneAt) endDate = new Date(job.workDoneAt);
-                else if (job.updatedAt) endDate = new Date(job.updatedAt);
-
-                if (endDate) {
-                  endTimeStr = endDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: true });
-                }
+              const endRaw = job.workSubmittedAt || job.completedAt;
+              if (isCompleted && endRaw) {
+                endTimeStr = new Date(endRaw).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: true });
               }
 
               let durationStr = null;
-              if (isCompleted && endDate && startDate && endDate >= startDate) {
-                const diffMs = endDate.getTime() - startDate.getTime();
-                const totalSecs = Math.floor(diffMs / 1000);
+              if (isCompleted && job.workedMs) {
+                const totalSecs = Math.floor(job.workedMs / 1000);
                 const hours = Math.floor(totalSecs / 3600);
                 const mins = Math.floor((totalSecs % 3600) / 60);
                 const secs = totalSecs % 60;
@@ -346,7 +336,7 @@ const AssignedJobs = () => {
                       </div>
                       {job.offlineMember && (
                         <p className="mt-1.5 inline-block text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100">
-                          For {job.offlineMember.name} · you run this job
+                          {`You run this job for ${job.offlineMember.name}`}
                         </p>
                       )}
                       
@@ -357,7 +347,7 @@ const AssignedJobs = () => {
                           {badge.label}
                         </span>
                         {job.bookingNumber && (
-                          <span className="text-[11px] font-medium text-slate-400">
+                          <span translate="no" className="text-[11px] font-medium text-slate-400">
                             #{job.bookingNumber}
                           </span>
                         )}

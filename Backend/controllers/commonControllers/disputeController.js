@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -394,7 +394,7 @@ const getAdminDisputeById = async (req, res) => {
       const original = team
         ? require('../../utils/workerBookingMath').toINR(teamSvc.contractPaise(team))
         : isDaily
-        ? (a.endOtpDispute?.originalGross ?? a.agreedRate)
+        ? (a.endOtpDispute?.originalGross ?? require('../../utils/dailyPay').dayGrossPaise(a, Number(a.currentDayIndex) || 1) / 100)
         : (a.endOtpDispute?.originalGross ?? a.grossAmount);
       const dayIdx = isDaily ? (Number(a.currentDayIndex) || 1) : null;
       const priorDays = isDaily ? Math.min(Number(a.workedDays) || 0, Math.max(0, dayIdx - 1)) : 0;

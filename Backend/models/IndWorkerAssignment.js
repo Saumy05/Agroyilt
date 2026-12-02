@@ -460,7 +460,15 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
       completionOtpAttempts:   { type: Number, default: 0 },
       completionOtpExpiresAt:  { type: Date,   default: null },
 
-      completedAt: { type: Date, default: null }
+      completedAt: { type: Date, default: null },
+
+      // DAILY pay by time (set at Stop Work). grossAmount null = not priced: the day counts at the full day rate.
+      workSubmittedAt: { type: Date,    default: null },
+      workedMinutes:   { type: Number,  default: null },
+      bookedMinutes:   { type: Number,  default: null },
+      grossAmount:     { type: Number,  default: null },
+      payFullTime:     { type: Boolean, default: false },
+      payFullTimeAt:   { type: Date,    default: null }
     }],
 
     // DAILY lifecycle counters

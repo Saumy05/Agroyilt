@@ -25,8 +25,8 @@ test('online: the extra is the unpaid time only (the platform fee was prepaid an
   assert.equal(o.extraAmount, 150);
 });
 
-test('not offered for daily or theka, or before the time is priced', () => {
-  assert.equal(fullTimeOption(job({ bookingType: 'DAILY' }), parent()), null);
+test('not offered for theka, or before the time is priced', () => {
+  assert.equal(fullTimeOption(job({ bookingType: 'DAILY' }), parent()), null); // today not priced yet
   assert.equal(fullTimeOption(job({ bookingType: 'THEKA' }), parent()), null);
   assert.equal(fullTimeOption(job({ workedMinutes: null }), parent()), null);
 });

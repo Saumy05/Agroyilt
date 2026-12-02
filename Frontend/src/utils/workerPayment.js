@@ -55,7 +55,11 @@ export const paymentLineLabel = (line) =>
  * (server: workerSettlementService.repriceHourlyByTime). DAILY and THEKA have a fixed price, so their timer is information only.
  */
 export const workTimePayNote = ({ bookingType, rateUnit } = {}, role = 'farmer') => {
-  if (bookingType === 'DAILY' || rateUnit === 'daily') return 'For information only — the daily rate is fixed';
+  if (bookingType === 'DAILY' || rateUnit === 'daily') {
+    return role === 'worker'
+      ? 'Each day is paid for the time worked (breaks not counted), up to a full day'
+      : 'You pay each day for the time worked (breaks not counted), up to a full day';
+  }
   if (bookingType === 'THEKA') return 'For information only — the task price is fixed';
   return role === 'worker'
     ? 'Paid for the time worked (breaks not counted), up to the booked time'

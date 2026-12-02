@@ -27,7 +27,17 @@ const assignmentJobStatus = (a) => {
 };
 
 /** Lifecycle fields copied onto a worker job payload so the UI can render the stepper. */
+// Time actually worked, breaks left out (DAILY: all days added up). Null when work never started and stopped.
+const workedMsOf = (a) => {
+  const span = (start, end, breakMin) => (start && end ? Math.max(0, new Date(end) - new Date(start) - (Number(breakMin) || 0) * 60000) : 0);
+  const total = a.bookingType === 'DAILY'
+    ? (a.dailyLogs || []).reduce((sum, l) => sum + span(l.workStartedAt, l.workSubmittedAt || l.completedAt, l.breakDurationMinutes), 0)
+    : span(a.workStartedAt, a.workSubmittedAt || a.workCompletedAt, a.breakDurationMinutes);
+  return total || null;
+};
+
 const assignmentLifecycleFields = (a, parent = null) => ({
+  workedMs: workedMsOf(a),
   status: assignmentJobStatus(a),
   assignmentId: a._id,
   assignmentStatus: a.assignmentStatus,

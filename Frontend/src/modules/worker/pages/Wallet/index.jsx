@@ -413,7 +413,7 @@ const Wallet = () => {
                 <div key={booking._id} className="bg-white rounded-xl p-3 shadow-xs border border-orange-100 flex justify-between items-center">
                   <div className="min-w-0">
                     <p className="font-bold text-gray-900 text-xs mb-0.5">{booking.serviceName}</p>
-                    <p className="text-[11px] text-gray-500 font-medium mb-0.5">Booking #{booking.bookingNumber}</p>
+                    <p className="text-[11px] text-gray-500 font-medium mb-0.5">Booking <span translate="no">#{booking.bookingNumber}</span></p>
                     <p className="text-[10px] text-gray-400">
                       Completed: {new Date(booking.completedAt).toLocaleDateString(getAppLocale(), { month: 'short', day: 'numeric' })}
                     </p>

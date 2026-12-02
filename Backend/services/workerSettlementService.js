@@ -18,6 +18,7 @@ const Worker = require('../models/Worker');
 const Wallet = require('../models/Wallet');
 const WalletTransaction = require('../models/WalletTransaction');
 const ledger = require('./ledgerService');
+const dailyPay = require('../utils/dailyPay');
 
 const STALE_PROCESSING_MS = 5 * 60 * 1000;
 const toP = (inr) => Math.round(Number(inr) * 100);
@@ -121,6 +122,48 @@ const repriceHourlyByTime = async (assignmentId) => {
 };
 
 /**
+ * Price TODAY of a DAILY assignment by the time worked, once the worker stops. The assignment totals move by the
+ * difference, so cash collection, refund and settlement all follow. Safe to re-run.
+ */
+const repriceDailyDay = async (assignmentId) => {
+  const a = await IndWorkerAssignment.findById(assignmentId);
+  if (!a || a.bookingType !== 'DAILY' || a.settlementStatus !== 'PENDING' || a.completionStatus !== 'PENDING' || a.workStatus !== 'SUBMITTED') return { repriced: false };
+  if (a.endOtpDispute && a.endOtpDispute.workerPercent != null) return { repriced: false };
+  const dayNumber = Number(a.currentDayIndex) || 1;
+  const log = dailyPay.dayLog(a, dayNumber);
+  const startedAt = log?.workStartedAt || a.workStartedAt;
+  if (!log || !startedAt || !(Number(a.agreedRate) > 0)) return { repriced: false };
+
+  const day = dailyPay.priceDay({
+    rate: a.agreedRate, startedAt, stoppedAt: a.workSubmittedAt || new Date(),
+    breakMinutes: log.breakDurationMinutes || a.breakDurationMinutes,
+    fullMinutes: (Number(a.workDurationHours) || 8) * 60, payFullTime: log.payFullTime
+  });
+  const oldP = dailyPay.dayGrossPaise(a, dayNumber);
+  const rate = a.commissionRate ?? 10;
+  const commissionOf = (p) => Math.floor((p * rate) / 100);
+  const deltaP = day.grossPaise - oldP;
+  const commissionDeltaP = commissionOf(day.grossPaise) - commissionOf(oldP);
+  const grossP = Math.max(0, toP(a.grossAmount) + deltaP);
+  const commissionP = Math.max(0, toP(a.commissionAmount) + commissionDeltaP);
+
+  const updated = await IndWorkerAssignment.findOneAndUpdate(
+    // the old totals in the filter: of two concurrent pricings only one applies its difference
+    { _id: a._id, settlementStatus: 'PENDING', completionStatus: 'PENDING', grossAmount: a.grossAmount, 'dailyLogs.dayNumber': dayNumber },
+    {
+      $set: {
+        grossAmount: toINR(grossP), commissionAmount: toINR(commissionP), netEarning: toINR(grossP - commissionP),
+        'dailyLogs.$.workSubmittedAt': a.workSubmittedAt, 'dailyLogs.$.workedMinutes': day.workedMinutes,
+        'dailyLogs.$.bookedMinutes': day.bookedMinutes, 'dailyLogs.$.grossAmount': toINR(day.grossPaise)
+      },
+      $push: { auditLog: audit('day_priced_by_time', 'system', null, { dayNumber, workedMinutes: day.workedMinutes, bookedMinutes: day.bookedMinutes, gross: toINR(day.grossPaise) }) }
+    },
+    { new: true }
+  );
+  return { repriced: !!updated, workedMinutes: day.workedMinutes, bookedMinutes: day.bookedMinutes, assignment: updated || a };
+};
+
+/**
  * The farmer's "pay the full booked time" choice for one HOURLY assignment, for the screens and the endpoint.
  * extraAmount = what choosing it adds for the farmer, in the same paise maths as repriceHourlyByTime and the cash builder:
  *   cash   -> the extra pay + its platform fee (the farmer hands over more cash)
@@ -129,22 +172,27 @@ const repriceHourlyByTime = async (assignmentId) => {
  */
 const fullTimeOption = (a, parent) => {
   const type = a.bookingType || parent?.bookingType;
-  if (type === 'DAILY' || type === 'THEKA') return null;
-  if (a.workedMinutes == null || a.bookedBaseMinutes == null) return null;
+  if (type === 'THEKA') return null;
+  const isDaily = type === 'DAILY';
+  // DAILY: the choice is about TODAY (the day's log), HOURLY: about the whole job
+  const day = isDaily ? dailyPay.dayLog(a, Number(a.currentDayIndex) || 1) : null;
+  const workedMinutes = isDaily ? day?.workedMinutes : a.workedMinutes;
+  const fullMinutes = isDaily ? day?.bookedMinutes : a.bookedBaseMinutes;
+  if (workedMinutes == null || fullMinutes == null) return null;
   const rateP = toP(a.agreedRate);
   const feeRate = Number(parent?.financialSnapshot?.platformChargeRate) || 0;
   const isCash = isCashAssignment(a, parent);
-  const grossFor = (m) => Math.round(rateP * (m / 60));
+  const grossFor = (m) => Math.round(rateP * (m / (isDaily ? fullMinutes : 60)));
   const withFee = (g) => g + (isCash ? Math.round((g * feeRate) / 100) : 0);
-  const extraP = Math.max(0, withFee(grossFor(a.bookedBaseMinutes)) - withFee(grossFor(a.workedMinutes)));
-  const chosen = Boolean(a.payFullTime);
+  const extraP = Math.max(0, withFee(grossFor(fullMinutes)) - withFee(grossFor(workedMinutes)));
+  const chosen = Boolean(isDaily ? day.payFullTime : a.payFullTime);
   const open = a.workStatus === 'SUBMITTED' && a.completionStatus === 'PENDING' && a.settlementStatus === 'PENDING'
     && !(a.endOtpDispute && (a.endOtpDispute.isActive || a.endOtpDispute.workerPercent != null));
   return {
     chosen,
-    available: open && !chosen && a.workedMinutes < a.bookedBaseMinutes && extraP > 0,
-    workedMinutes: a.workedMinutes,
-    bookedMinutes: a.bookedBaseMinutes,
+    available: open && !chosen && workedMinutes < fullMinutes && extraP > 0,
+    workedMinutes,
+    bookedMinutes: fullMinutes,
     extraAmount: toINR(extraP),
     isCash
   };
@@ -523,7 +571,7 @@ const assignmentPaidVsEarned = async (a, parent) => {
     // once settled, what the worker was paid is authoritative (settlement may price days the counter missed)
     const earnedPaise = a.settlementStatus === 'SETTLED'
       ? toP(a.grossAmount)
-      : toP(a.agreedRate) * Math.min(Number(a.workedDays) || 0, bookedDays);
+      : dailyPay.dailyEarnedPaise(a, Math.min(Number(a.workedDays) || 0, bookedDays));
     return { paidPaise: baseShareP + ext.grossPaise, earnedPaise, extPaise: ext.grossPaise };
   }
   // HOURLY / THEKA: what the worker is paid is grossAmount (time worked + applied extensions)
@@ -700,6 +748,6 @@ const finishParent = async (parentId) => {
 };
 
 module.exports = {
-  addRefunded, repriceHourlyByTime, fullTimeOption, hourlyPayForAdmin, settleAssignment, settleCashDay, isCashAssignment, syncParentProgress, finishParent, processBookingRefund, refundUnusedDays, refundWorkerReserveShare,
+  addRefunded, repriceHourlyByTime, repriceDailyDay, fullTimeOption, hourlyPayForAdmin, settleAssignment, settleCashDay, isCashAssignment, syncParentProgress, finishParent, processBookingRefund, refundUnusedDays, refundWorkerReserveShare,
   reconcile, creditFarmerOnce, isPaidOnline, deductCashCommissionOnce, audit, hasStarted, STALE_PROCESSING_MS
 };

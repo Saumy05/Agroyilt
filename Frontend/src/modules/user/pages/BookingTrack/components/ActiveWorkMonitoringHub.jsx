@@ -327,8 +327,8 @@ const ActiveWorkMonitoringHub = ({
       {/* ── Each worker's own time (bookings with more than one worker) ── */}
       <WorkerTimesList workers={workers} isDaily={isDaily} />
 
-      {/* ── HOURLY, stopped early: optionally pay the full booked time ── */}
-      <PayFullTimeCard requestId={trackingData?.requestId} workers={workers} onChanged={onChanged} />
+      {/* ── HOURLY / DAILY, stopped early: optionally pay the full booked time ── */}
+      <PayFullTimeCard requestId={trackingData?.requestId} workers={workers} isDaily={isDaily} onChanged={onChanged} />
 
       {/* ── Next Step: End OTP Card ── */}
       {workerWithEndOtp?.completionOtp ? (

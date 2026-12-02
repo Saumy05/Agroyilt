@@ -613,6 +613,11 @@ exports.submitProof = async (req, res) => {
       try { await settlement.repriceHourlyByTime(assignment._id); } catch (e) { console.error('[submitProof] time pricing failed:', e); }
       assignment = await IndWorkerAssignment.findById(assignment._id);
     }
+    // DAILY pay follows today's worked time the same way
+    if (assignment.bookingType === 'DAILY') {
+      try { await settlement.repriceDailyDay(assignment._id); } catch (e) { console.error('[submitProof] day pricing failed:', e); }
+      assignment = await IndWorkerAssignment.findById(assignment._id);
+    }
 
     emitSafe(`booking_req:${assignment.parentRequestId}`, 'assignment_work_submitted', {
       requestId: assignment.parentRequestId, assignmentId: assignment._id, workerId: assignment.workerId,
@@ -729,6 +734,9 @@ exports.verifyCompletionOtp = async (req, res) => {
         verifiedSet.workSubmittedAt = assignment.workSubmittedAt || now; // keep the real Stop time (pay is priced from it)
       }
     }
+
+    // today must be priced before it is counted (no-op if Stop Work already did it)
+    if (isDaily && log.grossAmount == null) await settlement.repriceDailyDay(assignmentId);
 
     const result = await verifyOtp({
       assignmentId, workerId, kind: 'completion', dayNumber: isDaily ? dayIdx : null, otp,
@@ -1308,7 +1316,7 @@ exports.resumeBreak = async (req, res) => {
 
 /**
  * POST /users/farmer-worker-request/:id/assignment/:assignmentId/pay-full-time
- * HOURLY, after Stop Work and before the End OTP: the farmer chooses to pay the worker for the full booked time instead of the
+ * HOURLY / DAILY (today), after Stop Work and before the End OTP: the farmer chooses to pay the worker for the full booked time instead of the
  * time worked. Only ever raises the pay; the commission is taken as normal. The worker's pay, the cash to collect and the online
  * refund all follow (they read the priced grossAmount). Idempotent.
  */
@@ -1320,9 +1328,11 @@ exports.setPayFullTime = async (req, res) => {
     if (!a || (id && String(a.parentRequestId) !== String(id))) return res.status(404).json({ success: false, message: 'Assignment not found.' });
     if (!isFarmerSideOf(req, a)) return res.status(403).json({ success: false, message: 'Only the farmer of this booking can do this.' });
     const parent = await WorkerBookingRequest.findById(a.parentRequestId).select('bookingType paymentMethod financialSnapshot');
+    const isDaily = a.bookingType === 'DAILY';
+    const dayNumber = Number(a.currentDayIndex) || 1;
 
     const opt = settlement.fullTimeOption(a, parent);
-    if (!opt) return res.status(400).json({ success: false, message: 'Paying the full time is only for hourly bookings, after the worker stops work.' });
+    if (!opt) return res.status(400).json({ success: false, message: 'Paying the full time is only for hourly and daily bookings, after the worker stops work.' });
     if (opt.chosen) return res.json({ success: true, message: 'You already chose to pay the full time.', data: opt });
     if (!opt.available) {
       return res.status(409).json({ success: false, message: 'This can no longer be changed (the worker worked the full time, or the job is already finished or in a dispute).', data: opt });
@@ -1332,20 +1342,26 @@ exports.setPayFullTime = async (req, res) => {
       return res.status(409).json({ success: false, message: `A UPI QR for ₹${a.qrPayment.amount} is already open. Pay that, or wait until it expires, then try again.` });
     }
 
+    const flag = isDaily
+      ? { filter: { dailyLogs: { $elemMatch: { dayNumber, payFullTime: { $ne: true } } } }, field: 'dailyLogs.$.payFullTime', atField: 'dailyLogs.$.payFullTimeAt' }
+      : { filter: { payFullTime: { $ne: true } }, field: 'payFullTime', atField: 'payFullTimeAt' };
     const claimed = await IndWorkerAssignment.findOneAndUpdate(
-      { _id: a._id, payFullTime: { $ne: true }, workStatus: 'SUBMITTED', completionStatus: 'PENDING', settlementStatus: 'PENDING' },
+      { _id: a._id, ...flag.filter, workStatus: 'SUBMITTED', completionStatus: 'PENDING', settlementStatus: 'PENDING' },
       {
-        $set: { payFullTime: true, payFullTimeAt: new Date() },
+        $set: { [flag.field]: true, [flag.atField]: new Date() },
         $push: { auditLog: audit('pay_full_time', 'farmer', req.user._id, { workedMinutes: opt.workedMinutes, bookedMinutes: opt.bookedMinutes, extraAmount: opt.extraAmount }) }
       },
       { new: true }
     );
     if (!claimed) return res.status(409).json({ success: false, message: 'This job changed just now. Please refresh.' });
 
-    const r = await settlement.repriceHourlyByTime(a._id);
+    const r = isDaily ? await settlement.repriceDailyDay(a._id) : await settlement.repriceHourlyByTime(a._id);
     if (!r.repriced) {
       // could not price it: undo the choice so nothing shows a pay the server does not hold
-      await IndWorkerAssignment.updateOne({ _id: a._id, settlementStatus: 'PENDING' }, { $set: { payFullTime: false, payFullTimeAt: null } });
+      await IndWorkerAssignment.updateOne(
+        { _id: a._id, settlementStatus: 'PENDING', ...(isDaily ? { 'dailyLogs.dayNumber': dayNumber } : {}) },
+        { $set: { [flag.field]: false, [flag.atField]: null } }
+      );
       return res.status(409).json({ success: false, message: 'The pay could not be updated. Please try again.' });
     }
     const fresh = r.assignment;

@@ -7,7 +7,7 @@ const time = (d) => (d ? new Date(d).toLocaleTimeString(getAppLocale(), { hour: 
 
 /**
  * How long the worker actually worked (Start OTP → Stop Work), from booking.workTime.
- * HOURLY is paid for this time (up to the booked time); DAILY and THEKA have a fixed price, so for them it is information only.
+ * HOURLY and DAILY are paid for this time (up to the booked time / a full day); THEKA has a fixed price, so for it this is information only.
  */
 const WorkerWorkTime = ({ workTime }) => {
   if (!workTime) return null;

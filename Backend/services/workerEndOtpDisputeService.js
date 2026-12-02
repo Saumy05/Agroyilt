@@ -16,6 +16,7 @@
  */
 
 const IndWorkerAssignment = require('../models/IndWorkerAssignment');
+const dailyPay = require('../utils/dailyPay');
 const WorkerBookingRequest = require('../models/WorkerBookingRequest');
 const Dispute = require('../models/Dispute');
 const { toP, toINR } = require('../utils/workerBookingMath');
@@ -201,11 +202,11 @@ const resolveWorkerJob = async (dispute, { workerPercent, cashCollected = false,
     const dayIdx = Number(a.currentDayIndex) || 1;
     const bookedDays = Number(a.bookedDays) || 1;
     const priorDays = Math.min(Number(a.workedDays) || 0, Math.max(0, dayIdx - 1));
-    const dayRate = Number(a.agreedRate) || 0;
-    const originalDayGross = a.endOtpDispute?.originalGross ?? dayRate;
+    // today's pay as priced at Stop Work (the full day rate if the work was never stopped)
+    const originalDayGross = a.endOtpDispute?.originalGross ?? toINR(dailyPay.dayGrossPaise(a, dayIdx));
 
     const dayGrossP = Math.round(toP(originalDayGross) * pct / 100);
-    const priorGrossP = toP(dayRate) * priorDays;
+    const priorGrossP = dailyPay.dailyEarnedPaise(a, priorDays);
     const totalGrossP = priorGrossP + dayGrossP;
     const totalCommissionP = Math.floor((totalGrossP * (a.commissionRate ?? 10)) / 100);
     const totalAmounts = {
@@ -223,6 +224,11 @@ const resolveWorkerJob = async (dispute, { workerPercent, cashCollected = false,
       'endOtpDispute.isActive': false, 'endOtpDispute.disputeId': dispute._id, 'endOtpDispute.workerPercent': pct,
       'endOtpDispute.originalGross': originalDayGross, 'endOtpDispute.resolvedAt': now
     };
+    // the decided pay becomes today's priced pay, so cash, refund and settlement all read the same number
+    await IndWorkerAssignment.updateOne(
+      { _id: a._id, completionStatus: 'PENDING', 'dailyLogs.dayNumber': dayIdx },
+      { $set: { 'dailyLogs.$.grossAmount': dayAmounts.grossAmount } }
+    );
     const log = entry('dispute_ruling', 'admin', adminId, { disputeId: dispute._id, dayNumber: dayIdx, workerPercent: pct, originalGross: originalDayGross, dayGross: dayAmounts.grossAmount, ...totalAmounts, cashCollected: !!cashCollected, by: adminName });
 
     // Cash job, cash not yet paid for today: adjust today's bill (concluding remaining days if partial); farmer pays + gives End OTP

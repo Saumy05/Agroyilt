@@ -342,6 +342,8 @@ exports.buildWorkerPaymentSummary = (assignment, booking = null, confirmedExtens
 
 const sumP = (items, pick) => items.reduce((sum, x) => sum + pick(x), 0);
 
+const { dailyEarnedPaise, dayShortfalls } = require('../utils/dailyPay');
+
 /**
  * Booked length of a booking before any extension: its current minutes/days minus the extensions that were applied
  * to it (applyExtension moves the parent's endTime/durationMinutes/numberOfDays forward and logs `extension_applied`).
@@ -425,6 +427,11 @@ exports.buildWorkerCashCollection = (assignment, request, extensions = [], { gro
   }
 
   const grossP = toP(grossOverride ?? assignment.grossAmount ?? 0);
+  // DAILY days priced by time pay less than the day rate. Lay the days out at the full rate first, then take each
+  // day's shortfall off that day. A finished job only counts the days it worked.
+  const finished = grossOverride !== null || assignment.completionStatus === 'OTP_VERIFIED';
+  const shortfalls = isDaily ? dayShortfalls(assignment, finished ? Number(assignment.workedDays) || 0 : Infinity) : {};
+  const fullGrossP = grossP + Object.values(shortfalls).reduce((s, p) => s + p, 0);
   const extDays = sumP(extParts, e => e.days || 0);
   const base = baseSchedule(request, confirmed);
 
@@ -434,7 +441,7 @@ exports.buildWorkerCashCollection = (assignment, request, extensions = [], { gro
   const dayRateP = toP(assignment.agreedRate || 0);
   if (isDaily && dayRateP > 0) {
     const baseDaysBooked = Math.max(1, (Number(assignment.bookedDays) || base.days || 1) - extDays);
-    let left = grossP;
+    let left = fullGrossP;
     baseGrossP = Math.min(left, dayRateP * baseDaysBooked);
     left -= baseGrossP;
     for (const e of extParts) {
@@ -461,6 +468,38 @@ exports.buildWorkerCashCollection = (assignment, request, extensions = [], { gro
     }))
   ];
 
+  // take each priced day's shortfall (and the platform fee on it) off the line that day belongs to
+  const dayCuts = {};
+  if (isDaily) {
+    let dayNo = 0;
+    for (const line of lines) {
+      const n = Math.max(1, Number(line.days) || 1);
+      const feeRate = line.kind === 'extension' ? (extParts.find(e => String(e.extensionId) === String(line.extensionId))?.feeRate ?? baseRate) : baseRate;
+      const full = dailyCashSchedule([line], 0, 0);
+      for (let i = 0; i < n; i++) {
+        dayNo += 1;
+        const cutP = Math.min(shortfalls[dayNo] || 0, toP(full[i].workerAmount));
+        if (!cutP) continue;
+        const feeCutP = Math.min(Math.round((cutP * feeRate) / 100), toP(full[i].platformFee));
+        dayCuts[dayNo] = { cutP, feeCutP };
+      }
+    }
+  }
+  const unpriced = isDaily ? dailyCashSchedule(lines, 0, 0) : [];
+  if (isDaily) {
+    let dayNo = 0;
+    for (const line of lines) {
+      const n = Math.max(1, Number(line.days) || 1);
+      for (let i = 0; i < n; i++) {
+        const cut = dayCuts[++dayNo];
+        if (!cut) continue;
+        line.workerAmount = toINR(toP(line.workerAmount) - cut.cutP);
+        line.platformFee = toINR(toP(line.platformFee) - cut.feeCutP);
+        line.amount = toINR(toP(line.amount) - cut.cutP - cut.feeCutP);
+      }
+    }
+  }
+
   // Travel charge: the farmer pays it to the worker in cash too. It is the worker's own money: no platform fee, no commission.
   const travelP = toP(assignment.travelCharge || 0);
   if (travelP > 0) {
@@ -479,12 +518,22 @@ exports.buildWorkerCashCollection = (assignment, request, extensions = [], { gro
   let schedule = null;
   let today = null;
   if (isDaily) {
-    schedule = dailyCashSchedule(lines, travelP, Number(assignment.commissionRate ?? 10));
+    const commissionRate = Number(assignment.commissionRate ?? 10);
+    if (travelP > 0 && unpriced.length) unpriced[0].travelCharge = toINR(travelP);
+    schedule = unpriced.map((d) => {
+      const cut = dayCuts[d.dayNumber] || { cutP: 0, feeCutP: 0 };
+      const workerP = toP(d.workerAmount) - cut.cutP;
+      const feeDayP = toP(d.platformFee) - cut.feeCutP;
+      return {
+        dayNumber: d.dayNumber, workerAmount: toINR(workerP), platformFee: toINR(feeDayP), travelCharge: d.travelCharge,
+        cashAmount: toINR(workerP + feeDayP + toP(d.travelCharge)), commission: toINR(Math.floor((workerP * commissionRate) / 100))
+      };
+    });
     const done = assignment.cashDays || [];
     const collectedP = sumP(done, d => toP(d.cashAmount));
     const dayIdx = Math.max(1, Number(assignment.currentDayIndex) || 1);
     const totalDays = Math.max(schedule.length, Number(assignment.bookedDays) || 0, 1);
-    const isLastDay = dayIdx >= totalDays || (Boolean(assignment.isDecreased) && dayRateP > 0 && grossP <= dayRateP * dayIdx);
+    const isLastDay = dayIdx >= totalDays || (Boolean(assignment.isDecreased) && dayRateP > 0 && fullGrossP <= dayRateP * dayIdx);
     const planned = schedule[dayIdx - 1];
     // the last day also settles whatever earlier days did not cover, so the days always add up to the full amount
     const todayP = isLastDay || !planned ? Math.max(0, totalP - collectedP) : toP(planned.cashAmount);
@@ -879,7 +928,7 @@ exports.calculateDailyWorkerSettlement = (assignment, commissionRateOverride = n
   const commissionRate  = commissionRateOverride ?? assignment.commissionRate ?? 10;
 
   // Integer paise math
-  const grossPaise      = toP(agreedDailyRate) * workedDays;
+  const grossPaise      = dailyEarnedPaise(assignment, workedDays);
   const commissionPaise = Math.floor((grossPaise * commissionRate) / 100);
   const netPaise        = grossPaise - commissionPaise;
 

@@ -534,7 +534,7 @@ const WalletHistory = () => {
                           </div>
 
                           <div className="flex-1 min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-slate-900 truncate group-hover:text-emerald-700 transition-colors">
+                            <p className="text-xs sm:text-sm font-bold text-slate-900 break-words group-hover:text-emerald-700 transition-colors">
                               {item.description || item.title || 'Transaction'}
                             </p>
                             <div className="flex items-center gap-2 mt-0.5">
@@ -813,7 +813,7 @@ const WalletHistory = () => {
             <div className="space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-400">Description</span>
-                <span className="font-bold text-slate-800 text-right max-w-[200px] truncate">
+                <span className="font-bold text-slate-800 text-right max-w-[200px] break-words">
                   {selectedTx.description || selectedTx.title || 'Wallet Activity'}
                 </span>
               </div>

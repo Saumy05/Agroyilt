@@ -1413,7 +1413,18 @@ const JobDetails = () => {
                           {job.completedAt ? fmtDay(new Date(job.completedAt)) : 'N/A'}
                         </p>
                       </div>
-                      {(fmtBooked(job.workedMinutes) || fmtBooked(job.bookedMinutes)) && (
+                      {job.bookingType === 'DAILY' && (job.dailyLogs || []).some(l => l.grossAmount != null) && (
+                        <div className="bg-white rounded-xl p-3 border border-emerald-100 shadow-sm">
+                          <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Paid For</p>
+                          {job.dailyLogs.filter(l => l.grossAmount != null).map(l => (
+                            <p key={l.dayNumber} className="text-[11px] text-gray-700 mt-0.5">
+                              <span className="font-black">{`Day ${l.dayNumber}: ₹${l.grossAmount}`}</span>
+                              {' '}{l.payFullTime ? '(full day, farmer\'s choice)' : l.workedMinutes ? `(${fmtBooked(l.workedMinutes)} of ${fmtBooked(l.bookedMinutes)})` : ''}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                      {job.bookingType !== 'DAILY' && (fmtBooked(job.workedMinutes) || fmtBooked(job.bookedMinutes)) && (
                         <div className="bg-white rounded-xl p-3 border border-emerald-100 shadow-sm">
                           <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Paid For</p>
                           <p className="font-black text-gray-800 text-sm mt-0.5">{fmtBooked(job.paidMinutes) || fmtBooked(job.workedMinutes) || fmtBooked(job.bookedMinutes)}</p>
@@ -1969,7 +1980,7 @@ const JobDetails = () => {
         <div className="bg-gray-50 rounded-2xl p-5 shadow-inner mb-6 border border-gray-100">
           <div className="flex justify-between text-xs font-bold text-gray-400 uppercase mb-4">
             <span>Booking Number</span>
-            <span className="text-gray-600">{job.bookingNumber}</span>
+            <span translate="no" className="text-gray-600">{job.bookingNumber}</span>
           </div>
 
           {job.status === 'completed' && (
