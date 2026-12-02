@@ -11,6 +11,8 @@ const REASONS = [
   { id: 'FARMER_DISPUTING_WORK', label: 'Farmer disputing the work' },
   { id: 'FARMER_LEFT_FIELD', label: 'Farmer left the field' }
 ];
+// worker jobs only (the vendor report does not accept it)
+const WORKER_ONLY_REASONS = [{ id: 'FARMER_REFUSED_FULL_PAY', label: 'Farmer promised full payment, then refused' }];
 
 /** One photo slot: tap to open the camera, uploads straight away and shows a preview. */
 const PhotoSlot = ({ label, url, uploading, onPick, onClear }) => {
@@ -130,7 +132,7 @@ const EndOtpUnavailableModal = ({ isOpen, bookingId, assignmentId, mode = 'vendo
               </div>
 
               <div className="space-y-2">
-                {REASONS.map((r) => (
+                {(isWorker ? [...REASONS, ...WORKER_ONLY_REASONS] : REASONS).map((r) => (
                   <button key={r.id} type="button" onClick={() => setReason(r.id)}
                     className={`w-full text-left px-3.5 py-3 rounded-xl border-2 transition-all ${reason === r.id ? 'border-red-500 bg-red-50' : 'border-gray-100 hover:border-gray-200'}`}>
                     <span className={`block text-xs font-black ${reason === r.id ? 'text-red-700' : 'text-gray-800'}`}>{r.label}</span>

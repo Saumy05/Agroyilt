@@ -427,6 +427,12 @@ exports.getTrackingSnapshot = async (req, res) => {
         rateUnit: isDailyBooking ? 'daily' : (b.rateUnit || 'hourly'),
         // DAILY fields
         dailyPayMode: b.dailyPayMode || null,
+        workerReport: isFarmer && b.endOtpDispute?.isActive ? {
+          replyDueAt: b.endOtpDispute.farmerReplyDueAt || null,
+          replied: Boolean(b.endOtpDispute.farmerRepliedAt),
+          fullPayRefused: b.endOtpDispute.reason === 'FARMER_REFUSED_FULL_PAY',
+          isCash: Boolean(b.isCashBooking) || b.paymentMethod === 'cash'
+        } : null,
         resume: isIndAssign ? require('../../services/workerResumeService').resumeState(b, parentRequest) : null,
         bookedDays: b.bookedDays || (isDailyBooking ? (parentRequest?.numberOfDays || 1) : null),
         workedDays: b.workedDays || 0,

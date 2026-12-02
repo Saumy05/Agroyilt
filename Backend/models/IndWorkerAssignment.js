@@ -312,7 +312,11 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
       // set when support decides: the share of the agreed pay the worker gets (0–100)
       workerPercent: { type: Number, default: null },
       originalGross: { type: Number, default: null },
-      resolvedAt: { type: Date,    default: null }
+      resolvedAt: { type: Date,    default: null },
+      // the farmer's chance to answer the report before support decides
+      farmerReplyDueAt: { type: Date,    default: null },
+      farmerRepliedAt:  { type: Date,    default: null },
+      farmerPaidCash:   { type: Boolean, default: null }
     },
 
     // -------------------------------------------------------------------------

@@ -397,6 +397,7 @@ const settingsSchema = new mongoose.Schema({
   workerDailyPayByTime:     { type: Boolean, default: true },            // DAILY: pay for the time worked (off = fixed day rate)
   workerDailyFullDayHours:  { type: Number, default: 8, min: 1, max: 14 },
   workerPayFullEnabled:     { type: Boolean, default: true },            // farmer may "pay the full booked time"
+  workerDisputeReplyHours:  { type: Number, default: 48, min: 1, max: 168 }, // farmer's time to answer a worker's report
   // Resume after Stop Work (services/workerResumeService.js)
   workerResumeHourlyEnabled: { type: Boolean, default: true },
   workerResumeDailyEnabled:  { type: Boolean, default: true },

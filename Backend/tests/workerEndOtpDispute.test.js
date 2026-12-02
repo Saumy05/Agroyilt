@@ -73,9 +73,19 @@ test('worker can report only after Stop Work, once; the dispute is URGENT, for t
   await assert.rejects(report(s), /already been reported/);
 });
 
-test('DAILY jobs are not handled by this report', async () => {
-  const s = await seed({ bookingType: 'DAILY' });
-  await assert.rejects(report(s), /daily/i);
+test('DAILY: the current day can be reported, and the farmer can answer once', async () => {
+  const s = await seed({ bookingType: 'DAILY', assignment: { currentDayIndex: 1, bookedDays: 1 } });
+  const { assignment, dispute } = await report(s);
+  assert.equal(assignment.endOtpDispute.isActive, true);
+  const hours = (assignment.endOtpDispute.farmerReplyDueAt - assignment.endOtpDispute.reportedAt) / 3600000;
+  assert.equal(hours, 48);
+  await assert.rejects(svc.farmerReply({ assignmentId: s.id, farmerId: s.farmerId }), /Write what happened/);
+  await assert.rejects(svc.farmerReply({ assignmentId: s.id, farmerId: oid(), paidCash: true }), /no open report/);
+  await svc.farmerReply({ assignmentId: s.id, farmerId: s.farmerId, paidCash: true, note: 'Paid at 5 pm' });
+  const d = await Dispute.findById(dispute._id).lean();
+  assert.match(d.description, /cash was already paid\. Paid at 5 pm/);
+  assert.ok(d.internalTags.includes('FARMER_SAYS_CASH_PAID'));
+  await assert.rejects(svc.farmerReply({ assignmentId: s.id, farmerId: s.farmerId, note: 'again' }), /already answered/);
 });
 
 test('online THEKA, worker gets 60%: worker paid 60% of the contract, farmer refunded the other 40%, job closed', async () => {

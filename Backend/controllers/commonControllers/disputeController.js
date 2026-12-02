@@ -371,7 +371,7 @@ const getAdminDisputeById = async (req, res) => {
         path: 'workerRequestId',
         populate: { path: 'farmerId', select: 'name phone email' }
       })
-      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount resumeRequests')
+      .populate('assignmentId', 'assignmentStatus workerId farmerId agreedRate netEarning settlementStatus bookingType grossAmount commissionAmount commissionRate completionStatus workStatus visitOtpStatus workedMinutes paidMinutes bookedBaseMinutes payFullTime paymentMethod isCashBooking travelCharge completionProof endOtpDispute bookingNumber currentDayIndex bookedDays workedDays dailyLogs.dayNumber dailyLogs.grossAmount dailyLogs.workStartedAt dailyLogs.breakDurationMinutes resumeRequests workStartedAt workSubmittedAt breakDurationMinutes')
       .populate('resolvedBy', 'name email role')
       .populate('sourceTicketId', 'ticketNumber subject status priority createdAt');
 
@@ -410,6 +410,17 @@ const getAdminDisputeById = async (req, res) => {
         isCash: isCashAssignment(a, dispute.workerRequestId),
         workStarted: a.visitOtpStatus === 'VERIFIED', workStopped: a.workStatus === 'SUBMITTED',
         resumes: require('../../services/workerResumeService').resumeHistory(a),
+        // time on the clock so far (after a Resume the agreed pay shows the full booked amount, so support needs this)
+        workedSoFarMinutes: (() => {
+          const log = isDaily ? (a.dailyLogs || []).find(l => l.dayNumber === (a.currentDayIndex || 1)) : null;
+          const start = log?.workStartedAt || a.workStartedAt;
+          if (!start) return null;
+          const end = a.workSubmittedAt || new Date();
+          return Math.max(0, Math.round((new Date(end) - new Date(start)) / 60000 - (Number(log?.breakDurationMinutes ?? a.breakDurationMinutes) || 0)));
+        })(),
+        farmerReplyDueAt: a.endOtpDispute?.isActive ? a.endOtpDispute.farmerReplyDueAt || null : null,
+        farmerRepliedAt: a.endOtpDispute?.farmerRepliedAt || null,
+        farmerPaidCash: a.endOtpDispute?.farmerPaidCash ?? null,
         canDecide: a.assignmentStatus === 'CONFIRMED' && a.completionStatus === 'PENDING' && ['PENDING', 'FAILED'].includes(a.settlementStatus),
         proofUrl: a.completionProof?.fileUrl || null,
         ruling: a.endOtpDispute?.workerPercent != null ? { workerPercent: a.endOtpDispute.workerPercent, resolvedAt: a.endOtpDispute.resolvedAt } : null

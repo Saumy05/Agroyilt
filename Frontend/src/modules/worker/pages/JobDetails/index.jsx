@@ -1061,8 +1061,8 @@ const JobDetails = () => {
               UPI QR is available on the last day only. Collect today's pay in cash.
             </p>
           )}
-          {/* Farmer will not give the End OTP (hourly / theka): hand it to support with the work photos */}
-          {!isDaily && isAssignmentJob && (job.endOtpDispute?.isActive ? (
+          {/* Farmer will not give the End OTP: hand it to support with the work photos */}
+          {isAssignmentJob && (job.endOtpDispute?.isActive ? (
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-900 font-medium leading-relaxed">
               <span className="font-black block mb-0.5"><FiAlertTriangle className="inline w-3.5 h-3.5 mr-1" />Reported to support</span>
               Support is reviewing your photos and will decide your pay. If the farmer gives the End OTP now, you can still enter it above.
@@ -1076,6 +1076,11 @@ const JobDetails = () => {
               <FiAlertTriangle className="w-3.5 h-3.5" /> Farmer not giving the End OTP?
             </button>
           ))}
+          {isCashJob && (
+            <p className="text-[11px] text-center text-slate-500 font-medium">
+              Enter the End OTP only after you have the cash. After the OTP, a "not paid" complaint cannot be made.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => {

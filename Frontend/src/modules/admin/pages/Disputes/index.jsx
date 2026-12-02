@@ -42,6 +42,14 @@ const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }
                     {job.isTeamContract ? `Leader ${job.workerName}` : job.workerName}{job.isOfflineMember ? ' (offline member, paid via Team Leader)' : ''} · {kind} · agreed {inr(job.agreedPay)}{job.isTeamContract ? ' total' : isDaily ? '/day' : ''} · {job.isCash ? 'Cash job' : 'Paid online'}
                     {!job.workStopped && (isDaily ? ' · worker never tapped Stop Today' : ' · worker never tapped Stop Work')}
                 </p>
+                {job.workedSoFarMinutes != null && (
+                    <p className="text-[11px] text-gray-700">Time on the clock so far: <b>{job.workedSoFarMinutes} min</b></p>
+                )}
+                {job.farmerRepliedAt ? (
+                    <p className="text-[11px] font-bold text-emerald-800">Farmer has replied{job.farmerPaidCash ? ' and says the cash was paid' : ''} (see the description).</p>
+                ) : job.farmerReplyDueAt && new Date(job.farmerReplyDueAt) > new Date() ? (
+                    <p className="text-[11px] font-bold text-red-700">Farmer has not replied yet. Please wait until {new Date(job.farmerReplyDueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} unless you have spoken to them.</p>
+                ) : null}
                 {job.resumes?.length > 0 && (
                     <ul className="mt-1.5 text-[11px] text-gray-700 list-disc pl-4">
                         {job.resumes.map((r, i) => (

@@ -81,6 +81,7 @@ const AdminSettings = () => {
     workerResumeWindowMinutes: 120,
     workerResumeExpiryMinutes: 10,
     workerResumeMaxPerJob: 3,
+    workerDisputeReplyHours: 48,
     workerPenaltyEnabled: false,
     workerPenaltyType: 'fixed',
     workerPenaltyAmount: 50,
@@ -426,6 +427,7 @@ const AdminSettings = () => {
             workerResumeWindowMinutes: res.settings.workerResumeWindowMinutes ?? 120,
             workerResumeExpiryMinutes: res.settings.workerResumeExpiryMinutes ?? 10,
             workerResumeMaxPerJob: res.settings.workerResumeMaxPerJob ?? 3,
+            workerDisputeReplyHours: res.settings.workerDisputeReplyHours ?? 48,
             workerPenaltyEnabled: res.settings.workerPenaltyEnabled ?? false,
             workerPenaltyType: res.settings.workerPenaltyType || 'fixed',
             workerPenaltyAmount: res.settings.workerPenaltyAmount ?? 50,
@@ -547,6 +549,7 @@ const AdminSettings = () => {
         workerResumeWindowMinutes: Number(systemSettings.workerResumeWindowMinutes) || 120,
         workerResumeExpiryMinutes: Number(systemSettings.workerResumeExpiryMinutes) || 10,
         workerResumeMaxPerJob: Number(systemSettings.workerResumeMaxPerJob) || 3,
+        workerDisputeReplyHours: Number(systemSettings.workerDisputeReplyHours) || 48,
         workerPenaltyEnabled: Boolean(systemSettings.workerPenaltyEnabled),
         workerPenaltyType: systemSettings.workerPenaltyType || 'fixed',
         workerPenaltyAmount: Number(systemSettings.workerPenaltyAmount) || 0,
@@ -1533,7 +1536,8 @@ const AdminSettings = () => {
                       {[
                         ['workerResumeWindowMinutes', 'Allowed for (minutes after Stop)', 5, 720],
                         ['workerResumeExpiryMinutes', 'Request expires in (minutes)', 1, 60],
-                        ['workerResumeMaxPerJob', 'Most resumes per job (daily: per day)', 1, 20]
+                        ['workerResumeMaxPerJob', 'Most resumes per job (daily: per day)', 1, 20],
+                        ['workerDisputeReplyHours', "Farmer's time to answer a worker complaint (hours)", 1, 168]
                       ].map(([name, label, min, max]) => (
                         <div key={name}>
                           <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">{label}</label>

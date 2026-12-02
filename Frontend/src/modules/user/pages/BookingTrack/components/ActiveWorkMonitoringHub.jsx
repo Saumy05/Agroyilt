@@ -11,6 +11,7 @@ import { nowMs } from '../../../../../utils/serverClock';
 import { workClock, fmtClock } from '../../../../../utils/workClock';
 import WorkerTimesList from './WorkerTimesList';
 import PayFullTimeCard from './PayFullTimeCard';
+import WorkerReportCard from './WorkerReportCard';
 import ResumeControls from '../../../../../components/common/ResumeControls';
 import workerBookingService from '../../../../../services/workerBookingService';
 
@@ -331,6 +332,11 @@ const ActiveWorkMonitoringHub = ({
 
       {/* ── HOURLY / DAILY, stopped early: optionally pay the full booked time ── */}
       <PayFullTimeCard requestId={trackingData?.requestId} workers={workers} isDaily={isDaily} onChanged={onChanged} />
+
+      {/* ── A worker's report to support: the farmer's reply ── */}
+      {workers.filter(w => w.workerReport).map(w => (
+        <WorkerReportCard key={`report-${w.assignmentId}`} requestId={trackingData?.requestId} worker={w} onChanged={onChanged} />
+      ))}
 
       {/* ── Resume: one control per stopped worker ── */}
       {workers.filter(w => w.resume).map(w => (

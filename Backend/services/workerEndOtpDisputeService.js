@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Worker End-OTP escape valve (HOURLY and THEKA jobs; DAILY has its own per-day End OTP and is not handled here).
+ * Worker End-OTP escape valve (HOURLY, THEKA and the current day of a DAILY job).
  *
  * reportEndOtpUnavailable  → the worker stopped work (proof submitted) but the farmer will not give the End OTP:
  *                            opens an URGENT Dispute for that one job, carrying the proof photos. The farmer can still
@@ -21,11 +21,12 @@ const WorkerBookingRequest = require('../models/WorkerBookingRequest');
 const Dispute = require('../models/Dispute');
 const { toP, toINR } = require('../utils/workerBookingMath');
 
-const REASONS = ['FARMER_NOT_ANSWERING', 'FARMER_DISPUTING_WORK', 'FARMER_LEFT_FIELD'];
+const REASONS = ['FARMER_NOT_ANSWERING', 'FARMER_DISPUTING_WORK', 'FARMER_LEFT_FIELD', 'FARMER_REFUSED_FULL_PAY'];
 const REASON_LABEL = {
   FARMER_NOT_ANSWERING: 'Farmer not answering the phone',
   FARMER_DISPUTING_WORK: 'Farmer disputing the work',
-  FARMER_LEFT_FIELD: 'Farmer left the field'
+  FARMER_LEFT_FIELD: 'Farmer left the field',
+  FARMER_REFUSED_FULL_PAY: 'Farmer promised full payment and then refused'
 };
 const OPEN_DISPUTE = { $nin: ['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed'] };
 
@@ -56,16 +57,19 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
   const cleanNotes = String(notes || '').trim().slice(0, 500);
   const extraPhotos = (Array.isArray(photos) ? photos : []).filter(isUrl).slice(0, 3);
   const now = new Date();
+  const settings = await require('../models/Settings').findOne({ type: 'global' }).select('workerDisputeReplyHours').lean();
+  const farmerReplyDueAt = new Date(now.getTime() + (Number(settings?.workerDisputeReplyHours) || 48) * 3600000);
 
-  // Atomic claim: only this worker's stopped, unpaid HOURLY/THEKA job, and only once at a time.
+  // Atomic claim: only this worker's stopped, unpaid job, and only once at a time.
   const a = await IndWorkerAssignment.findOneAndUpdate(
     {
-      _id: assignmentId, workerId, assignmentStatus: 'CONFIRMED', bookingType: { $ne: 'DAILY' },
+      _id: assignmentId, workerId, assignmentStatus: 'CONFIRMED', 
       workStatus: 'SUBMITTED', completionStatus: 'PENDING', settlementStatus: { $in: ['PENDING', 'FAILED'] },
       'endOtpDispute.isActive': { $ne: true }
     },
     {
-      $set: { 'endOtpDispute.isActive': true, 'endOtpDispute.reason': reason, 'endOtpDispute.notes': cleanNotes || null, 'endOtpDispute.reportedAt': now },
+      $set: { 'endOtpDispute.isActive': true, 'endOtpDispute.reason': reason, 'endOtpDispute.notes': cleanNotes || null, 'endOtpDispute.reportedAt': now,
+        'endOtpDispute.farmerReplyDueAt': farmerReplyDueAt, 'endOtpDispute.farmerRepliedAt': null, 'endOtpDispute.farmerPaidCash': null },
       $push: { auditLog: entry('end_otp_unavailable', 'worker', workerId, { reason }) }
     },
     { new: true }
@@ -82,7 +86,6 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
   if (!a) {
     const existing = await IndWorkerAssignment.findById(assignmentId).select('workerId bookingType workStatus completionStatus endOtpDispute').lean();
     if (!existing || String(existing.workerId) !== String(workerId)) throw fail(404, 'Job not found.');
-    if (existing.bookingType === 'DAILY') throw fail(400, 'For daily jobs, please contact Help & Support.');
     if (existing.endOtpDispute?.isActive) throw fail(409, 'This has already been reported. Support is on it.');
     if (existing.completionStatus !== 'PENDING') throw fail(400, 'This job is already completed.');
     throw fail(400, 'Tap Stop Work and submit your work photo first.');
@@ -97,7 +100,7 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
   try {
     if (!evidenceUrls.length) throw fail(400, 'Please add at least one photo of the completed work.');
     const evidence = evidenceUrls.map((e) => ({ ...e, uploadedBy: workerId, uploaderModel: 'Worker', uploaderRole: 'WORKER', fileType: 'image', uploadedAt: now }));
-    const kind = a.bookingType === 'THEKA' ? 'Theka (fixed contract)' : 'Hourly';
+    const kind = a.bookingType === 'THEKA' ? 'Theka (fixed contract)' : a.bookingType === 'DAILY' ? `Daily (day ${a.currentDayIndex || 1})` : 'Hourly';
     const description = `${REASON_LABEL[reason]}. ${kind} job: the worker stopped work and could not get the End OTP.${cleanNotes ? ` Notes: ${cleanNotes}` : ''}`;
 
     dispute = await Dispute.findOne({ assignmentId: a._id, raisedBy: workerId, status: OPEN_DISPUTE });
@@ -141,7 +144,7 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
     await notifyUser({
       userId: parent.farmerId, type: 'dispute_update', priority: 'high',
       title: 'Worker could not get the End OTP',
-      message: `The worker says the work${parent.workTitle ? ` (${parent.workTitle})` : ''} is finished but could not get the End OTP. Support will review the photos and call you. If the work is done, you can still share the End OTP.`,
+      message: `The worker says the work${parent.workTitle ? ` (${parent.workTitle})` : ''} is finished but could not get the End OTP. Support will review the photos and call you. If the work is done, you can still share the End OTP. Open the booking to send your side of it.`,
       relatedId: a.parentRequestId, relatedType: 'WorkerBookingRequest',
       pushData: { type: 'dispute_update', link: `/user/farmer-worker-request/${a.parentRequestId}/track` }
     });
@@ -421,6 +424,29 @@ const closeOnOtp = async (assignmentId) => {
   }
 };
 
+/**
+ * The farmer's side of an open report: whether they paid the cash, and a note. Added to the dispute; once per report.
+ */
+const farmerReply = async ({ assignmentId, farmerId, paidCash = false, note = '' }) => {
+  const clean = String(note || '').trim().slice(0, 500);
+  if (!paidCash && !clean) throw fail(400, 'Write what happened, or tick that you already paid the cash.');
+  const now = new Date();
+  const a = await IndWorkerAssignment.findOneAndUpdate(
+    { _id: assignmentId, farmerId, 'endOtpDispute.isActive': true, 'endOtpDispute.farmerRepliedAt': null },
+    { $set: { 'endOtpDispute.farmerRepliedAt': now, 'endOtpDispute.farmerPaidCash': !!paidCash }, $push: { auditLog: entry('farmer_replied_to_report', 'farmer', farmerId, { paidCash: !!paidCash }) } },
+    { new: true }
+  );
+  if (!a) throw fail(409, 'There is no open report to answer, or you already answered it.');
+  const dispute = await Dispute.findById(a.endOtpDispute.disputeId);
+  if (dispute) {
+    const line = `Farmer's reply: ${paidCash ? 'says the cash was already paid. ' : ''}${clean}`.trim();
+    dispute.description = `${dispute.description}\n${line}`.slice(0, 2000);
+    dispute.internalTags = [...new Set([...(dispute.internalTags || []), 'FARMER_REPLIED', ...(paidCash ? ['FARMER_SAYS_CASH_PAID'] : [])])];
+    await dispute.save();
+  }
+  return a;
+};
+
 const HOUR = 60 * 60 * 1000;
 const REMIND_AFTER_MS = 2 * HOUR;    // never stopped: remind 2 h after the job should have ended
 const DISPUTE_AFTER_MS = 24 * HOUR;  // never stopped (24 h after the end) or stopped with no End OTP (24 h after Stop)
@@ -606,4 +632,4 @@ const hasOverdueUnclosedWork = async (workerId, nowMs = Date.now()) => {
   return blocked.has(String(workerId));
 };
 
-module.exports = { REASONS, REASON_LABEL, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp, checkUnfinishedJobs, overdueUnclosedWorkerIds, hasOverdueUnclosedWork };
+module.exports = { REASONS, REASON_LABEL, farmerReply, reportEndOtpUnavailable, appliesTo, resolveWorkerJob, closeOnOtp, checkUnfinishedJobs, overdueUnclosedWorkerIds, hasOverdueUnclosedWork };

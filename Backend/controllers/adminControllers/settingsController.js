@@ -96,6 +96,7 @@ exports.updateSettings = async (req, res, next) => {
       workerResumeWindowMinutes,
       workerResumeExpiryMinutes,
       workerResumeMaxPerJob,
+      workerDisputeReplyHours,
       workerJourneyWindowMinutes,
       workerEarlyStartMinutes,
       // Support desk
@@ -333,7 +334,8 @@ exports.updateSettings = async (req, res, next) => {
       for (const [field, value, min, max, label] of [
         ['workerResumeWindowMinutes', workerResumeWindowMinutes, 5, 720, 'Resume allowed after stop'],
         ['workerResumeExpiryMinutes', workerResumeExpiryMinutes, 1, 60, 'Resume request expiry'],
-        ['workerResumeMaxPerJob', workerResumeMaxPerJob, 1, 20, 'Most resumes per job']
+        ['workerResumeMaxPerJob', workerResumeMaxPerJob, 1, 20, 'Most resumes per job'],
+        ['workerDisputeReplyHours', workerDisputeReplyHours, 1, 168, 'Farmer reply time (hours)']
       ]) {
         if (value === undefined) continue;
         const val = Math.floor(Number(value));

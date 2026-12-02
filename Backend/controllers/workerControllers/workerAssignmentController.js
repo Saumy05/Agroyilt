@@ -756,7 +756,7 @@ exports.verifyCompletionOtp = async (req, res) => {
     if (result.status !== 'verified') return sendOtpFailure(res, result, 'Completion OTP');
 
     // the farmer gave the End OTP after the worker reported it unavailable: close that report
-    if (!isDaily && assignment.endOtpDispute?.isActive) {
+    if (assignment.endOtpDispute?.isActive) {
       try { await require('../../services/workerEndOtpDisputeService').closeOnOtp(assignmentId); } catch (e) { console.warn('[verifyCompletionOtp] closing End OTP report failed:', e.message); }
     }
 
@@ -1476,3 +1476,18 @@ const resumeHandler = (action) => async (req, res) => {
 };
 exports.requestResume = resumeHandler('request');
 exports.respondResume = resumeHandler('respond');
+
+/** POST /users/farmer-worker-request/:id/assignment/:assignmentId/dispute-reply  Body: { paidCash, note } */
+exports.farmerDisputeReply = async (req, res) => {
+  try {
+    const { assignmentId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(assignmentId)) return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    await require('../../services/workerEndOtpDisputeService')
+      .farmerReply({ assignmentId, farmerId: req.user._id, paidCash: req.body?.paidCash === true, note: req.body?.note });
+    return res.json({ success: true, message: 'Your reply was sent to support.' });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message });
+    console.error('[farmerDisputeReply]', err);
+    return res.status(500).json({ success: false, message: 'Could not send your reply. Please try again.' });
+  }
+};

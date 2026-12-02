@@ -17,6 +17,7 @@ export const ADMIN_SETTINGS_INDEX = [
   { label: 'Resume Allowed For (minutes)', view: 'financial', field: 'workerResumeWindowMinutes', keywords: 'resume window time' },
   { label: 'Resume Request Expiry', view: 'financial', field: 'workerResumeExpiryMinutes', keywords: 'resume request timeout' },
   { label: 'Most Resumes Per Job', view: 'financial', field: 'workerResumeMaxPerJob', keywords: 'resume limit count' },
+  { label: 'Farmer Reply Time On Worker Complaint', view: 'financial', field: 'workerDisputeReplyHours', keywords: 'dispute complaint reply hours' },
   { label: 'Worker Late-Arrival Penalty', view: 'financial', field: 'workerPenaltyEnabled', keywords: 'late fine grace period per minute cap hourly' },
   { label: 'Vendor Cash Limit', view: 'financial', field: 'vendorCashLimit', keywords: 'cash wallet limit vendor' },
   { label: 'Worker Dues Limit', view: 'financial', field: 'maxWorkerDues', keywords: 'owes blocked unblocked platform fees' },
