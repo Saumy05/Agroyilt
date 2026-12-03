@@ -7,7 +7,7 @@ import api from '../../../services/api';
 const reviewService = {
   /**
    * Get all reviews with pagination and filters
-   * @param {Object} params - Query parameters (page, limit, status, rating, vendorId, serviceId, userId)
+   * @param {Object} params - Query parameters (page, limit, status, rating, entityType, search, vendorId, serviceId, userId)
    */
   getAllReviews: async (params = {}) => {
     const response = await api.get('/admin/reviews', { params });
@@ -24,8 +24,8 @@ const reviewService = {
     return response.data;
   },
 
-  // Workers' reviews of farmers
-  getFarmerReviews: async () => (await api.get('/admin/farmer-reviews')).data,
+  // Workers' & vendors' reviews of farmers
+  getFarmerReviews: async (params = {}) => (await api.get('/admin/farmer-reviews', { params })).data,
   setFarmerReviewStatus: async (id, status) => (await api.patch(`/admin/farmer-reviews/${id}/status`, { status })).data,
 
   /**

@@ -53,8 +53,9 @@ const rescheduleBookingValidation = [
 ];
 
 const addReviewValidation = [
-  body('rating').isInt({ min: 1, max: 5 }).withMessage('Rating must be between 1 and 5'),
-  body('review').optional().trim(),
+  body('rating').optional().isFloat({ min: 1, max: 5 }).withMessage('Rating must be between 1 and 5'),
+  body('scores').optional().isObject().withMessage('Scores must be an object'),
+  body('review').optional().trim().isLength({ max: 500 }).withMessage('Review cannot exceed 500 characters'),
   body('reviewImages').optional().isArray().withMessage('Review images must be an array')
 ];
 

@@ -5,6 +5,7 @@ import { FiStar, FiArrowLeft, FiUser, FiCalendar, FiMessageSquare, FiFilter, FiL
 import { toastManager } from '../../../../utils/toastManager';
 import { vendorTheme as themeColors } from '../../../../theme';
 import { getRatings } from '../../services/bookingService';
+import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
 import Header from '../../components/layout/Header';
 
 const MyRatings = () => {
@@ -19,7 +20,7 @@ const MyRatings = () => {
       setIsLoading(true);
       const response = await getRatings({ page, limit: 10 });
       if (response.success) {
-        setRatings(response.data);
+        setRatings((prev) => (page > 1 ? [...prev, ...(response.data || [])] : (response.data || [])));
         setStats(response.stats);
         setPagination(response.pagination);
       } else {
@@ -137,10 +138,11 @@ const MyRatings = () => {
                           {[1, 2, 3, 4, 5].map((s) => (
                             <FiStar
                               key={s}
-                              className={`w-3 h-3 ${s <= rating.rating ? 'text-yellow-400 fill-yellow-400' : 'text-gray-200'}`}
+                              className={`w-3 h-3 ${s <= Math.round(rating.rating || 0) ? 'text-yellow-400 fill-yellow-400' : 'text-gray-200'}`}
                             />
                           ))}
                         </div>
+                        <span className="text-[11px] font-bold text-gray-700">{Number(rating.rating || 0).toFixed(1)}</span>
                         <span className="text-[10px] font-bold text-gray-400 uppercase">{formatDate(rating.reviewedAt)}</span>
                       </div>
                     </div>
@@ -149,6 +151,17 @@ const MyRatings = () => {
                     <span className="text-[10px] font-black text-gray-500 uppercase">{rating.serviceId?.title || rating.serviceName}</span>
                   </div>
                 </div>
+
+                {rating.reviewScores && typeof rating.reviewScores === 'object' && Object.keys(rating.reviewScores).length > 0 && (
+                  <p className="text-[11px] text-gray-500">
+                    {Object.entries(rating.reviewScores).map(([key, value], idx) => (
+                      <React.Fragment key={key}>
+                        {idx > 0 && ' · '}
+                        {SCORE_LABELS[key] || key} <span className="font-semibold text-gray-700">{value}/5</span>
+                      </React.Fragment>
+                    ))}
+                  </p>
+                )}
 
                 {rating.review && (
                   <p className="text-gray-600 text-sm leading-relaxed font-medium pl-2 border-l-4 border-teal-500/20">

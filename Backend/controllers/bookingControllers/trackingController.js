@@ -247,6 +247,19 @@ exports.getTrackingSnapshot = async (req, res) => {
       return res.status(403).json({ success: false, message: 'You are not authorized to view this live tracking session.' });
     }
 
+    // Build lookup of already-reviewed bookings so cross-device / multi-worker UI never re-prompts
+    const legacyIds = bookings.map(b => b.legacyBookingId).filter(Boolean);
+    const reviewedBookingIds = new Set();
+    for (const b of bookings) {
+      if (!b.legacyBookingId && b.rating != null) {
+        reviewedBookingIds.add(String(b._id));
+      }
+    }
+    if (legacyIds.length > 0) {
+      const reviewedLegacy = await Booking.find({ _id: { $in: legacyIds }, rating: { $ne: null } }).select('_id').lean();
+      reviewedLegacy.forEach(lr => reviewedBookingIds.add(String(lr._id)));
+    }
+
     // Build worker assignments list
     const workers = bookings.map(b => {
       const w = b.workerId || {};
@@ -411,9 +424,11 @@ exports.getTrackingSnapshot = async (req, res) => {
       // yesterday's start time. Report no start so the farmer's work clock does not keep running.
       const dayBetween = isIndAssign && isDailyBooking && ['NOT_STARTED', 'JOURNEY_STARTED', 'ARRIVED'].includes(canonical) && !currentDayLog?.workStartedAt;
 
+      const resolvedBookingId = b.legacyBookingId ? b.legacyBookingId.toString() : b._id.toString();
       return {
         assignmentId: b._id.toString(),
-        bookingId: b.legacyBookingId ? b.legacyBookingId.toString() : b._id.toString(),
+        bookingId: resolvedBookingId,
+        isReviewed: reviewedBookingIds.has(resolvedBookingId),
         bookingNumber: b.bookingNumber || require('../../utils/bookingRef').requestRef(b.parentRequestId || b._id),
         bookingType: isDailyBooking ? 'DAILY' : ((b.bookingType || parentRequest?.bookingType) === 'THEKA' ? 'THEKA' : 'HOURLY'),
         workerId: w._id ? w._id.toString() : (v?._id ? v._id.toString() : (b.workerId ? b.workerId.toString() : (b.vendorId ? b.vendorId.toString() : b._id.toString()))),

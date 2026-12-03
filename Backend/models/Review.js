@@ -36,6 +36,10 @@ const reviewSchema = new mongoose.Schema({
     min: 1,
     max: 5
   },
+  scores: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   review: {
     type: String,
     trim: true

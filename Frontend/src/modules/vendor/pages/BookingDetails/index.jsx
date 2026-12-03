@@ -39,6 +39,7 @@ import RentalHandoverCard from '../../../../components/rental/RentalHandoverCard
 import rentalService from '../../../../services/rentalService';
 import DisputeModal from '../../../../components/common/DisputeModal'; // NEW
 import ReportNonPaymentModal from '../../../../components/common/ReportNonPaymentModal';
+import VendorFarmerReviewCard from '../../components/VendorFarmerReviewCard';
 import disputeService from '../../../../services/disputeService'; // NEW
 import LogoLoader from '../../../../components/common/LogoLoader'; // NEW
 import flutterBridge from '../../../../utils/flutterBridge';
@@ -2087,6 +2088,13 @@ export default function BookingDetails() {
           </div>
         )}
         {/* ═══════════════════════════════════════════════════════════ */}
+
+        {/* Vendor -> Farmer Review */}
+        <VendorFarmerReviewCard
+          bookingId={booking._id || booking.id || id}
+          status={booking.status}
+          farmerName={booking.userId?.name}
+        />
 
         {/* Raise Dispute (Vendor Side) */}
         {['completed', 'work_done', 'cancelled'].includes(booking.status?.toLowerCase()) && (

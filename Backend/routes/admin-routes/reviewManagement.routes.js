@@ -31,7 +31,14 @@ const handle = (fn) => async (req, res) => {
     return res.status(500).json({ success: false, message: 'Something went wrong.' });
   }
 };
-router.get('/farmer-reviews', handle(() => farmerReviews.adminList()));
-router.patch('/farmer-reviews/:id/status', handle((req) => farmerReviews.setStatus(req.params.id, req.body?.status)));
+router.get('/farmer-reviews', handle((req) => farmerReviews.adminList(req.query)));
+router.patch('/farmer-reviews/:id/status', handle((req) => {
+  if (!/^[0-9a-fA-F]{24}$/.test(String(req.params.id))) {
+    const err = new Error('Review not found.');
+    err.status = 404;
+    throw err;
+  }
+  return farmerReviews.setStatus(req.params.id, req.body?.status);
+}));
 
 module.exports = router;

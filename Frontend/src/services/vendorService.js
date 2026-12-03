@@ -1,4 +1,4 @@
-﻿import api from './api';
+import api from './api';
 
 const vendorService = {
   // Get vendor profile
@@ -34,7 +34,11 @@ const vendorService = {
   getRevenueAnalytics: async (period) => {
     const response = await api.get(`/vendors/dashboard/revenue?period=${period}`);
     return response.data;
-  }
+  },
+
+  // Vendor reviews of the farmer on completed bookings
+  getFarmerReview: async (bookingId) => (await api.get(`/vendors/farmer-reviews/${bookingId}`)).data,
+  reviewFarmer: async (bookingId, body) => (await api.post(`/vendors/farmer-reviews/${bookingId}`, body)).data
 };
 
 export default vendorService;

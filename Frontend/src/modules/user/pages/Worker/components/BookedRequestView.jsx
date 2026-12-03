@@ -131,9 +131,10 @@ const BookedRequestView = ({ request, onRefresh }) => {
   }, {});
   const active = workers.filter(w => w.journeyStatus !== 'COMPLETED');
   const done = workers.filter(w => w.journeyStatus === 'COMPLETED');
+  const isWorkerRated = useCallback((w) => Boolean(w?.isReviewed || rated[w?.bookingId]), [rated]);
   const anyStarted = workers.some(w => ['IN_PROGRESS', 'WORK_SUBMITTED', 'COMPLETED'].includes(w.journeyStatus));
   const allDone = request.status === 'completed' || (workers.length > 0 && done.length === workers.length);
-  const unrated = done.filter(w => !rated[w.bookingId]);
+  const unrated = done.filter(w => !isWorkerRated(w));
 
   const openHelp = () => {
     const bNum = request.bookingNumber || requestRef(request._id);
@@ -191,18 +192,24 @@ const BookedRequestView = ({ request, onRefresh }) => {
   }, [allDone, workers, request.status, anyStarted]);
 
   const rateWorker = async (worker, data) => {
-    const res = await bookingService.addReview(worker.bookingId, data);
-    if (res?.success === false) throw new Error(res.message || 'Could not save the rating');
+    try {
+      const res = await bookingService.addReview(worker.bookingId, data);
+      if (res?.success === false) throw new Error(res.message || 'Could not save the rating');
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || '';
+      if (!/already reviewed/i.test(msg)) throw err;
+    }
     const next = { ...rated, [worker.bookingId]: true };
     setRated(next);
     try { localStorage.setItem(`rated_workers_${id}`, JSON.stringify(next)); } catch { /* per-device memory only */ }
     toast.success(`Thanks for rating ${worker.workerName}`);
     setModal(null);
+    loadTracking();
   };
 
   // One rating for every finished worker that has not been rated yet; each still gets their own rating record
   const rateAllWorkers = async (data) => {
-    const targets = workers.filter(w => w.journeyStatus === 'COMPLETED' && !rated[w.bookingId]);
+    const targets = workers.filter(w => w.journeyStatus === 'COMPLETED' && !isWorkerRated(w));
     const next = { ...rated };
     const failed = [];
     for (const w of targets) {
@@ -210,8 +217,13 @@ const BookedRequestView = ({ request, onRefresh }) => {
         const res = await bookingService.addReview(w.bookingId, data);
         if (res?.success === false) throw new Error(res.message || 'failed');
         next[w.bookingId] = true;
-      } catch {
-        failed.push(w.workerName);
+      } catch (err) {
+        const msg = err?.response?.data?.message || err?.message || '';
+        if (/already reviewed/i.test(msg)) {
+          next[w.bookingId] = true;
+        } else {
+          failed.push(w.workerName);
+        }
       }
     }
     setRated(next);
@@ -220,6 +232,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
     else if (failed.length < targets.length) toast.error(`Rated ${targets.length - failed.length} workers. Could not rate: ${failed.join(', ')}`);
     else { toast.error('Could not save the rating. Please try again.'); return; }
     setModal(null);
+    loadTracking();
   };
 
   const raiseProblem = async (data) => {
@@ -332,7 +345,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
             </button>
           )}
           {w.journeyStatus === 'COMPLETED' && (
-            rated[w.bookingId]
+            isWorkerRated(w)
               ? <span className="px-3 py-2 rounded-xl bg-slate-50 text-slate-500 text-xs font-bold flex items-center gap-1"><FiCheck size={13} /> Rated</span>
               : <button type="button" onClick={() => setModal({ rate: w })}
                   className="px-3 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"><FiStar size={13} /> Rate {w.workerName}</button>
@@ -642,6 +655,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
         onSubmit={(data) => rateWorker(workerModal.rate, data)}
         bookingName={request.workTitle}
         workerName={workerModal.rate?.workerName}
+        mode="worker"
       />
       <RatingModal
         isOpen={Boolean(workerModal.rateAll)}
@@ -649,6 +663,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
         onSubmit={rateAllWorkers}
         bookingName={request.workTitle}
         subtitle={`One rating for all ${unrated.length} finished workers`}
+        mode="worker"
       />
       <FarmerWorkerQrModal
         isOpen={Boolean(qrModal)}

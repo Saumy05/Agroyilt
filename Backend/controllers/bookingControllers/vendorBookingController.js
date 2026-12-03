@@ -1477,8 +1477,9 @@ const getVendorRatings = async (req, res) => {
   try {
     const vendorId = req.user.id;
     const { page = 1, limit = 10 } = req.query;
-
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+    const skip = (pageNum - 1) * limitNum;
 
     // Fetch bookings where rating is not null
     const bookings = await Booking.find({ vendorId, rating: { $ne: null } })
@@ -1487,11 +1488,11 @@ const getVendorRatings = async (req, res) => {
       .populate('workerId', 'name profilePhoto')
       .sort({ reviewedAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limitNum);
 
     const total = await Booking.countDocuments({ vendorId, rating: { $ne: null } });
 
-    // Calculate average rating
+    // Calculate average rating (range buckets include decimal averages from 3-criteria reviews)
     const stats = await Booking.aggregate([
       { $match: { vendorId: new mongoose.Types.ObjectId(vendorId), rating: { $ne: null } } },
       {
@@ -1499,11 +1500,11 @@ const getVendorRatings = async (req, res) => {
           _id: null,
           averageRating: { $avg: '$rating' },
           totalReviews: { $sum: 1 },
-          star5: { $sum: { $cond: [{ $eq: ['$rating', 5] }, 1, 0] } },
-          star4: { $sum: { $cond: [{ $eq: ['$rating', 4] }, 1, 0] } },
-          star3: { $sum: { $cond: [{ $eq: ['$rating', 3] }, 1, 0] } },
-          star2: { $sum: { $cond: [{ $eq: ['$rating', 2] }, 1, 0] } },
-          star1: { $sum: { $cond: [{ $eq: ['$rating', 1] }, 1, 0] } },
+          star5: { $sum: { $cond: [{ $gte: ['$rating', 5] }, 1, 0] } },
+          star4: { $sum: { $cond: [{ $and: [{ $gte: ['$rating', 4] }, { $lt: ['$rating', 5] }] }, 1, 0] } },
+          star3: { $sum: { $cond: [{ $and: [{ $gte: ['$rating', 3] }, { $lt: ['$rating', 4] }] }, 1, 0] } },
+          star2: { $sum: { $cond: [{ $and: [{ $gte: ['$rating', 2] }, { $lt: ['$rating', 3] }] }, 1, 0] } },
+          star1: { $sum: { $cond: [{ $lt: ['$rating', 2] }, 1, 0] } },
         }
       }
     ]);
@@ -1513,10 +1514,10 @@ const getVendorRatings = async (req, res) => {
       data: bookings,
       stats: stats[0] || { averageRating: 0, totalReviews: 0, star5: 0, star4: 0, star3: 0, star2: 0, star1: 0 },
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page: pageNum,
+        limit: limitNum,
         total,
-        pages: Math.ceil(total / parseInt(limit))
+        pages: Math.max(1, Math.ceil(total / limitNum))
       }
     });
   } catch (error) {

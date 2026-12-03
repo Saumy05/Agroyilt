@@ -2,13 +2,15 @@
 
 const mongoose = require('mongoose');
 
-/** A worker's (or Team Leader's) review of the farmer, one per booking per reviewer (services/farmerReviewService.js). */
+/** A worker's (or Team Leader's) or vendor's review of the farmer, one per booking per reviewer (services/farmerReviewService.js). */
 const stars = { type: Number, required: true, min: 1, max: 5 };
 const farmerReviewSchema = new mongoose.Schema({
-  parentRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkerBookingRequest', required: true },
-  assignmentId:    { type: mongoose.Schema.Types.ObjectId, ref: 'IndWorkerAssignment', required: true },
+  parentRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkerBookingRequest', default: null },
+  assignmentId:    { type: mongoose.Schema.Types.ObjectId, ref: 'IndWorkerAssignment', default: null },
+  bookingId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', default: null },
   farmerId:        { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-  reviewerId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Worker', required: true },
+  reviewerId:      { type: mongoose.Schema.Types.ObjectId, refPath: 'reviewerModel', required: true },
+  reviewerModel:   { type: String, enum: ['Worker', 'Vendor'], default: 'Worker' },
   forTeam:         { type: Boolean, default: false },
   payment:         stars,   // paid on time
   behaviour:       stars,
@@ -18,6 +20,13 @@ const farmerReviewSchema = new mongoose.Schema({
   status:          { type: String, enum: ['active', 'hidden'], default: 'active' }
 }, { timestamps: true });
 
-farmerReviewSchema.index({ parentRequestId: 1, reviewerId: 1 }, { unique: true });
+farmerReviewSchema.index(
+  { parentRequestId: 1, reviewerId: 1 },
+  { unique: true, partialFilterExpression: { parentRequestId: { $type: 'objectId' } } }
+);
+farmerReviewSchema.index(
+  { bookingId: 1, reviewerId: 1 },
+  { unique: true, partialFilterExpression: { bookingId: { $type: 'objectId' } } }
+);
 
 module.exports = mongoose.model('FarmerReview', farmerReviewSchema);

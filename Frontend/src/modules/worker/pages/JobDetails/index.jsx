@@ -1303,7 +1303,13 @@ const JobDetails = () => {
 
           {/* The next step's button lives in the sticky bar at the bottom only (it was shown twice). A completed job has no bar,
               so its "payment settled" card stays here. */}
-          {statusLower === 'completed' && job?.assignmentId && <FarmerReviewCard assignmentId={job.assignmentId} />}
+          {statusLower === 'completed' && job?.assignmentId && (
+            <FarmerReviewCard
+              assignmentId={job.assignmentId}
+              parentRequestId={parentRequestId}
+              farmerName={job.userId?.name}
+            />
+          )}
           {statusLower === 'completed' && renderActionButtons(false)}
         </div>
 

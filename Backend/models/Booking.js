@@ -560,6 +560,7 @@ const bookingSchema = new mongoose.Schema({
   // 11. REVIEW & RATING
   // ==========================================
   rating: { type: Number, default: null, min: 1, max: 5 },
+  reviewScores: { type: mongoose.Schema.Types.Mixed, default: null },
   review: { type: String, default: null },
   reviewImages: [{ type: String }],
   reviewedAt: { type: Date, default: null },

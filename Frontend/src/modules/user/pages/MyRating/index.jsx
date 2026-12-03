@@ -7,6 +7,7 @@ import {
 } from 'react-icons/fi';
 import { toastManager } from '../../../../utils/toastManager';
 import bookingService from '../../../../services/bookingService';
+import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
 
 const MyRating = () => {
   const navigate = useNavigate();
@@ -191,6 +192,15 @@ const MyRating = () => {
                       />
                     ))}
                   </div>
+                  {item.reviewScores && typeof item.reviewScores === 'object' && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(item.reviewScores).map(([k, v]) => (
+                        <span key={k} className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-100 text-[10px] font-bold text-emerald-800">
+                          {SCORE_LABELS[k] || k}: {v}/5
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Comment */}
                   {item.review ? (

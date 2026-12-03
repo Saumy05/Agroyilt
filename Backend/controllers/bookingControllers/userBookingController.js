@@ -2332,7 +2332,14 @@ const addReview = async (req, res) => {
 
     const userId = req.user.id;
     const { id } = req.params;
-    const { rating, review, reviewImages } = req.body;
+    const { rating: rawRating, scores: rawScores, review, reviewImages } = req.body;
+
+    if (!/^[0-9a-fA-F]{24}$/.test(String(id))) {
+      return res.status(404).json({
+        success: false,
+        message: 'Booking not found'
+      });
+    }
 
     const booking = await Booking.findOne({ _id: id, userId });
 
@@ -2359,16 +2366,41 @@ const addReview = async (req, res) => {
       });
     }
 
+    // Support 3-criteria structured scores (worker vs vendor) as well as legacy single 1-5 rating
+    let rating = Number(rawRating);
+    let reviewScores = null;
+    if (rawScores !== undefined && rawScores !== null) {
+      if (typeof rawScores !== 'object' || Array.isArray(rawScores)) {
+        return res.status(400).json({ success: false, message: 'Scores must be an object.' });
+      }
+      const isWorkerBooking = booking.providerType === 'WORKER'
+        || Boolean(booking.workerRequestId)
+        || Boolean(booking.workerId && !booking.vendorId)
+        || Boolean(booking.bookingNumber && (booking.bookingNumber.startsWith('WRK-') || booking.bookingNumber.startsWith('GRP-')));
+      const keys = isWorkerBooking
+        ? ['punctuality', 'workQuality', 'behaviour']
+        : ['punctuality', 'equipmentQuality', 'behaviour'];
+      const vals = keys.map(k => Number(rawScores[k]));
+      if (!vals.every(v => Number.isInteger(v) && v >= 1 && v <= 5)) {
+        return res.status(400).json({ success: false, message: 'Give 1 to 5 stars for all three criteria.' });
+      }
+      reviewScores = Object.fromEntries(keys.map((k, i) => [k, vals[i]]));
+      rating = Math.round((vals.reduce((s, v) => s + v, 0) / 3) * 10) / 10;
+    } else if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ success: false, message: 'Rating must be between 1 and 5.' });
+    }
+
     // Atomic: only the first submission can claim the review slot
     const reviewed = await Booking.findOneAndUpdate(
       { _id: booking._id, userId, rating: null, status: BOOKING_STATUS.COMPLETED },
-      { $set: { rating, review: review || null, reviewImages: reviewImages || [], reviewedAt: new Date() } },
+      { $set: { rating, reviewScores, review: review || null, reviewImages: reviewImages || [], reviewedAt: new Date() } },
       { new: true }
     );
     if (!reviewed) {
       return res.status(400).json({ success: false, message: 'Booking already reviewed' });
     }
     booking.rating = reviewed.rating;
+    booking.reviewScores = reviewed.reviewScores;
 
     // Create a new Review document for the Review model (used by Admin)
     try {
@@ -2378,7 +2410,8 @@ const addReview = async (req, res) => {
         serviceId: booking.serviceId,
         vendorId: booking.vendorId,
         workerId: booking.workerId,
-        rating: rating,
+        rating,
+        scores: reviewScores,
         review: review || '',
         images: reviewImages || [],
         status: 'active'
@@ -2525,6 +2558,7 @@ const getUserRatings = async (req, res) => {
         bookingId: b._id,
         bookingNumber: b.bookingNumber || b._id.toString().slice(-6).toUpperCase(),
         rating: b.rating || 0,
+        reviewScores: b.reviewScores || null,
         review: b.review || '',
         reviewImages: Array.isArray(b.reviewImages) ? b.reviewImages : [],
         reviewedAt: b.reviewedAt || b.updatedAt || b.createdAt,

@@ -618,7 +618,7 @@ const BookingDetails = () => {
         toastManager.error(response.message || 'Failed to submit review');
       }
     } catch (error) {
-      toastManager.error('Failed to submit review');
+      toastManager.error(error?.response?.data?.message || 'Failed to submit review');
     }
   };
 
@@ -2898,7 +2898,12 @@ const BookingDetails = () => {
           }}
           onSubmit={handleRateSubmit}
           bookingName={booking.serviceName || booking.serviceCategory || 'Service'}
-          workerName={booking.workerId?.name || (booking.assignedTo?.name === 'You (Self)' ? 'Service Provider' : (booking.assignedTo?.name || 'Worker'))}
+          workerName={
+            booking.providerType === 'WORKER'
+              ? (booking.workerId?.name || (booking.assignedTo?.name === 'You (Self)' ? 'Service Provider' : (booking.assignedTo?.name || 'Worker')))
+              : (booking.vendorId?.businessName || booking.vendorId?.name || '')
+          }
+          mode={booking.providerType === 'WORKER' ? 'worker' : 'vendor'}
         />
 
         {/* Dispute Modal */}

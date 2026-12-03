@@ -1,5 +1,6 @@
-﻿import React from 'react';
+import React from 'react';
 import { FiStar } from 'react-icons/fi';
+import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
 
 const ReviewCard = ({ booking, onWriteReview }) => {
   // Offered on every completed booking, whatever the payment route (online, cash, wallet, plan): the server accepts a review
@@ -39,12 +40,15 @@ const ReviewCard = ({ booking, onWriteReview }) => {
           </button>
         ) : (
           <div className="bg-orange-50/80 rounded-2xl p-5 border border-orange-100 text-center">
-            <p className="text-xs font-bold text-orange-600 uppercase tracking-widest mb-3">Your Rating</p>
+            <p className="text-xs font-bold text-orange-600 uppercase tracking-widest mb-2">Your Rating</p>
+            <p className="text-sm font-black text-orange-900 mb-2">
+              {Number(booking.rating?.rating || booking.rating || 0).toFixed(1)} / 5
+            </p>
             <div className="flex justify-center gap-2 mb-4">
               {[1, 2, 3, 4, 5].map((star) => (
                 <FiStar
                   key={star}
-                  className={`w-8 h-8 transition-transform hover:scale-110 ${star <= (booking.rating?.rating || booking.rating)
+                  className={`w-8 h-8 transition-transform hover:scale-110 ${star <= Math.round(Number(booking.rating?.rating || booking.rating || 0))
                     ? 'fill-orange-500 text-orange-500 drop-shadow-sm'
                     : 'text-gray-300'
                     }`}
@@ -57,6 +61,15 @@ const ReviewCard = ({ booking, onWriteReview }) => {
                 <p className="text-gray-700 italic font-medium leading-relaxed">
                   "{booking.rating?.review || booking.review}"
                 </p>
+              </div>
+            )}
+            {booking.reviewScores && typeof booking.reviewScores === 'object' && (
+              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                {Object.entries(booking.reviewScores).map(([k, v]) => (
+                  <span key={k} className="px-2.5 py-1 rounded-full bg-white border border-orange-200 text-[11px] font-bold text-orange-800">
+                    {SCORE_LABELS[k] || k}: {v}/5
+                  </span>
+                ))}
               </div>
             )}
 
