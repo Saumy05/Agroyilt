@@ -1468,10 +1468,6 @@ exports.getMemberResponses = async (req, res) => {
 exports.createGroupBookingPayment = async (req, res) => {
   try {
     const farmerId = req.user._id;
-    // Admin-controlled: is this payment method allowed in the farmer's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId });
-    if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
-
     const request  = await WorkerGroupRequest.findOne({
       _id: req.params.id,
       farmerId,
@@ -1482,6 +1478,9 @@ exports.createGroupBookingPayment = async (req, res) => {
     if (!request) {
       return res.status(404).json({ success: false, message: 'Group request not found or not ready for payment.' });
     }
+    // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId, address: request.location });
+    if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const snap = request.financialSnapshot;
     if (!snap || !snap.totalPayable) {
@@ -1872,8 +1871,9 @@ exports.payGroupBookingFromWallet = async (req, res) => {
   const farmerId = req.user._id;
   const groupId  = req.params.id;
   try {
-    // Admin-controlled: is this payment method allowed in the farmer's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId });
+    const reqLoc = await WorkerGroupRequest.findOne({ _id: groupId, farmerId }).select('location').lean();
+    // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId, address: reqLoc?.location || null });
     if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const ledger = require('../../services/ledgerService');
@@ -2101,10 +2101,6 @@ exports.generateGroupCompletionOtp = async (req, res) => {
 exports.confirmGroupBookingCash = async (req, res) => {
   try {
     const farmerId = req.user._id;
-    // Admin-controlled: is this payment method allowed in the farmer's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'cash', userId: farmerId });
-    if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
-
     const request = await WorkerGroupRequest.findOne({
       _id: req.params.id,
       farmerId,
@@ -2114,6 +2110,10 @@ exports.confirmGroupBookingCash = async (req, res) => {
     if (!request) {
       return res.status(404).json({ success: false, message: 'Group request not found or not ready for confirmation.' });
     }
+
+    // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'cash', userId: farmerId, address: request.location });
+    if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const settings = await getWorkerFinancialSettings();
     if (settings.workerCashPaymentEnabled === false) {

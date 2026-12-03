@@ -1,12 +1,23 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useBrand } from '../../../../context/BrandContext';
 import { discountLabel } from '../../../../utils/discountLabel';
 import { FiCheckCircle, FiShield, FiAlertCircle, FiPackage, FiX, FiInfo } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
+import usePaymentMethods from '../../../../hooks/usePaymentMethods';
 
 const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => {
   const { appName } = useBrand();
   const [selectedMethod, setSelectedMethod] = useState('online'); // 'online' | 'cash'
+  const bookingArea = booking
+    ? { ...(booking.address || {}), districtId: booking.districtId || booking.address?.districtId, subDistrictId: booking.subDistrictId || booking.address?.subDistrictId }
+    : null;
+  const allowed = usePaymentMethods(booking?.providerType === 'WORKER' ? 'worker' : 'machinery', bookingArea, { enabled: isOpen && !!booking });
+
+  useEffect(() => {
+    if (!allowed.loaded) return;
+    if (selectedMethod === 'cash' && !allowed.cash && allowed.online) setSelectedMethod('online');
+    else if (selectedMethod === 'online' && !allowed.online && allowed.cash) setSelectedMethod('cash');
+  }, [allowed.loaded, allowed.cash, allowed.online, selectedMethod]);
 
   // Prevent background scrolling when modal is open
   // NOTE: Both hooks must be declared BEFORE any conditional returns (Rules of Hooks)
@@ -315,8 +326,18 @@ const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => 
                 <>
                   {/* Payment Method Selector */}
                   <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Select Payment Method</p>
+                  {!allowed.loaded ? (
+                    <p className="text-xs text-slate-500 py-3">Checking payment methods for this area...</p>
+                  ) : (
+                  <>
+                  {(!allowed.cash || !allowed.online) && (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 mb-3">
+                      {!allowed.cash ? 'Cash payment is not available in this area. Please pay online.' : 'Online payment is not available in this area. Please pay cash.'}
+                    </p>
+                  )}
                   <div className="flex gap-2 mb-4">
                     {/* Pay Online */}
+                    {allowed.online && (
                     <button
                       type="button"
                       onClick={() => setSelectedMethod('online')}
@@ -330,8 +351,10 @@ const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => 
                       <span className={`text-[11px] font-black ${ selectedMethod === 'online' ? 'text-white' : 'text-slate-600'}`}>Pay Online</span>
                       <span className={`text-[9px] font-medium ${ selectedMethod === 'online' ? 'text-slate-300' : 'text-slate-400'}`}>UPI · Cards</span>
                     </button>
+                    )}
 
                     {/* Pay Cash */}
+                    {allowed.cash && (
                     <button
                       type="button"
                       onClick={() => setSelectedMethod('cash')}
@@ -345,8 +368,8 @@ const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => 
                       <span className={`text-[11px] font-black ${ selectedMethod === 'cash' ? 'text-emerald-800' : 'text-slate-600'}`}>Pay Cash</span>
                       <span className={`text-[9px] font-medium ${ selectedMethod === 'cash' ? 'text-emerald-500' : 'text-slate-400'}`}>Pay to Pro</span>
                     </button>
+                    )}
                   </div>
-
                   {/* Action based on selected method */}
                   {selectedMethod === 'online' ? (
                     <button
@@ -374,6 +397,8 @@ const PaymentVerificationModal = ({ isOpen, onClose, booking, onPayOnline }) => 
                         <p className="text-[10px] text-amber-600 mt-1">OTP will appear here once work is completed</p>
                       </div>
                     )
+                  )}
+                  </>
                   )}
                 </>
               )}

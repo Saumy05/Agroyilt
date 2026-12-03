@@ -19,12 +19,13 @@ const WorkerSelectionPayment = () => {
   const [processing, setProcessing] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('online'); // 'wallet' | 'online' | 'cash'
   const [walletBalance, setWalletBalance] = useState(null);
-  const allowed = usePaymentMethods('worker'); // admin can switch cash / online off per area (server enforces it too)
+  const allowed = usePaymentMethods('worker', request?.location, { enabled: !loading && !!request }); // admin can switch cash / online off per area (server enforces it too)
 
   useEffect(() => {
+    if (!allowed.loaded) return;
     if (paymentMethod === 'cash' && !allowed.cash && allowed.online) setPaymentMethod('online');
     else if ((paymentMethod === 'online' || paymentMethod === 'wallet') && !allowed.online && allowed.cash) setPaymentMethod('cash');
-  }, [allowed.cash, allowed.online, paymentMethod]);
+  }, [allowed.loaded, allowed.cash, allowed.online, paymentMethod]);
 
   const handleWalletPay = async () => {
     try {
@@ -386,11 +387,15 @@ const WorkerSelectionPayment = () => {
         {/* Payment Method Selector */}
         <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-5 space-y-3">
           <h3 className="font-black text-sm text-slate-800">Choose Payment Method</h3>
-          {(!allowed.cash || !allowed.online) && (
-            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
-              {!allowed.cash ? 'Cash on service is not available in your area. Please pay online.' : 'Online payment is not available in your area. Please pay cash on service.'}
-            </p>
-          )}
+          {!allowed.loaded ? (
+            <p className="text-xs text-slate-500 py-3">Checking payment methods for this area...</p>
+          ) : (
+            <>
+              {(!allowed.cash || !allowed.online) && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                  {!allowed.cash ? 'Cash on service is not available in this area. Please pay online.' : 'Online payment is not available in this area. Please pay cash on service.'}
+                </p>
+              )}
           {allowed.online && (
           <button
             type="button"
@@ -457,6 +462,8 @@ const WorkerSelectionPayment = () => {
             </button>
             )}
           </div>
+            </>
+          )}
         </div>
 
         {/* Info Card */}
@@ -492,7 +499,7 @@ const WorkerSelectionPayment = () => {
         {paymentMethod === 'wallet' ? (
           <button
             onClick={handleWalletPay}
-            disabled={processing || !canPayWallet}
+            disabled={processing || !canPayWallet || !allowed.loaded || !allowed.online}
             className="w-full mt-6 py-4 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all shadow-[0_4px_12px_rgba(15,23,42,0.25)] disabled:opacity-75"
           >
             {processing ? (
@@ -506,7 +513,7 @@ const WorkerSelectionPayment = () => {
         ) : paymentMethod === 'online' ? (
           <button
             onClick={handlePayment}
-            disabled={processing}
+            disabled={processing || !allowed.loaded || !allowed.online}
             className="w-full mt-6 py-4 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all shadow-[0_4px_12px_rgba(15,23,42,0.25)] disabled:opacity-75"
           >
             {processing ? (
@@ -520,7 +527,7 @@ const WorkerSelectionPayment = () => {
         ) : (
           <button
             onClick={handleCashConfirm}
-            disabled={processing}
+            disabled={processing || !allowed.loaded || !allowed.cash}
             className="w-full mt-6 py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all shadow-[0_4px_12px_rgba(5,150,105,0.3)] disabled:opacity-75"
           >
             {processing ? (

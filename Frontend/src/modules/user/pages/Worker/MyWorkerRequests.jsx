@@ -15,6 +15,63 @@ import authStorage from '../../../../utils/authStorage';
 import { waitForServerPayment } from '../../../../utils/paymentRecovery';
 import usePaymentMethods from '../../../../hooks/usePaymentMethods';
 
+const GroupPaymentActions = ({ req, snap, walletBalance, processingPaymentId, onPayWallet, onConfirmCash, onPayOnline }) => {
+  const allowedPay = usePaymentMethods('worker', req.location);
+  if (!allowedPay.loaded) {
+    return <p className="text-xs text-slate-500 py-2">Checking payment methods for this area...</p>;
+  }
+  return (
+    <div className="space-y-2">
+      {(!allowedPay.cash || !allowedPay.online) && (
+        <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+          {!allowedPay.cash ? 'Cash on completion is not available in this area. Please pay online.' : 'Online payment is not available in this area. Please pay cash on completion.'}
+        </p>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {allowedPay.online && (() => {
+          const need = Number(snap.totalPayable) || 0;
+          const enough = walletBalance !== null && need > 0 && walletBalance >= need;
+          return (
+            <button
+              type="button"
+              disabled={processingPaymentId === req._id || !enough}
+              onClick={() => onPayWallet(req)}
+              className="sm:col-span-2 py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black flex flex-col items-center justify-center shadow-sm active:scale-95 transition-all disabled:opacity-50"
+            >
+              <span>Pay from Wallet</span>
+              <span className="text-[10px] font-bold text-slate-300">
+                {walletBalance === null ? 'Balance unavailable' : enough ? `Balance ₹${walletBalance.toLocaleString('en-IN')}` : `Balance ₹${walletBalance.toLocaleString('en-IN')} · ₹${(need - walletBalance).toLocaleString('en-IN')} more needed`}
+              </span>
+            </button>
+          );
+        })()}
+        {allowedPay.cash && (
+          <button
+            type="button"
+            disabled={processingPaymentId === req._id}
+            onClick={() => onConfirmCash(req._id)}
+            className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all disabled:opacity-50"
+          >
+            <FiDollarSign size={14} />
+            <span>Pay Cash on Completion</span>
+          </button>
+        )}
+        {allowedPay.online && (
+          <button
+            type="button"
+            disabled={processingPaymentId === req._id}
+            onClick={() => onPayOnline(req)}
+            className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all disabled:opacity-50"
+          >
+            <FiCreditCard size={14} />
+            <span>Pay Online (UPI / Card)</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 // ── Status styles ───────────────────────────────────────────────────────────
 
 const STATUS_COLORS = {
@@ -168,7 +225,6 @@ const MyWorkerRequests = () => {
   };
 
   const [walletBalance, setWalletBalance] = useState(null);
-  const allowedPay = usePaymentMethods('worker'); // admin switches cash / online off per area (the server enforces it too)
   useEffect(() => {
     walletService.getBalance()
       .then(r => setWalletBalance(Number(r?.data?.balance) || 0))
@@ -442,47 +498,15 @@ const MyWorkerRequests = () => {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {allowedPay.online && (() => {
-                  const need = Number(snap.totalPayable) || 0;
-                  const enough = walletBalance !== null && need > 0 && walletBalance >= need;
-                  return (
-                    <button
-                      type="button"
-                      disabled={processingPaymentId === req._id || !enough}
-                      onClick={() => handlePayGroupFromWallet(req)}
-                      className="sm:col-span-2 py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black flex flex-col items-center justify-center shadow-sm active:scale-95 transition-all disabled:opacity-50"
-                    >
-                      <span>Pay from Wallet</span>
-                      <span className="text-[10px] font-bold text-slate-300">
-                        {walletBalance === null ? 'Balance unavailable' : enough ? `Balance ₹${walletBalance.toLocaleString('en-IN')}` : `Balance ₹${walletBalance.toLocaleString('en-IN')} · ₹${(need - walletBalance).toLocaleString('en-IN')} more needed`}
-                      </span>
-                    </button>
-                  );
-                })()}
-                {allowedPay.cash && (
-                <button
-                  type="button"
-                  disabled={processingPaymentId === req._id}
-                  onClick={() => handleConfirmGroupCash(req._id)}
-                  className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all disabled:opacity-50"
-                >
-                  <FiDollarSign size={14} />
-                  <span>Pay Cash on Completion</span>
-                </button>
-                )}
-                {allowedPay.online && (
-                <button
-                  type="button"
-                  disabled={processingPaymentId === req._id}
-                  onClick={() => handlePayGroupOnline(req)}
-                  className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all disabled:opacity-50"
-                >
-                  <FiCreditCard size={14} />
-                  <span>Pay Online (UPI / Card)</span>
-                </button>
-                )}
-              </div>
+              <GroupPaymentActions
+                req={req}
+                snap={snap}
+                walletBalance={walletBalance}
+                processingPaymentId={processingPaymentId}
+                onPayWallet={handlePayGroupFromWallet}
+                onConfirmCash={handleConfirmGroupCash}
+                onPayOnline={handlePayGroupOnline}
+              />
             </div>
           )}
 

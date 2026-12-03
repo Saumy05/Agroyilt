@@ -230,12 +230,13 @@ exports.resetArea = async (req, res) => {
   }
 };
 
-/** GET /api/users/payment-methods?districtId=&subDistrictId=  (farmer) → what they may use where they are booking */
+/** GET /api/users/payment-methods?districtId=&subDistrictId=&city=&state=  (farmer) → what they may use where they are booking */
 exports.getMyAvailability = async (req, res) => {
   try {
-    const { districtId, subDistrictId, stateId } = req.query;
-    const hasGeo = pm.isId(districtId) || pm.isId(subDistrictId) || pm.isId(stateId);
-    const geo = hasGeo ? { stateId, districtId, subDistrictId } : await pm.geoForFarmer(req.user?._id || req.user?.id);
+    const q = req.query || {};
+    const hasAddressInput = pm.isId(q.districtId) || pm.isId(q.subDistrictId) || pm.isId(q.stateId)
+      || Boolean(q.city || q.district || q.districtName || q.subDistrictName || q.state || q.stateName);
+    const geo = await pm.geoForFarmer(req.user?._id || req.user?.id, hasAddressInput ? q : null);
     const a = await pm.getAvailability(geo);
     const pick = (t) => ({ cash: a[t].cash, online: a[t].online });
     res.json({ success: true, worker: pick('worker'), machinery: pick('machinery') });

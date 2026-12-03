@@ -4643,10 +4643,6 @@ exports.farmerSelectWorkers = async (req, res) => {
 exports.createWorkerBookingPayment = async (req, res) => {
   try {
     const farmerId = req.user._id;
-    // Admin-controlled: is this payment method allowed in the farmer's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId });
-    if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
-
     const request = await WorkerBookingRequest.findOne({
       _id: req.params.id,
       farmerId,
@@ -4657,6 +4653,9 @@ exports.createWorkerBookingPayment = async (req, res) => {
     if (!request) {
       return res.status(404).json({ success: false, message: 'Request not found, not payable, or workers not selected yet.' });
     }
+    // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId, address: request.location });
+    if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
     if (request.expiresAt < new Date()) {
       return res.status(410).json({ success: false, message: 'This request has expired.' });
     }
@@ -4857,8 +4856,9 @@ exports.verifyWorkerBookingPayment = async (req, res) => {
 exports.payWorkerBookingFromWallet = async (req, res) => {
   try {
     const farmerId = req.user._id;
-    // Admin-controlled: is this payment method allowed in the farmer's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId });
+    const reqLoc = await WorkerBookingRequest.findOne({ _id: req.params.id, farmerId }).select('location').lean();
+    // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId, address: reqLoc?.location || null });
     if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const result = await confirmSvc.payFromWallet({ requestId: req.params.id, farmerId });
@@ -4889,8 +4889,9 @@ exports.confirmWorkerBookingCash = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Cash payment is currently disabled.' });
     }
 
-    // Admin-controlled: is this payment method allowed in the farmer's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'cash', userId: farmerId });
+    const reqLoc = await WorkerBookingRequest.findOne({ _id: req.params.id, farmerId }).select('location').lean();
+    // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'cash', userId: farmerId, address: reqLoc?.location || null });
     if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const result = await confirmSvc.confirmRequest({ requestId: req.params.id, farmerId, method: 'cash' });

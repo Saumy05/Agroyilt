@@ -209,8 +209,8 @@ const getAdvancePaid = (booking) => {
  * @returns {Promise<number>} amount actually refunded
  */
 const refundToWallet = async (booking, { amount = null, reason = 'Booking refund' } = {}) => {
-  const paid = getAdvancePaid(booking);
-  const already = booking.refundedAmount || 0;
+  const paid = round2(getAdvancePaid(booking));
+  const already = round2(booking.refundedAmount || 0);
   const refundable = round2(paid - already);
   if (refundable <= 0) return 0;
 
@@ -218,12 +218,17 @@ const refundToWallet = async (booking, { amount = null, reason = 'Booking refund
   if (toRefund <= 0) return 0;
 
   const fullyRefunded = round2(already + toRefund) >= paid;
+  const refundedMatch = already === 0 ? { $in: [0, null] } : already;
   const claimed = await Booking.findOneAndUpdate(
-    { _id: booking._id, refundedAmount: already },
-    {
-      $inc: { refundedAmount: toRefund },
-      ...(fullyRefunded ? { $set: { paymentStatus: PAYMENT_STATUS.REFUNDED } } : {})
-    },
+    { _id: booking._id, refundedAmount: refundedMatch },
+    [
+      {
+        $set: {
+          refundedAmount: { $round: [{ $add: [{ $ifNull: ['$refundedAmount', 0] }, toRefund] }, 2] },
+          ...(fullyRefunded ? { paymentStatus: PAYMENT_STATUS.REFUNDED } : {})
+        }
+      }
+    ],
     { new: true }
   );
   if (!claimed) return 0; // another request already refunded
@@ -231,13 +236,13 @@ const refundToWallet = async (booking, { amount = null, reason = 'Booking refund
   const Wallet = require('../models/Wallet');
   await Wallet.findOneAndUpdate(
     { userId: booking.userId, userModel: 'User' },
-    { $inc: { balance: toRefund } },
+    [{ $set: { balance: { $round: [{ $add: [{ $ifNull: ['$balance', 0] }, toRefund] }, 2] } } }],
     { upsert: true, new: true }
   );
 
   const user = await User.findByIdAndUpdate(
     booking.userId,
-    { $inc: { 'wallet.balance': toRefund } },
+    [{ $set: { 'wallet.balance': { $round: [{ $add: [{ $ifNull: ['$wallet.balance', 0] }, toRefund] }, 2] } } }],
     { new: true }
   ).select('wallet');
 
@@ -763,16 +768,16 @@ const computeMachineryBase = ({ booking, service, equipment, workUnits, now }) =
  * @returns {Promise<number>} amount refunded to the farmer (surplus advance)
  */
 const applyBillToBooking = async (booking, bill, { now = new Date() } = {}) => {
-  const grandTotal = bill.grandTotal;
+  const grandTotal = round2(bill.grandTotal);
   const planCovered = booking.paymentMethod === 'plan_benefit';
-  const advance = getAdvancePaid(booking);
+  const advance = round2(getAdvancePaid(booking));
   booking.finalAmount = grandTotal;
   booking.userPayableAmount = grandTotal;
   booking.vendorBillId = bill._id;
   booking.cashCollected = false;
   let refunded = 0;
 
-  if (planCovered || (advance > 0 && advance >= grandTotal - 0.99)) {
+  if (planCovered || (advance > 0 && advance >= grandTotal)) {
     booking.status = BOOKING_STATUS.COMPLETED;
     booking.completedAt = now;
     booking.balanceDue = 0;
@@ -780,8 +785,9 @@ const applyBillToBooking = async (booking, bill, { now = new Date() } = {}) => {
     booking.customerConfirmationOTP = null;
     if (!planCovered) booking.paymentStatus = PAYMENT_STATUS.SUCCESS;
     await booking.save();
-    if (!planCovered && advance - grandTotal > 0.99) {
-      refunded = await refundToWallet(booking, { amount: round2(advance - grandTotal), reason: 'Refund of unused advance' });
+    const surplus = round2(advance - grandTotal);
+    if (!planCovered && surplus > 0) {
+      refunded = await refundToWallet(booking, { amount: surplus, reason: 'Refund of unused advance' });
     }
     await creditVendorEarningOnce(bill, booking, { via: 'bill settled from advance' });
     await releaseVendorIfIdle(booking.vendorId, booking._id);
@@ -1098,8 +1104,8 @@ const applyOnlinePayment = async (bookingId, { amount, method, paymentRef, io = 
     refunded = await refundToWallet(b, { reason: 'Refund: payment received after the booking was cancelled' });
     lateRefund = true;
   } else if (b.status === BOOKING_STATUS.WORK_DONE && b.vendorBillId) {
-    const total = b.finalAmount || 0;
-    if (newAdvance >= total - 0.99) {
+    const total = round2(b.finalAmount || 0);
+    if (newAdvance >= total) {
       b.paymentStatus = PAYMENT_STATUS.SUCCESS;
       b.status = BOOKING_STATUS.COMPLETED;
       b.completedAt = new Date();
@@ -1108,6 +1114,10 @@ const applyOnlinePayment = async (bookingId, { amount, method, paymentRef, io = 
       b.customerConfirmationOTP = null;
       await b.save();
       completed = true;
+      const overpayment = round2(newAdvance - total);
+      if (overpayment > 0) {
+        refunded = await refundToWallet(b, { amount: overpayment, reason: 'Refund of excess online payment' });
+      }
       const bill = await VendorBill.findById(b.vendorBillId);
       if (bill) await creditVendorEarningOnce(bill, b, { via: `${method} payment` });
       if (b.vendorId) await releaseVendorIfIdle(b.vendorId, b._id);

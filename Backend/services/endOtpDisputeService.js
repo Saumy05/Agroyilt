@@ -172,7 +172,7 @@ const adminForceEndAndBill = async (bookingId, { adminId = null, adminName = 'Ad
       title: 'Work Completed & Bill Ready',
       message: needsPayment
         ? `Support has completed your service after reviewing the work. Amount due: ₹${b.balanceDue}. Payment OTP: ${b.paymentOtp}. Share this OTP with the operator ONLY after paying.`
-        : `Support has completed your service. Bill ₹${result.grandTotal} was settled from your advance.`,
+        : `Support has completed your service. Bill ₹${result.grandTotal} was settled from your advance${result.refunded ? `; ₹${result.refunded} refunded to your wallet` : ''}.`,
       relatedId: b._id,
       relatedType: 'booking',
       priority: 'high',

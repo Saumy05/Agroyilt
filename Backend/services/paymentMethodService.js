@@ -23,6 +23,7 @@ const NO_PAYMENT_METHODS = ['plan_benefit'];
 
 const isId = (v) => v && mongoose.Types.ObjectId.isValid(String(v));
 const bool = (v, d = true) => (v === undefined || v === null ? d : Boolean(v));
+const normName = (v) => String(v || '').trim().toLowerCase();
 
 /** 'cash' | 'online' | null (null = not a payment choice, never blocked) */
 const methodClass = (method) => {
@@ -100,15 +101,45 @@ const getAvailability = async (geo = {}) => {
   return combine(globals, rules, chain);
 };
 
-/** Where a farmer's booking is: ids on the booking address first, else the area saved on their profile. */
+/** Resolve catalog IDs from text fields on an address/query (sub-district -> district -> state). */
+const resolveGeoFromText = async (address = null) => {
+  if (!address || typeof address !== 'object') return null;
+  const stateNorm = normName(address.stateName || address.state);
+  const subNorm = normName(address.subDistrictName || address.city);
+  const distNorm = normName(address.districtName || address.district || address.city);
+
+  if (subNorm) {
+    const subs = await SubDistrict.find({ nameNormalized: subNorm, isActive: { $ne: false } })
+      .select('_id districtId stateId stateName').lean();
+    const sub = (stateNorm ? subs.find(s => normName(s.stateName) === stateNorm) : null) || subs[0];
+    if (sub) return { stateId: sub.stateId || null, districtId: sub.districtId || null, subDistrictId: sub._id };
+  }
+  if (distNorm) {
+    const dists = await District.find({ nameNormalized: distNorm, isActive: { $ne: false } })
+      .select('_id stateId stateName').lean();
+    const dist = (stateNorm ? dists.find(d => normName(d.stateName) === stateNorm) : null) || dists[0];
+    if (dist) return { stateId: dist.stateId || null, districtId: dist._id, subDistrictId: null };
+  }
+  if (stateNorm) {
+    const st = await State.findOne({ nameNormalized: stateNorm, isActive: { $ne: false } }).select('_id').lean();
+    if (st) return { stateId: st._id, districtId: null, subDistrictId: null };
+  }
+  return null;
+};
+
+/** Where a farmer's booking is: ids on the booking address first, then text lookup, else the area saved on their profile. */
 const geoForFarmer = async (userId, address = null) => {
-  const User = require('../models/User');
   const fromAddress = {
-    stateId: address?.stateId, districtId: address?.districtId, subDistrictId: address?.subDistrictId
+    stateId: isId(address?.stateId) ? address.stateId : null,
+    districtId: isId(address?.districtId) ? address.districtId : null,
+    subDistrictId: isId(address?.subDistrictId) ? address.subDistrictId : null
   };
-  if (isId(fromAddress.subDistrictId) || isId(fromAddress.districtId) || isId(fromAddress.stateId)) return fromAddress;
-  const u = userId ? await User.findById(userId).select('districtId subDistrictId').lean() : null;
-  return { districtId: u?.districtId || null, subDistrictId: u?.subDistrictId || null };
+  if (fromAddress.subDistrictId || fromAddress.districtId || fromAddress.stateId) return fromAddress;
+  const fromText = await resolveGeoFromText(address);
+  if (fromText) return fromText;
+  const User = require('../models/User');
+  const u = userId ? await User.findById(userId).select('stateId districtId subDistrictId').lean() : null;
+  return { stateId: u?.stateId || null, districtId: u?.districtId || null, subDistrictId: u?.subDistrictId || null };
 };
 
 const areaText = (blockedBy) => {
@@ -139,5 +170,5 @@ const checkMethod = async ({ type, method, userId = null, address = null, geo = 
 };
 
 module.exports = {
-  TYPES, methodClass, getGlobalDefaults, resolveChain, combine, loadRulesFor, getAvailability, geoForFarmer, checkMethod, LEVEL_LABEL, isId, bool
+  TYPES, methodClass, getGlobalDefaults, resolveChain, combine, loadRulesFor, getAvailability, resolveGeoFromText, geoForFarmer, checkMethod, LEVEL_LABEL, isId, bool
 };

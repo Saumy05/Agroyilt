@@ -65,9 +65,11 @@ const createPaymentOrder = async (req, res) => {
     }
 
     {
+      const hasGeo = Boolean(booking.districtId || booking.subDistrictId);
       const gate = await require('../../services/paymentMethodService').checkMethod({
         type: booking.providerType === 'WORKER' ? 'worker' : 'machinery', method: 'online', userId,
-        geo: { districtId: booking.districtId, subDistrictId: booking.subDistrictId }
+        geo: hasGeo ? { districtId: booking.districtId, subDistrictId: booking.subDistrictId } : null,
+        address: booking.address
       });
       if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
     }

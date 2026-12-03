@@ -106,11 +106,12 @@ const MachineryCheckout = () => {
     }, []);
 
     // Cash / online can be switched off per area by the admin (the server enforces it; this only hides the option)
-    const allowed = usePaymentMethods('machinery');
+    const allowed = usePaymentMethods('machinery', selectedAddress);
     useEffect(() => {
+        if (!allowed.loaded) return;
         if (paymentMethod === 'cash' && !allowed.cash && allowed.online) setPaymentMethod('online');
         else if (paymentMethod === 'online' && !allowed.online && allowed.cash) setPaymentMethod('cash');
-    }, [allowed.cash, allowed.online, paymentMethod]);
+    }, [allowed.loaded, allowed.cash, allowed.online, paymentMethod]);
 
     // Travel charge (set by the admin): previewed once an address is picked. The booking recomputes it on the server.
     const travelVendorId = equipment?.vendorId?._id || equipment?.vendorId;
@@ -914,6 +915,14 @@ const MachineryCheckout = () => {
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 pt-0.5">
+                        {!allowed.loaded ? (
+                            <p className="text-[11px] text-slate-500 py-2">Checking payment methods for this area...</p>
+                        ) : (<>
+                        {(!allowed.cash || !allowed.online) && (
+                            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                                {!allowed.cash ? 'Cash payment is not available in this area. Please pay online.' : 'Online payment is not available in this area. Please pay on field.'}
+                            </p>
+                        )}
                         {/* Cash / Field Pay */}
                         {allowed.cash && (
 <button 
@@ -964,6 +973,7 @@ const MachineryCheckout = () => {
                             {paymentMethod === 'online' && <FiCheckCircle className="text-emerald-600 shrink-0" size={16} />}
                         </button>
 )}
+                        </>)}
                     </div>
                 </div>
                 )}
@@ -1001,14 +1011,14 @@ const MachineryCheckout = () => {
                         <p className="text-[9px] font-black text-slate-400 uppercase tracking-wider leading-none mb-0.5">{payAfterTrip ? 'Approx. bill' : 'Total Payable'}</p>
                         <h4 className="text-xl font-black text-slate-900 leading-none">{payAfterTrip ? `~₹${approxTotal ?? payableTotal}` : `₹${payableTotal}`}</h4>
                         <span className="text-[9.5px] font-bold text-emerald-700 mt-0.5 block">
-                          {payAfterTrip ? 'Pay after the trip' : (paymentMethod === 'cash' ? 'Pay on field after work' : 'Online payment')}
+                          {payAfterTrip ? 'Pay after the trip' : (!allowed.loaded ? 'Checking payment options...' : (paymentMethod === 'cash' ? 'Pay on field after work' : 'Online payment'))}
                         </span>
                     </div>
                     <button
                         onClick={() => setShowPaymentConfirmModal(true)}
-                        disabled={submitting}
+                        disabled={submitting || (!payAfterTrip && !allowed.loaded)}
                         className={`px-5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer
-                          ${submitting ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-gradient-to-r from-emerald-600 via-emerald-700 to-green-800 hover:from-emerald-700 hover:to-green-900 text-white shadow-emerald-700/25 active:scale-95'}`}
+                          ${(submitting || (!payAfterTrip && !allowed.loaded)) ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-gradient-to-r from-emerald-600 via-emerald-700 to-green-800 hover:from-emerald-700 hover:to-green-900 text-white shadow-emerald-700/25 active:scale-95'}`}
                     >
                         {submitting ? 'Dispatching...' : 'Dispatch Request ➔'}
                     </button>
@@ -1088,6 +1098,14 @@ const MachineryCheckout = () => {
                     ) : (<>
                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Settlement Method</p>
                     <div className="flex flex-col gap-2.5 mb-6">
+                      {!allowed.loaded ? (
+                        <p className="text-[11px] text-slate-500 py-2">Checking payment methods for this area...</p>
+                      ) : (<>
+                      {(!allowed.cash || !allowed.online) && (
+                        <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                          {!allowed.cash ? 'Cash payment is not available in this area. Please pay online.' : 'Online payment is not available in this area. Please pay on field.'}
+                        </p>
+                      )}
                       {allowed.cash && (
 <button
                         type="button"
@@ -1149,6 +1167,7 @@ const MachineryCheckout = () => {
                         </div>
                       </button>
 )}
+                      </>)}
                     </div>
                     </>)}
 
@@ -1158,8 +1177,8 @@ const MachineryCheckout = () => {
                         setShowPaymentConfirmModal(false);
                         setTimeout(() => handleConfirmBooking(), 150);
                       }}
-                      disabled={submitting}
-                      className="w-full py-4 rounded-2xl text-white font-black text-xs uppercase tracking-wider bg-gradient-to-r from-emerald-600 via-emerald-700 to-green-800 hover:from-emerald-700 hover:to-green-900 transition-all active:scale-95 shadow-lg shadow-emerald-700/25 cursor-pointer"
+                      disabled={submitting || (!payAfterTrip && !allowed.loaded)}
+                      className="w-full py-4 rounded-2xl text-white font-black text-xs uppercase tracking-wider bg-gradient-to-r from-emerald-600 via-emerald-700 to-green-800 hover:from-emerald-700 hover:to-green-900 transition-all active:scale-95 shadow-lg shadow-emerald-700/25 cursor-pointer disabled:opacity-60"
                     >
                       {submitting ? 'Dispatching...' : (payAfterTrip ? 'Confirm & Dispatch ➔' : `Confirm & Dispatch (₹${payableTotal}) ➔`)}
                     </button>
