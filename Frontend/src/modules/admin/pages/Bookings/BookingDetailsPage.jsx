@@ -347,6 +347,14 @@ const BookingDetailsPage = () => {
     (unstartedWorkerJob && ['PARTIAL_SETTLEMENT', 'FULL_REFUND_TO_FARMER'].includes(opt.id));
   const isWorkerPartialSplit = isWorkerBooking && resolutionType === 'PARTIAL_SETTLEMENT' && (booking.workerAssignments?.length > 0);
 
+  const handleBack = () => {
+    if (window.history.state?.idx > 0) {
+      navigate(-1);
+      return;
+    }
+    navigate(isWorkerBooking ? '/admin/workers/bookings' : '/admin/bookings');
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -357,8 +365,10 @@ const BookingDetailsPage = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate(-1)}
-            className="p-2 hover:bg-gray-100 rounded-full transition-colors shrink-0"
+            type="button"
+            onClick={handleBack}
+            aria-label="Back"
+            className="p-2 hover:bg-gray-100 rounded-full transition-colors shrink-0 cursor-pointer"
           >
             <FiArrowLeft className="w-5 h-5" />
           </button>

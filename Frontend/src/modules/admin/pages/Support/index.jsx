@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FiHelpCircle, FiSearch, FiFilter, FiCheckCircle,
   FiMessageSquare, FiUser, FiMail, FiPhone, FiClock,
@@ -42,6 +42,7 @@ const ago = (d) => {
 };
 
 const AdminSupport = () => {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [tickets, setTickets] = useState([]);
   const [stats, setStats] = useState({
@@ -796,7 +797,10 @@ const AdminSupport = () => {
                       </p>
                       <button
                         type="button"
-                        onClick={() => window.open(`/admin/bookings/${encodeURIComponent(targetBookingRef)}`, '_blank')}
+                        onClick={() => {
+                          setIsDetailModalOpen(false);
+                          navigate(`/admin/bookings/${encodeURIComponent(targetBookingRef)}`);
+                        }}
                         className="px-2 py-0.5 bg-primary-50 hover:bg-primary-100 text-primary-700 rounded-md text-[10px] font-bold shrink-0 cursor-pointer"
                       >
                         View Booking →
@@ -873,15 +877,17 @@ const AdminSupport = () => {
                     </p>
                   </div>
                 </div>
-                <a
-                  href={`/admin/disputes?disputeId=${selectedTicket.disputeId?._id || selectedTicket.disputeId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shrink-0 shadow-md shadow-red-200 transition-all flex items-center justify-center gap-1.5"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDetailModalOpen(false);
+                    navigate(`/admin/disputes?disputeId=${selectedTicket.disputeId?._id || selectedTicket.disputeId}`);
+                  }}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shrink-0 shadow-md shadow-red-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <span>Open Disputes Lane</span>
                   <FiChevronRight className="w-3.5 h-3.5" />
-                </a>
+                </button>
               </div>
             ) : (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-amber-50/70 border border-amber-200/90 rounded-2xl text-xs">

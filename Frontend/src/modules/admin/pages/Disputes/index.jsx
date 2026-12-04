@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
     FiAlertTriangle, FiSearch, FiFilter, FiCheckCircle,
     FiXCircle, FiClock, FiEye, FiMessageSquare, FiImage, FiLock
@@ -103,6 +103,7 @@ const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }
 };
 
 const AdminDisputes = () => {
+    const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const [disputes, setDisputes] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -407,8 +408,13 @@ const AdminDisputes = () => {
                                     </div>
                                 </div>
                                 <button
-                                    onClick={() => window.open(`/admin/support?ticketId=${selectedDispute.sourceTicketId?._id || selectedDispute.sourceTicketId || ''}`, '_blank')}
-                                    className="px-3 py-1.5 bg-white border border-blue-200 text-blue-700 hover:bg-blue-100/50 rounded-xl text-xs font-bold transition-colors shrink-0"
+                                    type="button"
+                                    onClick={() => {
+                                        const ticketRef = selectedDispute.sourceTicketId?._id || selectedDispute.sourceTicketId || selectedDispute.sourceTicketNumber || '';
+                                        setIsDetailsModalOpen(false);
+                                        navigate(ticketRef ? `/admin/support?ticketId=${encodeURIComponent(ticketRef)}` : '/admin/support');
+                                    }}
+                                    className="px-3 py-1.5 bg-white border border-blue-200 text-blue-700 hover:bg-blue-100/50 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer"
                                 >
                                     Open Support Lane →
                                 </button>
@@ -446,12 +452,18 @@ const AdminDisputes = () => {
                                         {selectedDispute.workerJob.workerPhone && ` · 📞 ${selectedDispute.workerJob.workerPhone}`}
                                     </p>
                                 )}
-                                <button
-                                    onClick={() => window.open(`/admin/bookings/${bookingOf(selectedDispute)?._id}`, '_blank')}
-                                    className="text-[10px] text-primary-600 font-bold mt-1 hover:underline"
-                                >
-                                    View Full Booking →
-                                </button>
+                                {bookingOf(selectedDispute)?._id && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIsDetailsModalOpen(false);
+                                            navigate(`/admin/bookings/${bookingOf(selectedDispute)._id}`);
+                                        }}
+                                        className="text-[10px] text-primary-600 font-bold mt-1 hover:underline cursor-pointer"
+                                    >
+                                        View Full Booking →
+                                    </button>
+                                )}
                             </div>
                         </div>
 

@@ -998,17 +998,14 @@ const WorkerBookings = () => {
                     </button>
                   )}
                   <button
+                    type="button"
                     onClick={() => {
                       const id = selectedBooking._id;
-                      const url = `/admin/bookings/${id}`;
-                      const win = window.open(url, '_blank');
-                      if (!win) {
-                        setSelectedBooking(null);
-                        navigate(url);
-                      }
+                      setSelectedBooking(null);
+                      navigate(`/admin/bookings/${id}`);
                     }}
                     className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md shadow-blue-500/20 transition-colors flex items-center gap-1.5 cursor-pointer"
-                    title="Opens full booking details in a new tab"
+                    title="Opens full booking details"
                   >
                     Open Full Admin Page <FiExternalLink />
                   </button>
