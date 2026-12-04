@@ -428,6 +428,7 @@ const getBookingById = async (req, res) => {
       : [];
 
     const statusLower = String(baseBooking.status || '').toLowerCase();
+    const isCompleted = statusLower === 'completed';
     const isTerminal = TERMINAL_STATUSES.has(statusLower);
     const hasOpenWorkerAssignment = workerAssignments.some(
       (a) =>
@@ -435,6 +436,13 @@ const getBookingById = async (req, res) => {
         a.completionStatus !== 'OTP_VERIFIED' &&
         (a.visitOtpStatus === 'VERIFIED' || Boolean(a.workStartedAt))
     );
+    const isUnstartedWorkerBooking =
+      bookingDomain === 'WORKER_BOOKING' &&
+      !isTerminal &&
+      !hasOpenWorkerAssignment &&
+      workerAssignments.some(
+        (a) => a.assignmentStatus === 'CONFIRMED' && a.completionStatus !== 'OTP_VERIFIED'
+      );
     const canForceComplete = bookingDomain === 'VENDOR_BOOKING'
       ? !isTerminal
       : hasOpenWorkerAssignment;
@@ -445,9 +453,14 @@ const getBookingById = async (req, res) => {
       bookingDomain,
       resolvedBookingId: booking?._id || null,
       resolvedWorkerRequestId: effectiveWorkerRequestId,
+      isCompleted,
+      isTerminal,
       canCancel: !isTerminal && !(bookingDomain === 'WORKER_BOOKING' && ['in_progress', 'partially_completed'].includes(statusLower)),
+      canCancelViaDispute: !isTerminal,
       canOpenDispute: Boolean(baseBooking.userId || baseBooking.vendorId || baseBooking.workerId || workerAssignments.length),
       canForceComplete,
+      hasOpenWorkerAssignment,
+      isUnstartedWorkerBooking,
       canRefund: refundCap !== null && refundCap > 0,
       refundCap: refundCap ?? 0,
       openDisputesCount,

@@ -220,7 +220,16 @@ const BookingDetailsPage = () => {
     }
 
     const bookingDomain = booking?.capabilities?.bookingDomain || (booking?.providerType === 'WORKER' ? 'WORKER_BOOKING' : 'VENDOR_BOOKING');
-    const isWorkerSplit = bookingDomain === 'WORKER_BOOKING' && resolutionType === 'PARTIAL_SETTLEMENT' && (booking?.workerAssignments?.length > 0);
+    const selectedDisputeObj = (booking?.disputes || []).find((d) => String(d._id) === String(targetDisputeId)) || null;
+    const targetedAsgnId = selectedDisputeObj?.assignmentId || resolveAssignmentId || booking?.workerAssignments?.[0]?._id;
+    const targetedAsgn = (booking?.workerAssignments || []).find((a) => String(a._id) === String(targetedAsgnId)) || null;
+    const targetedAsgnOpen = Boolean(
+      targetedAsgn &&
+      targetedAsgn.assignmentStatus === 'CONFIRMED' &&
+      targetedAsgn.completionStatus === 'PENDING' &&
+      ['PENDING', 'FAILED'].includes(targetedAsgn.settlementStatus)
+    );
+    const isWorkerSplit = bookingDomain === 'WORKER_BOOKING' && resolutionType === 'PARTIAL_SETTLEMENT' && targetedAsgnOpen && Boolean(booking?.capabilities?.hasOpenWorkerAssignment);
     const selectedOpt = RESOLUTION_OPTIONS.find((r) => r.id === resolutionType);
 
     const payload = {
@@ -326,6 +335,9 @@ const BookingDetailsPage = () => {
 
   const bookingDomain = booking.capabilities?.bookingDomain || (booking.providerType === 'WORKER' ? 'WORKER_BOOKING' : 'VENDOR_BOOKING');
   const isWorkerBooking = bookingDomain === 'WORKER_BOOKING';
+  const statusLower = String(booking.status || '').toLowerCase();
+  const isCompletedBooking = booking.capabilities?.isCompleted ?? (statusLower === 'completed');
+  const isTerminalBooking = booking.capabilities?.isTerminal ?? ['completed', 'cancelled', 'rejected', 'expired'].includes(statusLower);
   const openDisputes = (booking.disputes || []).filter((d) => !TERMINAL_DISPUTE_STATUSES.has(d.status));
   const showCancelBtn = canCancelPerm && (booking.capabilities?.canCancel ?? canCancelAdminBooking(booking, { isWorker: isWorkerBooking }));
   const availableParties = [
@@ -334,18 +346,46 @@ const BookingDetailsPage = () => {
     booking.capabilities?.parties?.vendor && { value: 'VENDOR', label: `Vendor (${booking.vendorId?.businessName || booking.vendorId?.name || 'Vendor'})` }
   ].filter(Boolean);
 
+  const canForceComplete = Boolean(booking.capabilities?.canForceComplete);
+  const hasOpenWorkerAssignment = Boolean(booking.capabilities?.hasOpenWorkerAssignment);
+  const refundCap = Number(booking.capabilities?.refundCap || 0);
+  const selectedDisputeObj = openDisputes.find((d) => String(d._id) === String(targetDisputeId)) || null;
+  const targetedAsgnId = selectedDisputeObj?.assignmentId || resolveAssignmentId || booking.workerAssignments?.[0]?._id;
+  const targetedAsgn = (booking.workerAssignments || []).find((a) => String(a._id) === String(targetedAsgnId)) || null;
+  const targetedAsgnOpen = Boolean(
+    targetedAsgn &&
+    targetedAsgn.assignmentStatus === 'CONFIRMED' &&
+    targetedAsgn.completionStatus === 'PENDING' &&
+    ['PENDING', 'FAILED'].includes(targetedAsgn.settlementStatus)
+  );
+  const unstartedWorkerJob = isWorkerBooking && (
+    booking.capabilities?.isUnstartedWorkerBooking ??
+    (targetedAsgnOpen && targetedAsgn?.visitOtpStatus !== 'VERIFIED' && !targetedAsgn?.workStartedAt)
+  );
+  const isWorkerPartialSplit = isWorkerBooking && resolutionType === 'PARTIAL_SETTLEMENT' && targetedAsgnOpen && hasOpenWorkerAssignment;
+
   const selectedResolutionOpt = RESOLUTION_OPTIONS.find((r) => r.id === resolutionType);
   const filteredResolutionOptions = RESOLUTION_OPTIONS.filter((opt) => {
     if (!opt.domains.includes(bookingDomain)) return false;
     if (opt.requiresDispute && !targetDisputeId) return false;
+    if (isTerminalBooking && ['ADMIN_COMPLETION_OVERRIDE', 'BOOKING_CANCELLED_BY_ADMIN'].includes(opt.id)) return false;
+    if (opt.id === 'FARMER_PAYMENT_DEFAULT' && (isTerminalBooking && (statusLower !== 'completed' || booking.paymentStatus === 'success'))) return false;
     return true;
   });
-  const canForceComplete = Boolean(booking.capabilities?.canForceComplete);
-  const unstartedWorkerJob = isWorkerBooking && (booking.workerAssignments?.length > 0) && !canForceComplete;
-  const isOptionDisabled = (opt) =>
-    (opt.id === 'ADMIN_COMPLETION_OVERRIDE' && !canForceComplete) ||
-    (unstartedWorkerJob && ['PARTIAL_SETTLEMENT', 'FULL_REFUND_TO_FARMER'].includes(opt.id));
-  const isWorkerPartialSplit = isWorkerBooking && resolutionType === 'PARTIAL_SETTLEMENT' && (booking.workerAssignments?.length > 0);
+
+  const getOptionDisableReason = (opt) => {
+    if (opt.id === 'ADMIN_COMPLETION_OVERRIDE' && !canForceComplete) {
+      return isWorkerBooking ? 'Work has not started yet' : 'Not available in this status';
+    }
+    if (unstartedWorkerJob && ['PARTIAL_SETTLEMENT', 'FULL_REFUND_TO_FARMER'].includes(opt.id)) {
+      return 'Work not started — cancel instead';
+    }
+    const usesWorkerEndOtpRule = isWorkerBooking && targetedAsgnOpen && hasOpenWorkerAssignment;
+    if (!usesWorkerEndOtpRule && ['PARTIAL_SETTLEMENT', 'FULL_REFUND_TO_FARMER'].includes(opt.id) && refundCap <= 0) {
+      return 'No refundable online payment left';
+    }
+    return '';
+  };
 
   const handleBack = () => {
     if (window.history.state?.idx > 0) {
@@ -413,20 +453,24 @@ const BookingDetailsPage = () => {
             <button
               type="button"
               onClick={openDisputeModal}
-              className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-900 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              className={
+                isTerminalBooking && openDisputes.length === 0
+                  ? 'px-3 py-1.5 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer'
+                  : 'px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-900 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer'
+              }
             >
-              <FiAlertTriangle className="w-3.5 h-3.5 text-amber-700" />
-              Open Dispute
+              <FiAlertTriangle className={`w-3.5 h-3.5 ${isTerminalBooking && openDisputes.length === 0 ? 'text-gray-500' : 'text-amber-700'}`} />
+              {isTerminalBooking && openDisputes.length === 0 ? 'Report Issue' : 'Open Dispute'}
             </button>
           )}
-          {canManageDisputes && (
+          {canManageDisputes && (openDisputes.length > 0 || !isTerminalBooking) && (
             <button
               type="button"
               onClick={() => openResolveModal(null)}
               className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
             >
               <FiShield className="w-3.5 h-3.5" />
-              Resolve / Intervene
+              {openDisputes.length > 0 ? `Resolve Dispute (${openDisputes.length})` : 'Intervene'}
             </button>
           )}
           {showCancelBtn && (
@@ -558,15 +602,26 @@ const BookingDetailsPage = () => {
               <h2 className="font-bold text-gray-800 flex items-center gap-2">
                 <FiMessageSquare className="text-primary-600" /> Support Tickets & Disputes
               </h2>
-              {canLogSupport && availableParties.length > 0 && (
-                <button
-                  type="button"
-                  onClick={openDisputeModal}
-                  className="text-xs font-bold text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
-                >
-                  + Log New Dispute
-                </button>
-              )}
+              <div className="flex items-center gap-3 flex-wrap">
+                {canManageDisputes && isTerminalBooking && openDisputes.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openResolveModal(null)}
+                    className="text-xs font-bold text-gray-600 hover:text-gray-900 hover:underline cursor-pointer"
+                  >
+                    Post-Booking Adjustment
+                  </button>
+                )}
+                {canLogSupport && availableParties.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={openDisputeModal}
+                    className="text-xs font-bold text-amber-700 hover:text-amber-800 hover:underline cursor-pointer"
+                  >
+                    + Log New Dispute
+                  </button>
+                )}
+              </div>
             </div>
 
             {(!booking.disputes?.length && !booking.supportTickets?.length) ? (
@@ -1083,8 +1138,18 @@ const BookingDetailsPage = () => {
       </Modal>
 
       {/* Supervisor Resolution / Intervention Modal */}
-      <Modal isOpen={showResolveModal} onClose={() => !resolving && setShowResolveModal(false)} title="Supervisor Booking Resolution" size="md">
+      <Modal
+        isOpen={showResolveModal}
+        onClose={() => !resolving && setShowResolveModal(false)}
+        title={targetDisputeId ? 'Resolve Dispute' : (isTerminalBooking ? 'Post-Booking Adjustment' : 'Supervisor Booking Intervention')}
+        size="md"
+      >
         <form onSubmit={handleResolveSubmit} className="space-y-4">
+          {isCompletedBooking && !targetDisputeId && (
+            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-600">
+              This booking is already <b>COMPLETED</b>. Only post-completion adjustments (refunds, provider penalties, or custom notes) are available.
+            </div>
+          )}
           {resolveError && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
               {resolveError}
@@ -1138,13 +1203,11 @@ const BookingDetailsPage = () => {
             >
               <option value="">Select resolution…</option>
               {filteredResolutionOptions.map((opt) => {
-                const disabled = isOptionDisabled(opt);
-                const disabledHint = unstartedWorkerJob
-                  ? ' (Work not started — cancel instead)'
-                  : (opt.id === 'ADMIN_COMPLETION_OVERRIDE' ? ' (Not available in this status)' : '');
+                const disableReason = getOptionDisableReason(opt);
+                const disabled = Boolean(disableReason);
                 return (
                   <option key={opt.id} value={opt.id} disabled={disabled}>
-                    {opt.label}{disabled ? disabledHint : ''}
+                    {opt.label}{disabled ? ` (${disableReason})` : ''}
                   </option>
                 );
               })}

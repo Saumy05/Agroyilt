@@ -411,3 +411,117 @@ test('addBookingSupportNote, openBookingDispute, and resolveBookingIssue enforce
   const cancelledReq = await WorkerBookingRequest.findById(openReqId).lean();
   assert.equal(cancelledReq.status, 'cancelled');
 });
+
+test('completed & settled WORKER_BOOKING reports accurate capabilities, blocks invalid overrides/cancels, and allows post-completion refund', async () => {
+  const farmer = await User.create({ name: 'Completed Worker Farmer', phone: String(phoneSeq++), wallet: { balance: 0 } });
+  const worker = await Worker.create({
+    name: 'Settled Worker',
+    phone: String(phoneSeq++),
+    workerType: 'WORKER',
+    approvalStatus: 'approved',
+    isActive: true
+  });
+
+  const reqId = oid();
+  const bookingId = oid();
+  const asgnId = oid();
+
+  await WorkerBookingRequest.collection.insertOne({
+    _id: reqId,
+    farmerId: farmer._id,
+    bookingNumber: 'WRK-DONE-900',
+    workTitle: 'Sowing Work',
+    bookingType: 'THEKA',
+    bookingMode: 'INDIVIDUAL',
+    status: 'completed',
+    paymentMethod: 'online',
+    paymentStatus: 'success',
+    amountPaid: 500,
+    financialSnapshot: { totalPayable: 500 },
+    refundAmount: 0,
+    finalBookingIds: [bookingId],
+    location: { city: 'Satna', districtName: 'Satna' },
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  await Booking.collection.insertOne({
+    _id: bookingId,
+    bookingNumber: 'WRK-DONE-900',
+    userId: farmer._id,
+    workerId: worker._id,
+    workerRequestId: reqId,
+    providerType: 'WORKER',
+    serviceName: 'Sowing Work',
+    scheduledDate: new Date(),
+    status: BOOKING_STATUS.COMPLETED,
+    districtName: 'Satna',
+    address: { district: 'Satna' },
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  await IndWorkerAssignment.collection.insertOne({
+    _id: asgnId,
+    parentRequestId: reqId,
+    farmerId: farmer._id,
+    workerId: worker._id,
+    legacyBookingId: bookingId,
+    bookingType: 'THEKA',
+    agreedRate: 450,
+    grossAmount: 450,
+    commissionRate: 10,
+    commissionAmount: 45,
+    netEarning: 405,
+    assignmentStatus: 'CONFIRMED',
+    visitOtpStatus: 'VERIFIED',
+    workStatus: 'SUBMITTED',
+    completionStatus: 'OTP_VERIFIED',
+    settlementStatus: 'SETTLED',
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+
+  const detail = await call(adminBookingCtl.getBookingById, { params: { id: String(bookingId) }, user: superAdmin() });
+  assert.equal(detail.statusCode, 200);
+  const caps = detail.body.data.capabilities;
+  assert.equal(caps.isCompleted, true);
+  assert.equal(caps.isTerminal, true);
+  assert.equal(caps.canForceComplete, false);
+  assert.equal(caps.canCancelViaDispute, false);
+  assert.equal(caps.isUnstartedWorkerBooking, false);
+  assert.equal(caps.hasOpenWorkerAssignment, false);
+  assert.equal(caps.refundCap, 500);
+
+  // Completion override & cancel via dispute are rejected cleanly on a completed booking
+  const overrideRes = await call(adminBookingCtl.resolveBookingIssue, {
+    params: { id: String(bookingId) },
+    body: { resolutionType: 'ADMIN_COMPLETION_OVERRIDE', resolutionNotes: 'Invalid override attempt' },
+    user: superAdmin()
+  });
+  assert.equal(overrideRes.statusCode, 400);
+
+  const cancelRes = await call(adminBookingCtl.resolveBookingIssue, {
+    params: { id: String(bookingId) },
+    body: { resolutionType: 'BOOKING_CANCELLED_BY_ADMIN', resolutionNotes: 'Invalid cancel attempt' },
+    user: superAdmin()
+  });
+  assert.equal(cancelRes.statusCode, 400);
+  assert.equal((await WorkerBookingRequest.findById(reqId).lean()).status, 'completed');
+
+  // Post-completion partial refund succeeds cleanly and credits farmer wallet without hitting End-OTP 409
+  const refundRes = await call(adminBookingCtl.resolveBookingIssue, {
+    params: { id: String(bookingId) },
+    body: { resolutionType: 'PARTIAL_SETTLEMENT', refundAmount: 200, resolutionNotes: 'Post-completion quality refund' },
+    user: superAdmin()
+  });
+  assert.equal(refundRes.statusCode, 200, JSON.stringify(refundRes.body));
+
+  const [updatedReq, updatedFarmer, updatedWallet] = await Promise.all([
+    WorkerBookingRequest.findById(reqId).lean(),
+    User.findById(farmer._id).lean(),
+    Wallet.findOne({ userId: farmer._id, userModel: 'User' }).lean()
+  ]);
+  assert.equal(updatedReq.status, 'completed');
+  assert.equal(updatedReq.refundAmount, 200);
+  assert.equal(updatedFarmer.wallet.balance, 200);
+  assert.equal(updatedWallet.balance, 200);
+});

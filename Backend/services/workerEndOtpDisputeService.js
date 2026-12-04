@@ -159,11 +159,18 @@ const reportEndOtpUnavailable = async ({ assignmentId, workerId, reason, notes =
   return { assignment: await IndWorkerAssignment.findById(a._id), dispute };
 };
 
-/** True when support's decision on this dispute is about one worker job's pay (handled here). */
+/** True when support's decision on this dispute is about one unfinished worker job's pay (handled here). */
 const appliesTo = async (dispute) => {
   if (!dispute || dispute.bookingDomain !== 'WORKER_BOOKING' || !dispute.assignmentId) return false;
-  const a = await IndWorkerAssignment.findById(dispute.assignmentId).select('bookingType').lean();
-  return !!a;
+  const a = await IndWorkerAssignment.findById(dispute.assignmentId)
+    .select('bookingType assignmentStatus completionStatus settlementStatus')
+    .lean();
+  if (!a) return false;
+  return (
+    a.assignmentStatus === 'CONFIRMED' &&
+    a.completionStatus === 'PENDING' &&
+    ['PENDING', 'FAILED'].includes(a.settlementStatus)
+  );
 };
 
 /**

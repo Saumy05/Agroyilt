@@ -12,13 +12,14 @@ import { refreshAdminCounts } from '../../utils/adminCounts';
 
 const TERMINAL = ['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed'];
 const RESOLUTIONS = [
-    { id: 'ADMIN_COMPLETION_OVERRIDE', label: 'Complete booking without End OTP (bill from recorded work)' },
-    { id: 'FULL_REFUND_TO_FARMER', label: 'Full refund to farmer', amount: 'refundAmount' },
-    { id: 'PARTIAL_SETTLEMENT', label: 'Partial settlement (refund part to farmer)', amount: 'refundAmount' },
-    { id: 'FARMER_PAYMENT_DEFAULT', label: 'Farmer must pay: close booking, pay vendor from platform, add dues to farmer' },
-    { id: 'VENDOR_PENALTY', label: 'Penalise vendor', amount: 'vendorPenaltyAmount' },
-    { id: 'BOOKING_CANCELLED_BY_ADMIN', label: 'Cancel booking' },
-    { id: 'CUSTOM_RESOLUTION', label: 'Other / custom resolution' }
+    { id: 'ADMIN_COMPLETION_OVERRIDE', label: 'Complete booking without End OTP (bill from recorded work)', domains: ['VENDOR_BOOKING', 'WORKER_BOOKING'] },
+    { id: 'FULL_REFUND_TO_FARMER', label: 'Full refund to farmer', amount: 'refundAmount', domains: ['VENDOR_BOOKING', 'WORKER_BOOKING'] },
+    { id: 'PARTIAL_SETTLEMENT', label: 'Partial settlement (refund part to farmer)', amount: 'refundAmount', domains: ['VENDOR_BOOKING', 'WORKER_BOOKING'] },
+    { id: 'FARMER_PAYMENT_DEFAULT', label: 'Farmer must pay: close booking, pay vendor from platform, add dues to farmer', domains: ['VENDOR_BOOKING'] },
+    { id: 'VENDOR_PENALTY', label: 'Penalise vendor', amount: 'vendorPenaltyAmount', domains: ['VENDOR_BOOKING'] },
+    { id: 'WORKER_PENALTY', label: 'Penalise worker', amount: 'workerPayoutAdjustment', domains: ['WORKER_BOOKING'] },
+    { id: 'BOOKING_CANCELLED_BY_ADMIN', label: 'Cancel booking', domains: ['VENDOR_BOOKING', 'WORKER_BOOKING'] },
+    { id: 'CUSTOM_RESOLUTION', label: 'Other / custom resolution', domains: ['VENDOR_BOOKING', 'WORKER_BOOKING'] }
 ];
 const bookingOf = (d) => d?.vendorBookingId || d?.workerRequestId || null;
 const inr = (n) => `₹${(Math.round(Number(n || 0) * 100) / 100).toLocaleString('en-IN')}`;
@@ -570,16 +571,29 @@ const AdminDisputes = () => {
                                         <WorkerJobDecision job={selectedDispute.workerJob} pct={workerPct} setPct={setWorkerPct} cashCollected={cashCollected} setCashCollected={setCashCollected} />
                                     ) : (<>
                                     {selectedDispute.workerJob && (
-                                        <p className="text-[11px] p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-gray-600">{selectedDispute.workerJob.staleDay ? `This dispute is about day ${selectedDispute.workerJob.disputeDay}, which is already closed. It cannot change another day's pay. ` : `This worker job is already completed or cancelled${selectedDispute.workerJob.ruling ? ` (worker got ${selectedDispute.workerJob.ruling.workerPercent}%)` : ''}. `}Dismiss the dispute if nothing else is needed.</p>
+                                        <p className="text-[11px] p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-gray-600">{selectedDispute.workerJob.staleDay ? `This dispute is about day ${selectedDispute.workerJob.disputeDay}, which is already closed. It cannot change another day's pay. ` : `This worker job is already completed or cancelled${selectedDispute.workerJob.ruling ? ` (worker got ${selectedDispute.workerJob.ruling.workerPercent}%)` : ''}. You can issue a post-booking refund, penalise the worker, or dismiss the dispute.`}</p>
                                     )}
-                                    <select
-                                        value={resolutionType}
-                                        onChange={(e) => setResolutionType(e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
-                                    >
-                                        <option value="">Select resolution…</option>
-                                        {RESOLUTIONS.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
-                                    </select>
+                                    {(() => {
+                                        const linkedStatus = String(bookingOf(selectedDispute)?.status || '').toLowerCase();
+                                        const isTerminalBooking = ['completed', 'cancelled', 'rejected', 'expired'].includes(linkedStatus);
+                                        const domain = selectedDispute.bookingDomain;
+                                        const filteredOptions = RESOLUTIONS.filter((r) => {
+                                            if (domain && !r.domains.includes(domain)) return false;
+                                            if (isTerminalBooking && ['ADMIN_COMPLETION_OVERRIDE', 'BOOKING_CANCELLED_BY_ADMIN'].includes(r.id)) return false;
+                                            if (r.id === 'FARMER_PAYMENT_DEFAULT' && ['cancelled', 'rejected', 'expired'].includes(linkedStatus)) return false;
+                                            return true;
+                                        });
+                                        return (
+                                            <select
+                                                value={resolutionType}
+                                                onChange={(e) => setResolutionType(e.target.value)}
+                                                className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
+                                            >
+                                                <option value="">Select resolution…</option>
+                                                {filteredOptions.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+                                            </select>
+                                        );
+                                    })()}
                                     {RESOLUTIONS.find(r => r.id === resolutionType)?.amount && (
                                         <input
                                             type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)}

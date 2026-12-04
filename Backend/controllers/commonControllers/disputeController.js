@@ -1048,8 +1048,8 @@ async function _handleCompletionOverride(dispute, adminId, adminName) {
     const booking = await Booking.findById(dispute.vendorBookingId);
     if (!booking) throw new Error('Vendor booking not found for completion override');
 
-    const nonCompletableStatuses = ['completed', 'cancelled', 'rejected'];
-    if (nonCompletableStatuses.includes(booking.status)) {
+    const nonCompletableStatuses = ['completed', 'cancelled', 'rejected', 'expired'];
+    if (nonCompletableStatuses.includes(String(booking.status || '').toLowerCase())) {
       throw new Error(`Booking is already in ${booking.status} state; cannot override`);
     }
 
@@ -1069,8 +1069,13 @@ async function _handleCompletionOverride(dispute, adminId, adminName) {
     await booking.save();
 
   } else if (dispute.bookingDomain === 'WORKER_BOOKING') {
-    // Mark specific assignment or all assignments as OTP_VERIFIED → trigger settlement
-    const { processFarmerBookingRefund } = require('../../services/workerFinancialService');
+    if (dispute.workerRequestId) {
+      const parentReq = await WorkerBookingRequest.findById(dispute.workerRequestId).select('status').lean();
+      const parentStatus = String(parentReq?.status || '').toLowerCase();
+      if (['completed', 'cancelled', 'rejected', 'expired'].includes(parentStatus)) {
+        throw new Error(`Booking is already in ${parentReq.status} state; cannot override`);
+      }
+    }
 
     const assignmentFilter = { parentRequestId: dispute.workerRequestId, assignmentStatus: { $ne: 'CANCELLED' } };
     if (dispute.assignmentId) assignmentFilter._id = dispute.assignmentId;
@@ -1080,6 +1085,7 @@ async function _handleCompletionOverride(dispute, adminId, adminName) {
 
     const settlementSvc = require('../../services/workerSettlementService');
     const IndAssign = require('../../models/IndWorkerAssignment');
+    let overriddenCount = 0;
     for (const asgn of assignments) {
       // Atomic claim: only an open assignment can be force-completed, and only once.
       const claimed = await IndAssign.findOneAndUpdate(
@@ -1091,8 +1097,12 @@ async function _handleCompletionOverride(dispute, adminId, adminName) {
         { new: true }
       );
       if (!claimed) continue; // already completed / settled / cancelled — nothing to override
+      overriddenCount += 1;
       const r = await settlementSvc.settleAssignment(asgn._id);
       if (r.error) console.error('[completionOverride settlement]', r.error.message);
+    }
+    if (overriddenCount === 0) {
+      throw new Error('No open worker assignment left to complete; booking is already completed or cancelled.');
     }
 
     // advance the parent (and pay the reserve refund) exactly once, via the shared path
@@ -1106,7 +1116,7 @@ async function _cancelBookingForDispute(dispute, adminId, adminName, reason) {
   if (dispute.bookingDomain === 'VENDOR_BOOKING' && dispute.vendorBookingId) {
     const booking = await Booking.findById(dispute.vendorBookingId);
     if (!booking) throw new Error('Vendor booking not found');
-    if (['completed', 'cancelled'].includes(booking.status)) {
+    if (['completed', 'cancelled', 'rejected', 'expired'].includes(String(booking.status || '').toLowerCase())) {
       throw new Error(`Cannot cancel booking in ${booking.status} state`);
     }
     booking.status             = 'cancelled';
@@ -1116,6 +1126,11 @@ async function _cancelBookingForDispute(dispute, adminId, adminName, reason) {
     await booking.save();
 
   } else if (dispute.bookingDomain === 'WORKER_BOOKING' && dispute.workerRequestId) {
+    const reqDoc = await WorkerBookingRequest.findById(dispute.workerRequestId).select('status').lean();
+    if (!reqDoc) throw new Error('Worker booking request not found');
+    if (['completed', 'cancelled', 'rejected', 'expired'].includes(String(reqDoc.status || '').toLowerCase())) {
+      throw new Error(`Cannot cancel booking in ${reqDoc.status} state`);
+    }
     // Cancel all active assignments
     await IndWorkerAssignment.updateMany(
       { parentRequestId: dispute.workerRequestId, assignmentStatus: { $in: ['CONFIRMED', 'JOURNEY_STARTED', 'ARRIVED'] } },
