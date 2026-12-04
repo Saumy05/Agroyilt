@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   FiHelpCircle, FiSearch, FiFilter, FiCheckCircle,
   FiMessageSquare, FiUser, FiMail, FiPhone, FiClock,
@@ -41,6 +42,7 @@ const ago = (d) => {
 };
 
 const AdminSupport = () => {
+  const [searchParams] = useSearchParams();
   const [tickets, setTickets] = useState([]);
   const [stats, setStats] = useState({
     open: 0,
@@ -148,6 +150,13 @@ const AdminSupport = () => {
     e?.preventDefault();
     fetchTickets(1);
   };
+
+  const ticketIdParam = searchParams.get('ticketId');
+  useEffect(() => {
+    if (ticketIdParam) {
+      handleOpenTicket({ _id: ticketIdParam });
+    }
+  }, [ticketIdParam]);
 
   // Open ticket conversation & details
   const handleOpenTicket = async (ticket) => {
@@ -773,9 +782,28 @@ const AdminSupport = () => {
               <div className="p-3.5 bg-gray-50 rounded-2xl border border-gray-100 space-y-1 text-xs">
                 <span className="text-[10px] font-black uppercase tracking-wider text-gray-400 block">Context & Category</span>
                 <p className="font-bold text-gray-800">{selectedTicket.category}</p>
-                {selectedTicket.bookingNumber && (
-                  <p className="text-primary-700 font-bold text-[11px]">Booking: #{selectedTicket.bookingNumber}</p>
-                )}
+                {(selectedTicket.bookingId || selectedTicket.workerRequestId || selectedTicket.bookingNumber) && (() => {
+                  const targetBookingRef =
+                    selectedTicket.bookingId?._id ||
+                    selectedTicket.bookingId ||
+                    selectedTicket.workerRequestId?._id ||
+                    selectedTicket.workerRequestId ||
+                    selectedTicket.bookingNumber;
+                  return (
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <p className="text-primary-700 font-bold text-[11px] truncate">
+                        Booking: #{selectedTicket.bookingNumber || selectedTicket.bookingId?.bookingNumber || selectedTicket.workerRequestId?.bookingNumber || targetBookingRef}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => window.open(`/admin/bookings/${encodeURIComponent(targetBookingRef)}`, '_blank')}
+                        className="px-2 py-0.5 bg-primary-50 hover:bg-primary-100 text-primary-700 rounded-md text-[10px] font-bold shrink-0 cursor-pointer"
+                      >
+                        View Booking →
+                      </button>
+                    </div>
+                  );
+                })()}
                 {selectedTicket.transactionId && (
                   <p className="text-gray-500 font-mono text-[10px] truncate">Txn: {selectedTicket.transactionId}</p>
                 )}
@@ -846,7 +874,7 @@ const AdminSupport = () => {
                   </div>
                 </div>
                 <a
-                  href="/admin/disputes"
+                  href={`/admin/disputes?disputeId=${selectedTicket.disputeId?._id || selectedTicket.disputeId}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shrink-0 shadow-md shadow-red-200 transition-all flex items-center justify-center gap-1.5"

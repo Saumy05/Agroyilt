@@ -1,4 +1,4 @@
-﻿import api from './api';
+import api from './api';
 
 export const adminBookingService = {
   // Get all bookings with filters and search
@@ -11,10 +11,10 @@ export const adminBookingService = {
     }
   },
 
-  // Get booking details by ID
+  // Get booking details by ID (supports Booking._id, WorkerBookingRequest._id, or bookingNumber)
   getBookingById: async (id) => {
     try {
-      const response = await api.get(`/admin/bookings/${id}`);
+      const response = await api.get(`/admin/bookings/${encodeURIComponent(id)}`);
       return response.data;
     } catch (error) {
       throw error.response?.data || { message: 'Failed to fetch booking details' };
@@ -38,6 +38,36 @@ export const adminBookingService = {
       return response.data;
     } catch (error) {
       throw error.response?.data || { message: 'Failed to cancel booking' };
+    }
+  },
+
+  // Log a support/phone call note on the booking audit trail
+  addSupportNote: async (id, note) => {
+    try {
+      const response = await api.post(`/admin/bookings/${id}/notes`, { note });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { message: 'Failed to save support note' };
+    }
+  },
+
+  // Open a Dispute directly from Booking Details on behalf of Farmer, Worker, or Vendor
+  openDispute: async (id, payload) => {
+    try {
+      const response = await api.post(`/admin/bookings/${id}/disputes`, payload);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { message: 'Failed to open dispute' };
+    }
+  },
+
+  // Supervisor-only: resolve an existing dispute or run an audited booking intervention
+  resolveBookingIssue: async (id, payload) => {
+    try {
+      const response = await api.post(`/admin/bookings/${id}/resolve`, payload);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { message: 'Failed to resolve booking issue' };
     }
   },
 

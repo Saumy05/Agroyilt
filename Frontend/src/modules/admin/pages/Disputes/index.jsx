@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
     FiAlertTriangle, FiSearch, FiFilter, FiCheckCircle,
     FiXCircle, FiClock, FiEye, FiMessageSquare, FiImage, FiLock
@@ -102,6 +103,7 @@ const WorkerJobDecision = ({ job, pct, setPct, cashCollected, setCashCollected }
 };
 
 const AdminDisputes = () => {
+    const [searchParams] = useSearchParams();
     const [disputes, setDisputes] = useState([]);
     const [loading, setLoading] = useState(true);
     const [statusFilter, setStatusFilter] = useState('');
@@ -126,6 +128,13 @@ const AdminDisputes = () => {
     useEffect(() => {
         fetchDisputes();
     }, [statusFilter]);
+
+    const disputeIdParam = searchParams.get('disputeId');
+    useEffect(() => {
+        if (disputeIdParam) {
+            handleViewDetails(disputeIdParam);
+        }
+    }, [disputeIdParam]);
 
     const fetchDisputes = async () => {
         try {
@@ -398,7 +407,7 @@ const AdminDisputes = () => {
                                     </div>
                                 </div>
                                 <button
-                                    onClick={() => window.open(`/admin/support`, '_blank')}
+                                    onClick={() => window.open(`/admin/support?ticketId=${selectedDispute.sourceTicketId?._id || selectedDispute.sourceTicketId || ''}`, '_blank')}
                                     className="px-3 py-1.5 bg-white border border-blue-200 text-blue-700 hover:bg-blue-100/50 rounded-xl text-xs font-bold transition-colors shrink-0"
                                 >
                                     Open Support Lane →
@@ -418,8 +427,24 @@ const AdminDisputes = () => {
                                 <p className="text-[10px] font-bold text-gray-400 uppercase mb-1">Booking Info</p>
                                 <p className="font-bold text-gray-800 text-sm">#{bookingOf(selectedDispute)?.bookingNumber}</p>
                                 <p className="text-xs text-gray-500">Status: {bookingOf(selectedDispute)?.status}</p>
-                                {selectedDispute.vendorBookingId?.userId?.name && (
-                                    <p className="text-xs text-gray-500 mt-1">Farmer: {selectedDispute.vendorBookingId.userId.name} · 📞 {selectedDispute.vendorBookingId.userId.phone}</p>
+                                {(selectedDispute.vendorBookingId?.userId?.name || selectedDispute.workerRequestId?.farmerId?.name) && (
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Farmer: {selectedDispute.vendorBookingId?.userId?.name || selectedDispute.workerRequestId?.farmerId?.name}
+                                        {(selectedDispute.vendorBookingId?.userId?.phone || selectedDispute.workerRequestId?.farmerId?.phone) &&
+                                            ` · 📞 ${selectedDispute.vendorBookingId?.userId?.phone || selectedDispute.workerRequestId?.farmerId?.phone}`}
+                                    </p>
+                                )}
+                                {selectedDispute.vendorBookingId?.vendorId && (
+                                    <p className="text-xs text-gray-500 mt-0.5">
+                                        Vendor: {selectedDispute.vendorBookingId.vendorId.businessName || selectedDispute.vendorBookingId.vendorId.name}
+                                        {selectedDispute.vendorBookingId.vendorId.phone && ` · 📞 ${selectedDispute.vendorBookingId.vendorId.phone}`}
+                                    </p>
+                                )}
+                                {selectedDispute.workerJob?.workerName && (
+                                    <p className="text-xs text-gray-500 mt-0.5">
+                                        Worker: {selectedDispute.workerJob.workerName}
+                                        {selectedDispute.workerJob.workerPhone && ` · 📞 ${selectedDispute.workerJob.workerPhone}`}
+                                    </p>
                                 )}
                                 <button
                                     onClick={() => window.open(`/admin/bookings/${bookingOf(selectedDispute)?._id}`, '_blank')}

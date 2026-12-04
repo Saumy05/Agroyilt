@@ -1,8 +1,144 @@
 const Booking = require('../../models/Booking');
+const WorkerBookingRequest = require('../../models/WorkerBookingRequest');
+const IndWorkerAssignment = require('../../models/IndWorkerAssignment');
+const Dispute = require('../../models/Dispute');
+const SupportTicket = require('../../models/SupportTicket');
+const AdminAuditLog = require('../../models/AdminAuditLog');
+const User = require('../../models/User');
+const Vendor = require('../../models/Vendor');
+const Worker = require('../../models/Worker');
+require('../../models/VendorEquipment');
+require('../../models/Service');
+require('../../models/Category');
 const { validationResult } = require('express-validator');
 const { BOOKING_STATUS } = require('../../utils/constants');
 const { buildAdminScopeFilter, verifyResourceScope } = require('../../utils/adminScopeHelper');
 const { notifySafe } = require('../../services/adminActionNotifier');
+const {
+  executeDisputeResolution,
+  attachRaisers,
+  computeRefundCap
+} = require('../commonControllers/disputeController');
+
+const TERMINAL_STATUSES = new Set(['completed', 'cancelled', 'rejected', 'expired']);
+const TERMINAL_DISPUTE_STATUSES = new Set(['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed']);
+const VALID_DISPUTE_REASONS = new Set([
+  'Quality Issue', 'Delay / Late Arrival', 'Payment Dispute', 'No Show',
+  'Poor Driver Behavior', 'OTP Refusal', 'Work Not Completed', 'Worker Absent',
+  'Underpayment', 'Overbilling', 'Other'
+]);
+
+const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const populateBookingQuery = (q) => q
+  .populate('userId', 'name phone email addresses')
+  .populate('vendorId', 'name businessName phone email address')
+  .populate('serviceId', 'title description iconUrl images')
+  .populate('equipmentId', 'name modelNumber images listingType')
+  .populate('categoryId', 'title slug unitLabel rentByUnit')
+  .populate('workerId', 'name phone workerType rating totalJobs completedJobs');
+
+const normalizeScopeResource = (booking, workerRequest) => {
+  if (booking) {
+    const obj = typeof booking.toObject === 'function' ? booking.toObject() : { ...booking };
+    if (workerRequest?.location) {
+      obj.address = obj.address && (obj.address.district || obj.address.city || obj.address.districtId)
+        ? obj.address
+        : workerRequest.location;
+      obj.districtId = obj.districtId || workerRequest.location.districtId;
+      obj.districtName = obj.districtName || workerRequest.location.districtName;
+      obj.stateId = obj.stateId || workerRequest.location.stateId;
+      obj.stateName = obj.stateName || workerRequest.location.stateName;
+      obj.subDistrictId = obj.subDistrictId || workerRequest.location.subDistrictId;
+      obj.subDistrictName = obj.subDistrictName || workerRequest.location.subDistrictName;
+    }
+    return obj;
+  }
+  const reqObj = typeof workerRequest.toObject === 'function' ? workerRequest.toObject() : { ...workerRequest };
+  return {
+    ...reqObj,
+    address: reqObj.location || {},
+    districtId: reqObj.location?.districtId,
+    districtName: reqObj.location?.districtName,
+    stateId: reqObj.location?.stateId,
+    stateName: reqObj.location?.stateName,
+    subDistrictId: reqObj.location?.subDistrictId,
+    subDistrictName: reqObj.location?.subDistrictName
+  };
+};
+
+/**
+ * Resolve an admin booking target from Booking._id, WorkerBookingRequest._id,
+ * IndWorkerAssignment._id, or human-readable bookingNumber.
+ */
+async function resolveAdminBookingTarget(idOrRef) {
+  const ref = String(idOrRef || '').trim().replace(/^#/, '');
+  if (!ref) return { booking: null, workerRequest: null, requestedAssignmentId: null };
+
+  const isOid = /^[0-9a-fA-F]{24}$/.test(ref);
+  let booking = null;
+  let workerRequest = null;
+  let requestedAssignmentId = null;
+
+  if (isOid) {
+    booking = await populateBookingQuery(Booking.findById(ref));
+    if (!booking) {
+      workerRequest = await WorkerBookingRequest.findById(ref)
+        .populate('farmerId', 'name phone email addresses')
+        .populate('workerId', 'name phone workerType rating totalJobs completedJobs')
+        .populate('teamLeaderId', 'name phone workerType');
+
+      if (workerRequest) {
+        const linkedBookingId = workerRequest.finalBookingId || workerRequest.finalBookingIds?.[0] || null;
+        if (linkedBookingId) {
+          booking = await populateBookingQuery(Booking.findById(linkedBookingId));
+        }
+        if (!booking) {
+          booking = await populateBookingQuery(Booking.findOne({ workerRequestId: workerRequest._id }));
+        }
+      }
+    }
+    if (!booking && !workerRequest) {
+      const asgn = await IndWorkerAssignment.findById(ref).select('legacyBookingId parentRequestId').lean();
+      if (asgn) {
+        requestedAssignmentId = asgn._id;
+        if (asgn.legacyBookingId) {
+          booking = await populateBookingQuery(Booking.findById(asgn.legacyBookingId));
+        }
+        if (asgn.parentRequestId) {
+          workerRequest = await WorkerBookingRequest.findById(asgn.parentRequestId)
+            .populate('farmerId', 'name phone email addresses')
+            .populate('workerId', 'name phone workerType rating totalJobs completedJobs')
+            .populate('teamLeaderId', 'name phone workerType');
+        }
+      }
+    }
+  } else {
+    const exactRx = new RegExp(`^${escapeRegex(ref)}$`, 'i');
+    booking = await populateBookingQuery(Booking.findOne({ bookingNumber: exactRx }));
+    if (!booking) {
+      workerRequest = await WorkerBookingRequest.findOne({ bookingNumber: exactRx })
+        .populate('farmerId', 'name phone email addresses')
+        .populate('workerId', 'name phone workerType rating totalJobs completedJobs')
+        .populate('teamLeaderId', 'name phone workerType');
+      if (workerRequest) {
+        const linkedBookingId = workerRequest.finalBookingId || workerRequest.finalBookingIds?.[0] || null;
+        if (linkedBookingId) {
+          booking = await populateBookingQuery(Booking.findById(linkedBookingId));
+        }
+      }
+    }
+  }
+
+  if (booking && !workerRequest && booking.workerRequestId) {
+    workerRequest = await WorkerBookingRequest.findById(booking.workerRequestId)
+      .populate('farmerId', 'name phone email addresses')
+      .populate('workerId', 'name phone workerType rating totalJobs completedJobs')
+      .populate('teamLeaderId', 'name phone workerType');
+  }
+
+  return { booking, workerRequest, requestedAssignmentId };
+}
 
 /**
  * Get all bookings with filters and search
@@ -51,12 +187,24 @@ const getAllBookings = async (req, res) => {
       if (endDate) query.scheduledDate.$lte = new Date(endDate);
     }
 
-    // Search by booking number or service name
-    if (search) {
-      query.$or = [
-        { bookingNumber: { $regex: search, $options: 'i' } },
-        { serviceName: { $regex: search, $options: 'i' } }
-      ];
+    // Search by booking number, service name, or farmer/vendor/worker name or phone
+    if (search && String(search).trim()) {
+      const trimmed = String(search).trim().replace(/^#/, '');
+      if (trimmed) {
+        const searchRx = { $regex: escapeRegex(trimmed), $options: 'i' };
+        const [matchedUsers, matchedVendors, matchedWorkers] = await Promise.all([
+          User.find({ $or: [{ name: searchRx }, { phone: searchRx }] }).select('_id').lean(),
+          Vendor.find({ $or: [{ businessName: searchRx }, { name: searchRx }, { phone: searchRx }] }).select('_id').lean(),
+          Worker.find({ $or: [{ name: searchRx }, { phone: searchRx }] }).select('_id').lean()
+        ]);
+        query.$or = [
+          { bookingNumber: searchRx },
+          { serviceName: searchRx },
+          ...(matchedUsers.length ? [{ userId: { $in: matchedUsers.map((u) => u._id) } }] : []),
+          ...(matchedVendors.length ? [{ vendorId: { $in: matchedVendors.map((v) => v._id) } }] : []),
+          ...(matchedWorkers.length ? [{ workerId: { $in: matchedWorkers.map((w) => w._id) } }] : [])
+        ];
+      }
     }
 
     // Apply Geographic Scope Filter for scoped Admins
@@ -124,21 +272,14 @@ const getAllBookings = async (req, res) => {
 };
 
 /**
- * Get booking details by ID
+ * Get booking details by ID (supports Booking._id, WorkerBookingRequest._id, IndWorkerAssignment._id, or bookingNumber)
  */
 const getBookingById = async (req, res) => {
   try {
     const { id } = req.params;
+    const { booking, workerRequest, requestedAssignmentId } = await resolveAdminBookingTarget(id);
 
-    const booking = await Booking.findById(id)
-      .populate('userId', 'name phone email addresses')
-      .populate('vendorId', 'name businessName phone email address')
-      .populate('serviceId', 'title description iconUrl images')
-      .populate('equipmentId', 'name modelNumber images listingType')
-      .populate('categoryId', 'title slug unitLabel rentByUnit')
-      .populate('workerId', 'name phone rating totalJobs completedJobs');
-
-    if (!booking) {
+    if (!booking && !workerRequest) {
       return res.status(404).json({
         success: false,
         message: 'Booking not found'
@@ -146,47 +287,192 @@ const getBookingById = async (req, res) => {
     }
 
     // IDOR protection: verify booking is within admin's geographic scope
-    if (!verifyResourceScope(req.user, booking.toObject ? booking.toObject() : booking, 'booking')) {
+    if (!verifyResourceScope(req.user, normalizeScopeResource(booking, workerRequest), 'booking')) {
       return res.status(403).json({
         success: false,
         message: 'Access denied. This booking is outside your assigned geographic scope.'
       });
     }
 
+    const baseBooking = booking ? booking.toObject() : {
+      _id: workerRequest._id,
+      bookingNumber: workerRequest.bookingNumber,
+      status: workerRequest.status,
+      providerType: 'WORKER',
+      serviceName: workerRequest.workTitle || workerRequest.workCategory || 'Worker Request',
+      serviceCategory: workerRequest.workCategory || '',
+      scheduledDate: workerRequest.scheduledDate || workerRequest.startDate,
+      scheduledTime: workerRequest.startTime,
+      userId: workerRequest.farmerId || null,
+      workerId: workerRequest.workerId || workerRequest.teamLeaderId || null,
+      workerRequestId: workerRequest._id,
+      address: workerRequest.location || null,
+      paymentMethod: workerRequest.paymentMethod || 'online',
+      paymentStatus: workerRequest.paymentStatus || 'pending',
+      advancePaidAmount: workerRequest.amountPaid || 0,
+      refundedAmount: workerRequest.refundAmount || 0,
+      finalAmount: workerRequest.financialSnapshot?.totalPayable ?? workerRequest.agreedRate ?? workerRequest.contractTotal ?? 0,
+      totalAmount: workerRequest.financialSnapshot?.totalPayable ?? workerRequest.agreedRate ?? workerRequest.contractTotal ?? 0,
+      basePrice: workerRequest.agreedRate ?? workerRequest.contractTotal ?? 0,
+      cancelledAt: workerRequest.cancelledAt || null,
+      cancelledBy: workerRequest.cancelledBy || null,
+      cancellationReason: workerRequest.cancellationReason || workerRequest.rejectionReason || null,
+      createdAt: workerRequest.createdAt,
+      updatedAt: workerRequest.updatedAt,
+      isWorkerRequestOnly: true
+    };
+
+    const effectiveWorkerRequestId = baseBooking.workerRequestId || workerRequest?._id || null;
+    const bookingDomain = (baseBooking.providerType === 'WORKER' || effectiveWorkerRequestId) ? 'WORKER_BOOKING' : 'VENDOR_BOOKING';
+
     // The final bill is the source of truth for what was actually charged and how it was split
     const VendorBill = require('../../models/VendorBill');
-    const bill = await VendorBill.findOne({ bookingId: booking._id }).lean();
-    // When money moved: the farmer's payments and refunds, for the timeline
-    const Transaction = require('../../models/Transaction');
-    const moneyEvents = await Transaction.find({ bookingId: booking._id, type: { $in: ['payment', 'refund'] }, status: 'completed' })
-      .select('type amount paymentMethod description createdAt').sort({ createdAt: 1 }).lean();
+    const bill = booking ? await VendorBill.findOne({ bookingId: booking._id }).lean() : null;
 
-    // Worker bookings have no vendor bill: show the worker's wage split (what the booking was for) instead
+    // When money moved: payments and refunds, with transaction references for support lookup
+    const Transaction = require('../../models/Transaction');
+    const txnOr = [];
+    if (booking?._id) txnOr.push({ bookingId: booking._id });
+    if (effectiveWorkerRequestId) txnOr.push({ workerRequestId: effectiveWorkerRequestId });
+    const moneyEvents = txnOr.length > 0
+      ? await Transaction.find({ $or: txnOr, type: { $in: ['payment', 'refund'] }, status: 'completed' })
+        .select('_id type amount paymentMethod status referenceId razorpayPaymentId razorpayOrderId description createdAt')
+        .sort({ createdAt: 1 })
+        .lean()
+      : [];
+
+    // Worker bookings: wage split, work/break timing, add-on badge, and all sibling assignments
     let workerPayment = null;
     let workerTiming = null;
     let addOnOf = null;
-    if (booking.providerType === 'WORKER') {
+    let workerAssignments = [];
+    if (bookingDomain === 'WORKER_BOOKING') {
       try {
-        const IndWorkerAssignment = require('../../models/IndWorkerAssignment');
-        const assignment = await IndWorkerAssignment.findOne({
-          workerId: booking.workerId?._id || booking.workerId,
-          $or: [{ legacyBookingId: booking._id }, ...(booking.workerRequestId ? [{ parentRequestId: booking.workerRequestId }] : [])]
-        });
-        workerPayment = require('../../services/workerFinancialService').buildWorkerPaymentSummary(assignment, booking);
-        if (booking.workerRequestId) {
-          const [labeled] = await require('../../services/addOnService').attachAddOnOfToBookings([{ workerRequestId: booking.workerRequestId }]);
+        const assignmentQuery = effectiveWorkerRequestId
+          ? { parentRequestId: effectiveWorkerRequestId }
+          : (booking?._id ? { legacyBookingId: booking._id } : null);
+        if (assignmentQuery) {
+          workerAssignments = await IndWorkerAssignment.find(assignmentQuery)
+            .populate('workerId', 'name phone workerType profilePhoto rating isOfflineMember')
+            .sort({ createdAt: 1 })
+            .lean();
+        }
+        const primaryAssignment = workerAssignments.find((a) =>
+          (requestedAssignmentId && String(a._id) === String(requestedAssignmentId)) ||
+          (booking?._id && String(a.legacyBookingId) === String(booking._id)) ||
+          (baseBooking.workerId?._id && String(a.workerId?._id || a.workerId) === String(baseBooking.workerId._id))
+        ) || workerAssignments[0] || null;
+
+        if (booking) {
+          workerPayment = require('../../services/workerFinancialService').buildWorkerPaymentSummary(primaryAssignment, booking);
+        }
+        if (effectiveWorkerRequestId) {
+          const [labeled] = await require('../../services/addOnService').attachAddOnOfToBookings([{ workerRequestId: effectiveWorkerRequestId }]);
           addOnOf = labeled?.addOnOf || null;
         }
-        // work and break time per day: the same figures the worker and the farmer see
-        if (assignment) workerTiming = require('../../services/workerBreakService').timingForAdmin(assignment);
+        if (primaryAssignment) {
+          workerTiming = require('../../services/workerBreakService').timingForAdmin(primaryAssignment);
+        }
       } catch (e) {
-        console.warn('[admin getBookingById] worker payment skipped:', e.message);
+        console.warn('[admin getBookingById] worker details skipped:', e.message);
       }
     }
 
+    // Linked Disputes & Support Tickets for this booking/request
+    const disputeOr = [];
+    if (booking?._id) disputeOr.push({ vendorBookingId: booking._id });
+    if (effectiveWorkerRequestId) disputeOr.push({ workerRequestId: effectiveWorkerRequestId });
+
+    const ticketOr = [];
+    if (booking?._id) ticketOr.push({ bookingId: booking._id });
+    if (effectiveWorkerRequestId) ticketOr.push({ workerRequestId: effectiveWorkerRequestId });
+    if (baseBooking.bookingNumber) ticketOr.push({ bookingNumber: baseBooking.bookingNumber });
+
+    const [rawDisputes, supportTickets, refundCap] = await Promise.all([
+      disputeOr.length > 0
+        ? Dispute.find({ $or: disputeOr })
+          .populate('resolvedBy', 'name email role')
+          .populate('sourceTicketId', 'ticketNumber subject status')
+          .sort({ createdAt: -1 })
+          .lean()
+        : [],
+      ticketOr.length > 0
+        ? SupportTicket.find({ $or: ticketOr })
+          .select('ticketNumber subject category status priority createdByRole name phone assignedAdminName disputeId createdAt updatedAt')
+          .sort({ createdAt: -1 })
+          .lean()
+        : [],
+      computeRefundCap({
+        bookingDomain,
+        vendorBookingId: booking?._id || null,
+        workerRequestId: effectiveWorkerRequestId
+      })
+    ]);
+
+    const disputes = rawDisputes.length ? await attachRaisers(rawDisputes) : [];
+
+    // Admin Audit Trail across the booking, its parent worker request, and linked disputes
+    const auditTargetIds = [
+      booking?._id,
+      effectiveWorkerRequestId,
+      ...disputes.map((d) => d._id),
+      ...supportTickets.map((t) => t._id)
+    ].filter(Boolean);
+
+    const adminAuditLogs = auditTargetIds.length > 0
+      ? await AdminAuditLog.find({ targetId: { $in: auditTargetIds } })
+        .select('adminName adminRole action module targetModel description metadata createdAt')
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean()
+      : [];
+
+    const statusLower = String(baseBooking.status || '').toLowerCase();
+    const isTerminal = TERMINAL_STATUSES.has(statusLower);
+    const hasOpenWorkerAssignment = workerAssignments.some(
+      (a) =>
+        a.assignmentStatus === 'CONFIRMED' &&
+        a.completionStatus !== 'OTP_VERIFIED' &&
+        (a.visitOtpStatus === 'VERIFIED' || Boolean(a.workStartedAt))
+    );
+    const canForceComplete = bookingDomain === 'VENDOR_BOOKING'
+      ? !isTerminal
+      : hasOpenWorkerAssignment;
+    const openDisputesCount = disputes.filter((d) => !TERMINAL_DISPUTE_STATUSES.has(d.status)).length;
+
+    const capabilities = {
+      isWorkerRequestOnly: !booking && Boolean(workerRequest),
+      bookingDomain,
+      resolvedBookingId: booking?._id || null,
+      resolvedWorkerRequestId: effectiveWorkerRequestId,
+      canCancel: !isTerminal && !(bookingDomain === 'WORKER_BOOKING' && ['in_progress', 'partially_completed'].includes(statusLower)),
+      canOpenDispute: Boolean(baseBooking.userId || baseBooking.vendorId || baseBooking.workerId || workerAssignments.length),
+      canForceComplete,
+      canRefund: refundCap !== null && refundCap > 0,
+      refundCap: refundCap ?? 0,
+      openDisputesCount,
+      parties: {
+        farmer: Boolean(baseBooking.userId?._id || baseBooking.userId),
+        vendor: Boolean(baseBooking.vendorId?._id || baseBooking.vendorId),
+        worker: Boolean(baseBooking.workerId?._id || baseBooking.workerId || workerAssignments.length)
+      }
+    };
+
     res.status(200).json({
       success: true,
-      data: { ...booking.toObject(), bill: bill || null, moneyEvents, workerPayment, workerTiming, addOnOf }
+      data: {
+        ...baseBooking,
+        bill: bill || null,
+        moneyEvents,
+        workerPayment,
+        workerTiming,
+        workerAssignments,
+        addOnOf,
+        disputes,
+        supportTickets,
+        adminAuditLogs,
+        capabilities
+      }
     });
   } catch (error) {
     console.error('Get booking error:', error);
@@ -214,20 +500,68 @@ const cancelBooking = async (req, res) => {
     const { id } = req.params;
     const { cancellationReason } = req.body;
 
-    const booking = await Booking.findById(id);
-
-    if (!booking) {
+    if (!/^[0-9a-fA-F]{24}$/.test(String(id || ''))) {
       return res.status(404).json({
         success: false,
         message: 'Booking not found'
       });
     }
 
-    // IDOR protection: verify booking is within admin's geographic scope
-    if (!verifyResourceScope(req.user, booking.toObject ? booking.toObject() : booking, 'booking')) {
+    let booking = await Booking.findById(id);
+    let directWorkerRequest = null;
+
+    if (!booking) {
+      directWorkerRequest = await WorkerBookingRequest.findById(id);
+      if (directWorkerRequest) {
+        const linkedBookingId = directWorkerRequest.finalBookingId || directWorkerRequest.finalBookingIds?.[0] || null;
+        if (linkedBookingId) {
+          booking = await Booking.findById(linkedBookingId);
+        }
+      }
+    }
+
+    if (!booking && !directWorkerRequest) {
+      return res.status(404).json({
+        success: false,
+        message: 'Booking not found'
+      });
+    }
+
+    // IDOR protection: verify booking/request is within admin's geographic scope
+    if (!verifyResourceScope(req.user, normalizeScopeResource(booking, directWorkerRequest), 'booking')) {
       return res.status(403).json({
         success: false,
         message: 'Access denied. This booking is outside your assigned geographic scope.'
+      });
+    }
+
+    if (!booking && directWorkerRequest) {
+      const st = String(directWorkerRequest.status || '').toLowerCase();
+      if (['cancelled', 'completed', 'expired', 'rejected'].includes(st)) {
+        return res.status(400).json({ success: false, message: `Cannot cancel request in ${directWorkerRequest.status} state` });
+      }
+      const reason = cancellationReason || 'Cancelled by admin';
+      const result = await require('../../services/workerBookingCancelService').cancelWorkerBooking({
+        requestId: directWorkerRequest._id,
+        actor: 'admin',
+        actorId: req.user?.id || req.user?._id || null,
+        reason
+      });
+      if (!result.ok) return res.status(result.code).json({ success: false, message: result.reason });
+      const { announceCancellation } = require('../workerControllers/farmerWorkerRequestController');
+      await announceCancellation({
+        request: result.request,
+        workerIds: result.workerIds,
+        refundAmount: result.refundAmount || 0,
+        wasConfirmed: result.wasConfirmed,
+        by: 'admin'
+      });
+      return res.status(200).json({
+        success: true,
+        message: result.refundAmount > 0
+          ? `Request cancelled. ₹${result.refundAmount} refunded to the farmer's wallet.`
+          : 'Request cancelled successfully',
+        data: result.request
       });
     }
 
@@ -253,13 +587,11 @@ const cancelBooking = async (req, res) => {
     }
 
     const reason = cancellationReason || 'Cancelled by admin';
-    const User = require('../../models/User');
     const { announceCancellation } = require('../workerControllers/farmerWorkerRequestController');
     let refundAmount = 0;
     let cancelledDoc = booking;
 
     // Independent-worker booking: its own cancel service does the refund and frees the workers
-    const WorkerBookingRequest = require('../../models/WorkerBookingRequest');
     const parentRequest = booking.workerRequestId
       ? await WorkerBookingRequest.findById(booking.workerRequestId).select('_id')
       : await WorkerBookingRequest.findOne({ $or: [{ finalBookingIds: booking._id }, { finalBookingId: booking._id }] }).select('_id');
@@ -452,10 +784,395 @@ const getBookingAnalytics = async (req, res) => {
   }
 };
 
+/**
+ * POST /api/admin/bookings/:id/notes
+ * Log a support/phone call investigation note directly on the booking audit trail.
+ */
+const addBookingSupportNote = async (req, res) => {
+  try {
+    const note = String(req.body?.note || '').trim();
+    if (!note) {
+      return res.status(400).json({ success: false, message: 'Note cannot be empty.' });
+    }
+    if (note.length > 1000) {
+      return res.status(400).json({ success: false, message: 'Note cannot exceed 1000 characters.' });
+    }
+
+    const { booking, workerRequest } = await resolveAdminBookingTarget(req.params.id);
+    if (!booking && !workerRequest) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    if (!verifyResourceScope(req.user, normalizeScopeResource(booking, workerRequest), 'booking')) {
+      return res.status(403).json({ success: false, message: 'Access denied. Outside your assigned geographic scope.' });
+    }
+
+    const admin = req.user || {};
+    const targetDoc = booking || workerRequest;
+    const log = await AdminAuditLog.log({
+      adminId: admin.id || admin._id,
+      adminName: admin.name || admin.email || 'Admin',
+      adminEmail: admin.email || '',
+      adminRole: admin.role || 'admin',
+      action: 'ADMIN_SUPPORT_NOTE',
+      module: 'BOOKING_MANAGEMENT',
+      targetId: targetDoc._id,
+      targetModel: booking ? 'Booking' : 'WorkerBookingRequest',
+      targetName: targetDoc.bookingNumber || String(targetDoc._id),
+      description: note,
+      metadata: { bookingNumber: targetDoc.bookingNumber || null, workerRequestId: workerRequest?._id || booking?.workerRequestId || null }
+    });
+
+    return res.status(201).json({ success: true, data: log, message: 'Support note added' });
+  } catch (error) {
+    console.error('Add booking support note error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to save support note' });
+  }
+};
+
+/**
+ * Resolve the principal (raisedBy, raisedByModel, raisedByRole) for an admin-opened dispute on a booking.
+ */
+async function resolveBookingParty({ booking, workerRequest, raisedByRole, assignmentId }) {
+  const role = String(raisedByRole || 'FARMER').toUpperCase();
+  const effectiveWorkerRequestId = booking?.workerRequestId || workerRequest?._id || null;
+  const bookingDomain = (booking?.providerType === 'WORKER' || effectiveWorkerRequestId) ? 'WORKER_BOOKING' : 'VENDOR_BOOKING';
+
+  let resolvedAssignmentId = null;
+  let assignedWorkerId = booking?.workerId?._id || booking?.workerId || null;
+
+  if (bookingDomain === 'WORKER_BOOKING' && effectiveWorkerRequestId) {
+    if (assignmentId && !/^[0-9a-fA-F]{24}$/.test(String(assignmentId))) {
+      return { error: 'Invalid assignmentId' };
+    }
+    const asgn = assignmentId
+      ? await IndWorkerAssignment.findOne({ _id: assignmentId, parentRequestId: effectiveWorkerRequestId }).select('_id workerId').lean()
+      : await IndWorkerAssignment.findOne({
+          parentRequestId: effectiveWorkerRequestId,
+          ...(booking?._id ? { legacyBookingId: booking._id } : {}),
+          assignmentStatus: { $ne: 'CANCELLED' }
+        }).select('_id workerId').lean()
+        || await IndWorkerAssignment.findOne({ parentRequestId: effectiveWorkerRequestId, assignmentStatus: { $ne: 'CANCELLED' } }).select('_id workerId').lean();
+    if (asgn) {
+      resolvedAssignmentId = asgn._id;
+      assignedWorkerId = assignedWorkerId || asgn.workerId;
+    }
+  }
+
+  let raisedBy = null;
+  let raisedByModel = 'User';
+  let finalRole = 'FARMER';
+
+  if (role === 'VENDOR') {
+    const vid = booking?.vendorId?._id || booking?.vendorId;
+    if (!vid) return { error: 'No vendor is assigned to this booking.' };
+    raisedBy = vid;
+    raisedByModel = 'Vendor';
+    finalRole = 'VENDOR';
+  } else if (role === 'WORKER') {
+    if (!assignedWorkerId) return { error: 'No worker is assigned to this booking.' };
+    raisedBy = assignedWorkerId;
+    raisedByModel = 'Worker';
+    finalRole = 'WORKER';
+  } else {
+    const fid = booking?.userId?._id || booking?.userId || workerRequest?.farmerId?._id || workerRequest?.farmerId;
+    if (!fid) return { error: 'No farmer is associated with this booking.' };
+    raisedBy = fid;
+    raisedByModel = 'User';
+    finalRole = 'FARMER';
+  }
+
+  return {
+    bookingDomain,
+    vendorBookingId: bookingDomain === 'VENDOR_BOOKING' ? booking?._id || null : null,
+    workerRequestId: bookingDomain === 'WORKER_BOOKING' ? effectiveWorkerRequestId : null,
+    assignmentId: resolvedAssignmentId,
+    raisedBy,
+    raisedByModel,
+    raisedByRole: finalRole
+  };
+}
+
+/**
+ * POST /api/admin/bookings/:id/disputes
+ * Support opens a Dispute directly from Booking Details on behalf of Farmer, Worker, or Vendor.
+ */
+const openBookingDispute = async (req, res) => {
+  try {
+    const {
+      raisedByRole = 'FARMER',
+      reason = 'Other',
+      description,
+      priority = 'HIGH',
+      assignmentId,
+      supportTicketId
+    } = req.body || {};
+
+    if (!description || !String(description).trim()) {
+      return res.status(400).json({ success: false, message: 'Please describe the issue.' });
+    }
+
+    const { booking, workerRequest } = await resolveAdminBookingTarget(req.params.id);
+    if (!booking && !workerRequest) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    if (!verifyResourceScope(req.user, normalizeScopeResource(booking, workerRequest), 'booking')) {
+      return res.status(403).json({ success: false, message: 'Access denied. Outside your assigned geographic scope.' });
+    }
+
+    const ctx = await resolveBookingParty({ booking, workerRequest, raisedByRole, assignmentId });
+    if (ctx.error) {
+      return res.status(400).json({ success: false, message: ctx.error });
+    }
+
+    const dupQuery = {
+      bookingDomain: ctx.bookingDomain,
+      raisedBy: ctx.raisedBy,
+      status: { $nin: Array.from(TERMINAL_DISPUTE_STATUSES) }
+    };
+    if (ctx.vendorBookingId) dupQuery.vendorBookingId = ctx.vendorBookingId;
+    if (ctx.workerRequestId) dupQuery.workerRequestId = ctx.workerRequestId;
+    if (ctx.assignmentId) dupQuery.assignmentId = ctx.assignmentId;
+
+    const existing = await Dispute.findOne(dupQuery);
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: 'An open dispute already exists for this party on this booking.',
+        data: existing
+      });
+    }
+
+    const admin = req.user || {};
+    const adminId = admin.id || admin._id;
+    const adminName = admin.name || admin.email || 'Admin';
+    const validReason = VALID_DISPUTE_REASONS.has(reason) ? reason : 'Other';
+    const validPriority = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'].includes(priority) ? priority : 'HIGH';
+
+    let ticketDoc = null;
+    if (supportTicketId && /^[0-9a-fA-F]{24}$/.test(String(supportTicketId))) {
+      ticketDoc = await SupportTicket.findById(supportTicketId).select('ticketNumber disputeId');
+    }
+
+    const dispute = await Dispute.create({
+      bookingDomain: ctx.bookingDomain,
+      vendorBookingId: ctx.vendorBookingId,
+      workerRequestId: ctx.workerRequestId,
+      assignmentId: ctx.assignmentId,
+      raisedBy: ctx.raisedBy,
+      raisedByModel: ctx.raisedByModel,
+      raisedByRole: ctx.raisedByRole,
+      reason: validReason,
+      description: String(description).trim().slice(0, 2000),
+      status: 'OPEN',
+      priority: validPriority,
+      sourceTicketId: ticketDoc?._id || null,
+      sourceTicketNumber: ticketDoc?.ticketNumber || null,
+      internalTags: ['OPENED_FROM_ADMIN_BOOKING'],
+      auditLog: [{
+        performedBy: adminId,
+        adminName,
+        action: 'OPENED_BY_ADMIN_SUPPORT',
+        previousStatus: 'NONE',
+        newStatus: 'OPEN',
+        notes: `Opened from Admin Booking Details on behalf of ${ctx.raisedByRole}`,
+        timestamp: new Date()
+      }]
+    });
+
+    if (ticketDoc && !ticketDoc.disputeId) {
+      ticketDoc.disputeId = dispute._id;
+      await ticketDoc.save();
+    }
+
+    await AdminAuditLog.log({
+      adminId,
+      adminName,
+      adminEmail: admin.email || '',
+      adminRole: admin.role || 'admin',
+      action: 'BOOKING_DISPUTE_OPENED',
+      module: 'DISPUTE_MANAGEMENT',
+      targetId: dispute._id,
+      targetModel: 'Dispute',
+      description: `Admin opened dispute on booking #${booking?.bookingNumber || workerRequest?.bookingNumber || req.params.id} for ${ctx.raisedByRole}`,
+      metadata: {
+        disputeId: dispute._id,
+        bookingId: booking?._id || null,
+        workerRequestId: ctx.workerRequestId,
+        reason: validReason,
+        priority: validPriority
+      }
+    });
+
+    try {
+      const io = require('../../sockets').getIO();
+      if (io) {
+        io.to('admin_global').emit('new_dispute', {
+          disputeId: dispute._id,
+          bookingDomain: dispute.bookingDomain,
+          reason: dispute.reason,
+          priority: dispute.priority,
+          raisedByRole: dispute.raisedByRole,
+          bookingRef: booking?.bookingNumber || workerRequest?.bookingNumber || req.params.id,
+          createdAt: dispute.createdAt
+        });
+      }
+    } catch { /* non-fatal */ }
+
+    return res.status(201).json({
+      success: true,
+      data: dispute,
+      message: 'Dispute opened for this booking.'
+    });
+  } catch (error) {
+    console.error('Open booking dispute error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to open dispute' });
+  }
+};
+
+/**
+ * POST /api/admin/bookings/:id/resolve
+ * Supervisor-only action to resolve an existing dispute or run an audited admin intervention directly from Booking Details.
+ */
+const resolveBookingIssue = async (req, res) => {
+  try {
+    const admin = req.user || {};
+    const isSuper = String(admin.role || '').toLowerCase() === 'super_admin';
+    const canManage = isSuper || admin.permissions?.['disputes.manage'] === true;
+    if (!canManage) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: Support Supervisor permission (disputes.manage) is required.'
+      });
+    }
+
+    const {
+      disputeId,
+      resolutionType,
+      resolutionNotes,
+      refundAmount,
+      workerPayoutPercent,
+      cashCollected,
+      vendorPenaltyAmount,
+      workerPayoutAdjustment,
+      assignmentId,
+      raisedByRole = 'FARMER',
+      reason = 'Other'
+    } = req.body || {};
+
+    if (!resolutionType) {
+      return res.status(400).json({ success: false, message: 'resolutionType is required' });
+    }
+    if (!resolutionNotes || !String(resolutionNotes).trim()) {
+      return res.status(400).json({ success: false, message: 'resolutionNotes is required' });
+    }
+
+    const { booking, workerRequest } = await resolveAdminBookingTarget(req.params.id);
+    if (!booking && !workerRequest) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    if (!verifyResourceScope(admin, normalizeScopeResource(booking, workerRequest), 'booking')) {
+      return res.status(403).json({ success: false, message: 'Access denied. Outside your assigned geographic scope.' });
+    }
+
+    const effectiveWorkerRequestId = booking?.workerRequestId || workerRequest?._id || null;
+    let targetDispute = null;
+    let createdTemporaryDispute = false;
+
+    if (disputeId) {
+      if (!/^[0-9a-fA-F]{24}$/.test(String(disputeId))) {
+        return res.status(400).json({ success: false, message: 'Invalid disputeId' });
+      }
+      targetDispute = await Dispute.findById(disputeId);
+      if (!targetDispute) {
+        return res.status(404).json({ success: false, message: 'Dispute not found' });
+      }
+      const matchesBooking =
+        (booking && targetDispute.vendorBookingId && String(targetDispute.vendorBookingId) === String(booking._id)) ||
+        (effectiveWorkerRequestId && targetDispute.workerRequestId && String(targetDispute.workerRequestId) === String(effectiveWorkerRequestId));
+      if (!matchesBooking) {
+        return res.status(400).json({ success: false, message: 'Dispute does not belong to this booking.' });
+      }
+    } else {
+      if (assignmentId && !/^[0-9a-fA-F]{24}$/.test(String(assignmentId))) {
+        return res.status(400).json({ success: false, message: 'Invalid assignmentId' });
+      }
+      const openFilter = { status: { $nin: Array.from(TERMINAL_DISPUTE_STATUSES) } };
+      if (effectiveWorkerRequestId) {
+        openFilter.workerRequestId = effectiveWorkerRequestId;
+        if (assignmentId) openFilter.assignmentId = assignmentId;
+      } else if (booking) {
+        openFilter.vendorBookingId = booking._id;
+      }
+      targetDispute = await Dispute.findOne(openFilter).sort({ createdAt: -1 });
+    }
+
+    if (!targetDispute) {
+      const ctx = await resolveBookingParty({ booking, workerRequest, raisedByRole, assignmentId });
+      if (ctx.error) {
+        return res.status(400).json({ success: false, message: ctx.error });
+      }
+      const adminId = admin.id || admin._id;
+      const adminName = admin.name || admin.email || 'Admin';
+      const validReason = VALID_DISPUTE_REASONS.has(reason) ? reason : 'Other';
+      targetDispute = await Dispute.create({
+        bookingDomain: ctx.bookingDomain,
+        vendorBookingId: ctx.vendorBookingId,
+        workerRequestId: ctx.workerRequestId,
+        assignmentId: ctx.assignmentId,
+        raisedBy: ctx.raisedBy,
+        raisedByModel: ctx.raisedByModel,
+        raisedByRole: ctx.raisedByRole,
+        reason: validReason,
+        description: String(resolutionNotes).trim().slice(0, 2000),
+        status: 'OPEN',
+        priority: 'HIGH',
+        internalTags: ['ADMIN_BOOKING_INTERVENTION'],
+        auditLog: [{
+          performedBy: adminId,
+          adminName,
+          action: 'CREATED_FROM_ADMIN_BOOKING',
+          previousStatus: 'NONE',
+          newStatus: 'OPEN',
+          notes: `Direct support intervention on booking #${booking?.bookingNumber || workerRequest?.bookingNumber || req.params.id}`,
+          timestamp: new Date()
+        }]
+      });
+      createdTemporaryDispute = true;
+    }
+
+    const result = await executeDisputeResolution({
+      disputeId: targetDispute._id,
+      admin,
+      body: {
+        resolutionType,
+        resolutionNotes,
+        refundAmount,
+        workerPayoutPercent,
+        cashCollected,
+        vendorPenaltyAmount,
+        workerPayoutAdjustment,
+        internalTags: createdTemporaryDispute ? ['ADMIN_BOOKING_INTERVENTION'] : undefined
+      }
+    });
+
+    if (result.statusCode >= 400 && createdTemporaryDispute) {
+      await Dispute.deleteOne({ _id: targetDispute._id }).catch(() => {});
+    }
+
+    return res.status(result.statusCode).json(result.body);
+  } catch (error) {
+    console.error('Resolve booking issue error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to resolve booking issue' });
+  }
+};
+
 module.exports = {
   getAllBookings,
   getBookingById,
   cancelBooking,
-  getBookingAnalytics
+  getBookingAnalytics,
+  addBookingSupportNote,
+  openBookingDispute,
+  resolveBookingIssue
 };
 

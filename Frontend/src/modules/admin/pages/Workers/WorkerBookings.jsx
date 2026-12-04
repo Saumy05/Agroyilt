@@ -463,8 +463,16 @@ const WorkerBookings = () => {
                     ))}
                   </div>
 
-                  {filterStatus === 'open_requests' && canCancelPerm && canCancelAdminBooking(r, { isWorker: true }) && (
-                    <div className="pt-3 border-t border-slate-100 flex justify-end">
+                  <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/admin/bookings/${r._id}`)}
+                      className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <FiEye className="w-3.5 h-3.5" />
+                      Open Details
+                    </button>
+                    {filterStatus === 'open_requests' && canCancelPerm && canCancelAdminBooking(r, { isWorker: true }) && (
                       <button
                         type="button"
                         onClick={() => setCancelTarget({ kind: 'request', item: r })}
@@ -473,8 +481,8 @@ const WorkerBookings = () => {
                         <FiXCircle className="w-3.5 h-3.5" />
                         Cancel Request
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </motion.div>
               );
             })}

@@ -521,39 +521,41 @@ const startReview = async (req, res) => {
  *   - priority: optional escalation
  *   - internalTags: string[]
  */
-const resolveDispute = async (req, res) => {
+const executeDisputeResolution = async ({ disputeId, admin, body = {} }) => {
   try {
-    const { id }    = req.params;
-    const admin     = req.user;
+    const id = disputeId;
     const {
       resolutionType, resolutionNotes,
       refundAmount, workerPayoutAdjustment, vendorPenaltyAmount,
       internalTags, workerPayoutPercent, cashCollected
-    } = req.body;
+    } = body;
 
     if (!resolutionType) {
-      return res.status(400).json({ success: false, message: 'resolutionType is required' });
+      return { statusCode: 400, body: { success: false, message: 'resolutionType is required' } };
     }
-    if (!resolutionNotes || !resolutionNotes.trim()) {
-      return res.status(400).json({ success: false, message: 'resolutionNotes is required' });
+    if (!resolutionNotes || !String(resolutionNotes).trim()) {
+      return { statusCode: 400, body: { success: false, message: 'resolutionNotes is required' } };
     }
 
     const dispute = await Dispute.findById(id);
-    if (!dispute) return res.status(404).json({ success: false, message: 'Dispute not found' });
+    if (!dispute) return { statusCode: 404, body: { success: false, message: 'Dispute not found' } };
 
     // Authorization check: Only Super Admin or admins with 'disputes.manage' can resolve or financially alter disputes
     const isSuper = String(admin.role || '').toLowerCase() === 'super_admin';
     const canManage = isSuper || admin.permissions?.['disputes.manage'] === true;
     if (!canManage) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: Only Support Supervisors with "disputes.manage" permission can execute dispute resolutions or financial actions.'
-      });
+      return {
+        statusCode: 403,
+        body: {
+          success: false,
+          message: 'Access denied: Only Support Supervisors with "disputes.manage" permission can execute dispute resolutions or financial actions.'
+        }
+      };
     }
 
     const terminalStatuses = ['RESOLVED', 'DISMISSED', 'PARTIAL_SETTLEMENT', 'resolved', 'dismissed'];
     if (terminalStatuses.includes(dispute.status)) {
-      return res.status(400).json({ success: false, message: `Dispute already resolved with status: ${dispute.status}` });
+      return { statusCode: 400, body: { success: false, message: `Dispute already resolved with status: ${dispute.status}` } };
     }
 
     const prevStatus  = dispute.status;
@@ -570,12 +572,12 @@ const resolveDispute = async (req, res) => {
         : resolutionType === 'FULL_REFUND_TO_FARMER' ? 0
         : Number(workerPayoutPercent);
       if (resolutionType === 'PARTIAL_SETTLEMENT' && !(Number.isFinite(pct) && pct > 0 && pct < 100)) {
-        return res.status(400).json({ success: false, message: 'For a partial settlement, give the worker\'s share between 1 and 99 %.' });
+        return { statusCode: 400, body: { success: false, message: 'For a partial settlement, give the worker\'s share between 1 and 99 %.' } };
       }
       try {
         workerRuling = await workerEndOtp.resolveWorkerJob(dispute, { workerPercent: pct, cashCollected: cashCollected === true, adminId, adminName });
       } catch (err) {
-        return res.status(err.status || 400).json({ success: false, message: err.message });
+        return { statusCode: err.status || 400, body: { success: false, message: err.message } };
       }
     }
 
@@ -585,17 +587,17 @@ const resolveDispute = async (req, res) => {
     if (wantsRefund) {
       const requested = Number(refundAmount);
       if (!(requested > 0)) {
-        return res.status(400).json({ success: false, message: 'refundAmount must be greater than 0' });
+        return { statusCode: 400, body: { success: false, message: 'refundAmount must be greater than 0' } };
       }
       // A retry of a refund that was already paid cannot pay again, so it is not checked against what is left
       const alreadyPaid = await WalletTransaction.exists({ idempotencyKey: `dispute_refund_${dispute._id.toString()}` });
       if (!alreadyPaid) {
         const cap = await _refundCap(dispute);
         if (cap === null) {
-          return res.status(400).json({ success: false, message: 'This booking has no recorded payment amount, so a refund cannot be verified.' });
+          return { statusCode: 400, body: { success: false, message: 'This booking has no recorded payment amount, so a refund cannot be verified.' } };
         }
         if (requested > cap) {
-          return res.status(400).json({ success: false, message: `Refund of ₹${requested} is more than the ₹${cap} that can still be refunded for this booking.` });
+          return { statusCode: 400, body: { success: false, message: `Refund of ₹${requested} is more than the ₹${cap} that can still be refunded for this booking.` } };
         }
       }
     }
@@ -704,11 +706,11 @@ const resolveDispute = async (req, res) => {
           break;
 
         default:
-          return res.status(400).json({ success: false, message: `Unknown resolutionType: ${resolutionType}` });
+          return { statusCode: 400, body: { success: false, message: `Unknown resolutionType: ${resolutionType}` } };
       }
     } catch (finErr) {
       console.error('[resolveDispute Financial Action]', finErr);
-      return res.status(400).json({ success: false, message: `Financial action failed: ${finErr.message}` });
+      return { statusCode: 400, body: { success: false, message: `Financial action failed: ${finErr.message}` } };
     }
 
     // ── Determine new terminal status ───────────────────────────────────────
@@ -731,7 +733,7 @@ const resolveDispute = async (req, res) => {
     dispute.resolvedAt           = new Date();
 
     if (Array.isArray(internalTags)) {
-      dispute.internalTags = internalTags.map(t => t.trim()).filter(Boolean);
+      dispute.internalTags = [...new Set([...(dispute.internalTags || []), ...internalTags.map(t => t.trim()).filter(Boolean)])];
     }
 
     dispute.auditLog.push({
@@ -767,19 +769,30 @@ const resolveDispute = async (req, res) => {
       targetId:   dispute._id,
       targetModel:'Dispute',
       description:`Admin resolved dispute ${dispute._id} with ${resolutionType}`,
-      metadata:   { disputeId: dispute._id, bookingDomain: dispute.bookingDomain, resolutionType, financials }
+      metadata:   { disputeId: dispute._id, bookingDomain: dispute.bookingDomain, vendorBookingId: dispute.vendorBookingId, workerRequestId: dispute.workerRequestId, resolutionType, financials }
     });
 
-    return res.status(200).json({
-      success: true,
-      data:    dispute,
-      message: `Dispute ${newStatus} with resolution: ${resolutionType}`
-    });
-
+    return {
+      statusCode: 200,
+      body: {
+        success: true,
+        data:    dispute,
+        message: `Dispute ${newStatus} with resolution: ${resolutionType}`
+      }
+    };
   } catch (error) {
     console.error('[resolveDispute]', error);
-    return res.status(500).json({ success: false, message: 'Failed to resolve dispute' });
+    return { statusCode: 500, body: { success: false, message: 'Failed to resolve dispute' } };
   }
+};
+
+const resolveDispute = async (req, res) => {
+  const result = await executeDisputeResolution({
+    disputeId: req.params.id,
+    admin: req.user,
+    body: req.body
+  });
+  return res.status(result.statusCode).json(result.body);
 };
 
 // ─── Admin: Dismiss Dispute ───────────────────────────────────────────────────
@@ -1187,6 +1200,9 @@ module.exports = {
   dismissDispute,
   escalateDispute,
   getDisputeStats,
-  markMemberPayoutPaid
+  markMemberPayoutPaid,
+  executeDisputeResolution,
+  attachRaisers,
+  computeRefundCap: _refundCap
 };
 
