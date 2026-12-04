@@ -12,6 +12,7 @@ const Settings = require('../models/Settings');
 const Worker = require('../models/Worker');
 const Vendor = require('../models/Vendor'); // populated in the admin list
 const User = require('../models/User');     // populated in the admin list
+const { normalizeReviewTags } = require('../utils/reviewTags');
 
 const LOW_AVERAGE = 3;
 const LOW_MIN_REVIEWS = 3;
@@ -22,6 +23,34 @@ const validateThreeStars = (payment, behaviour, workAsDescribed) => {
   const values = [payment, behaviour, workAsDescribed].map(Number);
   if (!values.every((v) => Number.isInteger(v) && v >= 1 && v <= 5)) throw fail(400, 'Give 1 to 5 stars for all three.');
   return values;
+};
+
+/** Parse either single-star + quick tags or legacy 3-criteria stars. */
+const parseReviewPayload = ({ rating, tags, payment, behaviour, workAsDescribed }) => {
+  const tagCheck = normalizeReviewTags(tags);
+  if (!tagCheck.ok) throw fail(400, tagCheck.message);
+
+  const hasLegacyScores = payment !== undefined || behaviour !== undefined || workAsDescribed !== undefined;
+  if (!hasLegacyScores && rating !== undefined && rating !== null) {
+    const r = Number(rating);
+    if (!Number.isInteger(r) || r < 1 || r > 5) throw fail(400, 'Give 1 to 5 stars.');
+    return {
+      payment: null,
+      behaviour: null,
+      workAsDescribed: null,
+      tags: tagCheck.tags,
+      rating: r
+    };
+  }
+
+  const values = validateThreeStars(payment, behaviour, workAsDescribed);
+  return {
+    payment: values[0],
+    behaviour: values[1],
+    workAsDescribed: values[2],
+    tags: tagCheck.tags,
+    rating: Math.round((values.reduce((s, v) => s + v, 0) / 3) * 10) / 10
+  };
 };
 
 /** The worker job, only when `callerId` may speak for it. */
@@ -38,7 +67,7 @@ const jobFor = async (assignmentId, callerId) => {
 const stateFor = async ({ assignmentId, callerId }) => {
   const a = await jobFor(assignmentId, callerId);
   const review = await FarmerReview.findOne({ parentRequestId: a.parentRequestId, reviewerId: callerId })
-    .select('payment behaviour workAsDescribed rating comment').lean();
+    .select('payment behaviour workAsDescribed tags rating comment').lean();
   let reason = null;
   if (!(await enabled())) reason = 'Reviews are switched off.';
   else if (a.completionStatus !== 'OTP_VERIFIED' || a.assignmentStatus === 'CANCELLED') reason = 'You can review after the job is finished.';
@@ -46,8 +75,8 @@ const stateFor = async ({ assignmentId, callerId }) => {
   return { canReview: !reason && !review, review: review || null, reason, assignment: a };
 };
 
-const create = async ({ assignmentId, callerId, payment, behaviour, workAsDescribed, comment }) => {
-  const values = validateThreeStars(payment, behaviour, workAsDescribed);
+const create = async ({ assignmentId, callerId, rating, tags, payment, behaviour, workAsDescribed, comment }) => {
+  const parsed = parseReviewPayload({ rating, tags, payment, behaviour, workAsDescribed });
   const state = await stateFor({ assignmentId, callerId });
   if (state.review) throw fail(409, 'You have already reviewed this farmer for this booking.');
   if (state.reason) throw fail(409, state.reason);
@@ -56,8 +85,7 @@ const create = async ({ assignmentId, callerId, payment, behaviour, workAsDescri
     return await FarmerReview.create({
       parentRequestId: a.parentRequestId, assignmentId: a._id, farmerId: a.farmerId,
       reviewerId: callerId, reviewerModel: 'Worker', forTeam: Boolean(a.teamLeaderId),
-      payment: values[0], behaviour: values[1], workAsDescribed: values[2],
-      rating: Math.round((values.reduce((s, v) => s + v, 0) / 3) * 10) / 10,
+      ...parsed,
       comment: String(comment || '').trim().slice(0, 500) || null
     });
   } catch (e) {
@@ -77,15 +105,15 @@ const vendorBookingFor = async (bookingId, vendorId) => {
 const vendorStateFor = async ({ bookingId, vendorId }) => {
   const b = await vendorBookingFor(bookingId, vendorId);
   const review = await FarmerReview.findOne({ bookingId: b._id, reviewerId: vendorId })
-    .select('payment behaviour workAsDescribed rating comment').lean();
+    .select('payment behaviour workAsDescribed tags rating comment').lean();
   let reason = null;
   if (!(await enabled())) reason = 'Reviews are switched off.';
   else if (String(b.status || '').toLowerCase() !== 'completed') reason = 'You can review after the booking is completed.';
   return { canReview: !reason && !review, review: review || null, reason, booking: b };
 };
 
-const createForVendor = async ({ bookingId, vendorId, payment, behaviour, workAsDescribed, comment }) => {
-  const values = validateThreeStars(payment, behaviour, workAsDescribed);
+const createForVendor = async ({ bookingId, vendorId, rating, tags, payment, behaviour, workAsDescribed, comment }) => {
+  const parsed = parseReviewPayload({ rating, tags, payment, behaviour, workAsDescribed });
   const state = await vendorStateFor({ bookingId, vendorId });
   if (state.review) throw fail(409, 'You have already reviewed this farmer for this booking.');
   if (state.reason) throw fail(409, state.reason);
@@ -94,8 +122,7 @@ const createForVendor = async ({ bookingId, vendorId, payment, behaviour, workAs
     return await FarmerReview.create({
       bookingId: b._id, farmerId: b.userId,
       reviewerId: vendorId, reviewerModel: 'Vendor', forTeam: false,
-      payment: values[0], behaviour: values[1], workAsDescribed: values[2],
-      rating: Math.round((values.reduce((s, v) => s + v, 0) / 3) * 10) / 10,
+      ...parsed,
       comment: String(comment || '').trim().slice(0, 500) || null
     });
   } catch (e) {
@@ -129,6 +156,7 @@ const adminList = async (opts = {}) => {
     const reviewerIds = [...matchedWorkers.map((w) => w._id), ...matchedVendors.map((v) => v._id)];
     query.$or = [
       { comment: regex },
+      { tags: regex },
       ...(matchedFarmers.length ? [{ farmerId: { $in: matchedFarmers.map((f) => f._id) } }] : []),
       ...(reviewerIds.length ? [{ reviewerId: { $in: reviewerIds } }] : []),
       ...(matchedBookings.length ? [{ bookingId: { $in: matchedBookings.map((b) => b._id) } }] : [])

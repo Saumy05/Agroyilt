@@ -7,7 +7,7 @@ import {
 } from 'react-icons/fi';
 import { toastManager } from '../../../../utils/toastManager';
 import bookingService from '../../../../services/bookingService';
-import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
+import { SCORE_LABELS, TAG_LABELS } from '../../../../components/common/reviewCriteria';
 
 const MyRating = () => {
   const navigate = useNavigate();
@@ -192,6 +192,15 @@ const MyRating = () => {
                       />
                     ))}
                   </div>
+                  {Array.isArray(item.reviewTags) && item.reviewTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.reviewTags.map((tag) => (
+                        <span key={tag} className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-100 text-[10px] font-bold text-emerald-800">
+                          {TAG_LABELS[tag] || tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {item.reviewScores && typeof item.reviewScores === 'object' && (
                     <div className="flex flex-wrap gap-1.5">
                       {Object.entries(item.reviewScores).map(([k, v]) => (

@@ -3,7 +3,7 @@
 const mongoose = require('mongoose');
 
 /** A worker's (or Team Leader's) or vendor's review of the farmer, one per booking per reviewer (services/farmerReviewService.js). */
-const stars = { type: Number, required: true, min: 1, max: 5 };
+const optionalStars = { type: Number, min: 1, max: 5, default: null };
 const farmerReviewSchema = new mongoose.Schema({
   parentRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkerBookingRequest', default: null },
   assignmentId:    { type: mongoose.Schema.Types.ObjectId, ref: 'IndWorkerAssignment', default: null },
@@ -12,10 +12,11 @@ const farmerReviewSchema = new mongoose.Schema({
   reviewerId:      { type: mongoose.Schema.Types.ObjectId, refPath: 'reviewerModel', required: true },
   reviewerModel:   { type: String, enum: ['Worker', 'Vendor'], default: 'Worker' },
   forTeam:         { type: Boolean, default: false },
-  payment:         stars,   // paid on time
-  behaviour:       stars,
-  workAsDescribed: stars,
-  rating:          { type: Number, required: true, min: 1, max: 5 }, // average of the three
+  payment:         optionalStars, // legacy 3-criteria score
+  behaviour:       optionalStars,
+  workAsDescribed: optionalStars,
+  tags:            { type: [String], default: [] },
+  rating:          { type: Number, required: true, min: 1, max: 5 },
   comment:         { type: String, trim: true, maxlength: 500, default: null },
   status:          { type: String, enum: ['active', 'hidden'], default: 'active' }
 }, { timestamps: true });

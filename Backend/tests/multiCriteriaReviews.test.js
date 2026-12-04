@@ -491,3 +491,94 @@ test('Multi-worker tracking returns server isReviewed state per worker across de
   assert.equal(w1.isReviewed, true);
   assert.equal(w2.isReviewed, false);
 });
+
+test('Quick-tap single-star + tags flow works for Farmer -> Vendor, Worker -> Farmer, and Vendor -> Farmer', async () => {
+  // 1. Farmer -> Vendor with 2 stars + concern tags
+  const vb = await createVendorBooking({ userId: otherFarmer._id, vendorId: vendor._id, status: 'completed' });
+  const badTagsRes = await callController(userBookingController.addReview, {
+    user: { id: otherFarmer._id },
+    params: { id: vb._id.toString() },
+    body: { rating: 2, tags: 'not-an-array' }
+  });
+  assert.equal(badTagsRes.code, 400);
+
+  const vendorQuickRes = await callController(userBookingController.addReview, {
+    user: { id: otherFarmer._id },
+    params: { id: vb._id.toString() },
+    body: {
+      rating: 2,
+      tags: ['late_arrival', 'asked_extra_cash', 'late_arrival'],
+      review: 'Arrived 2 hours late'
+    }
+  });
+  assert.equal(vendorQuickRes.code, 200);
+  assert.equal(vendorQuickRes.body.data.rating, 2);
+  assert.deepEqual(vendorQuickRes.body.data.reviewTags, ['late_arrival', 'asked_extra_cash']);
+
+  const savedVendorReview = await Review.findOne({ bookingId: vb._id }).lean();
+  assert.deepEqual(savedVendorReview.tags, ['late_arrival', 'asked_extra_cash']);
+
+  // Surfacing in getUserRatings + admin search by tag
+  const userRatings = await callController(userBookingController.getUserRatings, {
+    user: { _id: otherFarmer._id, id: otherFarmer._id.toString() },
+    query: { page: '1', limit: '10' }
+  });
+  assert.equal(userRatings.code, 200);
+  const vbItem = userRatings.body.data.find((d) => String(d.bookingId) === String(vb._id));
+  assert.deepEqual(vbItem.reviewTags, ['late_arrival', 'asked_extra_cash']);
+
+  const adminTagSearch = await callController(adminReviewController.getAllReviews, {
+    query: { search: 'asked_extra_cash' }
+  });
+  assert.equal(adminTagSearch.code, 200);
+  assert.ok(adminTagSearch.body.data.some((r) => String(r.bookingId?._id || r.bookingId) === String(vb._id)));
+
+  // 2. Vendor -> Farmer with single rating + tags (no 3-criteria fields)
+  await assert.rejects(
+    farmerReviewService.createForVendor({
+      bookingId: vb._id,
+      vendorId: vendor._id,
+      rating: 6,
+      tags: ['paid_on_time']
+    }),
+    /1 to 5/i
+  );
+
+  const vfCreated = await farmerReviewService.createForVendor({
+    bookingId: vb._id,
+    vendorId: vendor._id,
+    rating: 5,
+    tags: ['paid_on_time', 'polite_behaviour'],
+    comment: 'Smooth experience'
+  });
+  assert.equal(vfCreated.rating, 5);
+  assert.equal(vfCreated.payment, null);
+  assert.deepEqual(vfCreated.tags, ['paid_on_time', 'polite_behaviour']);
+
+  // 3. Worker -> Farmer with single rating + tags
+  const workerJobId = new mongoose.Types.ObjectId();
+  await IndWorkerAssignment.collection.insertOne({
+    _id: workerJobId,
+    workerId: worker._id,
+    farmerId: otherFarmer._id,
+    parentRequestId: new mongoose.Types.ObjectId(),
+    completionStatus: 'OTP_VERIFIED',
+    assignmentStatus: 'COMPLETED',
+    teamLeaderId: null
+  });
+  const wfCreated = await farmerReviewService.create({
+    assignmentId: workerJobId,
+    callerId: worker._id,
+    rating: 3,
+    tags: ['long_wait', 'work_mismatch']
+  });
+  assert.equal(wfCreated.rating, 3);
+  assert.deepEqual(wfCreated.tags, ['long_wait', 'work_mismatch']);
+
+  const wfState = await farmerReviewService.stateFor({ assignmentId: workerJobId, callerId: worker._id });
+  assert.equal(wfState.canReview, false);
+  assert.deepEqual(wfState.review.tags, ['long_wait', 'work_mismatch']);
+
+  const adminFarmerTagSearch = await farmerReviewService.adminList({ search: 'work_mismatch' });
+  assert.ok(adminFarmerTagSearch.reviews.some((r) => String(r._id) === String(wfCreated._id)));
+});

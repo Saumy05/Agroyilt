@@ -40,6 +40,10 @@ const reviewSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: null
   },
+  tags: {
+    type: [String],
+    default: []
+  },
   review: {
     type: String,
     trim: true

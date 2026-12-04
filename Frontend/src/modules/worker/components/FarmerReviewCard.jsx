@@ -1,6 +1,6 @@
 import React, { useCallback } from 'react';
 import workerService from '../../../services/workerService';
-import { REVIEW_CRITERIA } from '../../../components/common/reviewCriteria';
+import { REVIEW_TAGS } from '../../../components/common/reviewCriteria';
 import FarmerReviewPrompt from '../../../components/common/FarmerReviewPrompt';
 
 /** After a finished job: the worker (or the Team Leader for the team) rates the farmer via a bottom sheet. */
@@ -15,7 +15,7 @@ const FarmerReviewCard = ({ assignmentId, parentRequestId = '', farmerName = '' 
     <FarmerReviewPrompt
       targetKey={targetKey}
       enabled={Boolean(assignmentId)}
-      questions={REVIEW_CRITERIA.farmer}
+      tagGroups={REVIEW_TAGS.farmer}
       farmerName={farmerName}
       fetchState={fetchState}
       submitReview={submitReview}

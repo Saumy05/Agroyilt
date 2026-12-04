@@ -265,6 +265,7 @@ const LiveBookingCard = ({ hasBottomNav }) => {
       <RatingModal
         key="rating-modal"
         isOpen={showRatingModal}
+        mode={activeBooking.providerType === 'WORKER' ? 'worker' : 'vendor'}
         onClose={() => {
           setShowRatingModal(false);
           if (activeBooking) {
@@ -273,7 +274,11 @@ const LiveBookingCard = ({ hasBottomNav }) => {
         }}
         onSubmit={handleRateSubmit}
         bookingName={activeBooking.serviceName || 'Service'}
-        workerName={activeBooking.workerId?.name || 'Worker'}
+        workerName={
+          activeBooking.providerType === 'WORKER'
+            ? (activeBooking.workerId?.name || 'Worker')
+            : (activeBooking.vendorId?.businessName || activeBooking.vendorId?.name || '')
+        }
       />
     </AnimatePresence>
   );

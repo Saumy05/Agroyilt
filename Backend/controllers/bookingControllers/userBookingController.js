@@ -2332,7 +2332,7 @@ const addReview = async (req, res) => {
 
     const userId = req.user.id;
     const { id } = req.params;
-    const { rating: rawRating, scores: rawScores, review, reviewImages } = req.body;
+    const { rating: rawRating, scores: rawScores, tags: rawTags, review, reviewImages } = req.body;
 
     if (!/^[0-9a-fA-F]{24}$/.test(String(id))) {
       return res.status(404).json({
@@ -2366,7 +2366,14 @@ const addReview = async (req, res) => {
       });
     }
 
-    // Support 3-criteria structured scores (worker vs vendor) as well as legacy single 1-5 rating
+    const { normalizeReviewTags } = require('../../utils/reviewTags');
+    const tagCheck = normalizeReviewTags(rawTags);
+    if (!tagCheck.ok) {
+      return res.status(400).json({ success: false, message: tagCheck.message });
+    }
+    const reviewTags = tagCheck.tags;
+
+    // Support 3-criteria structured scores (worker vs vendor) as well as single 1-5 rating + quick tags
     let rating = Number(rawRating);
     let reviewScores = null;
     if (rawScores !== undefined && rawScores !== null) {
@@ -2393,7 +2400,7 @@ const addReview = async (req, res) => {
     // Atomic: only the first submission can claim the review slot
     const reviewed = await Booking.findOneAndUpdate(
       { _id: booking._id, userId, rating: null, status: BOOKING_STATUS.COMPLETED },
-      { $set: { rating, reviewScores, review: review || null, reviewImages: reviewImages || [], reviewedAt: new Date() } },
+      { $set: { rating, reviewScores, reviewTags, review: review || null, reviewImages: reviewImages || [], reviewedAt: new Date() } },
       { new: true }
     );
     if (!reviewed) {
@@ -2401,6 +2408,7 @@ const addReview = async (req, res) => {
     }
     booking.rating = reviewed.rating;
     booking.reviewScores = reviewed.reviewScores;
+    booking.reviewTags = reviewed.reviewTags;
 
     // Create a new Review document for the Review model (used by Admin)
     try {
@@ -2412,6 +2420,7 @@ const addReview = async (req, res) => {
         workerId: booking.workerId,
         rating,
         scores: reviewScores,
+        tags: reviewTags,
         review: review || '',
         images: reviewImages || [],
         status: 'active'
@@ -2559,6 +2568,7 @@ const getUserRatings = async (req, res) => {
         bookingNumber: b.bookingNumber || b._id.toString().slice(-6).toUpperCase(),
         rating: b.rating || 0,
         reviewScores: b.reviewScores || null,
+        reviewTags: Array.isArray(b.reviewTags) ? b.reviewTags : [],
         review: b.review || '',
         reviewImages: Array.isArray(b.reviewImages) ? b.reviewImages : [],
         reviewedAt: b.reviewedAt || b.updatedAt || b.createdAt,

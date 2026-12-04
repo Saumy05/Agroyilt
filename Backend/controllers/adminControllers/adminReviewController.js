@@ -54,6 +54,7 @@ exports.getAllReviews = async (req, res) => {
 
       query.$or = [
         { review: regex },
+        { tags: regex },
         ...(matchedUsers.length ? [{ userId: { $in: matchedUsers.map((u) => u._id) } }] : []),
         ...(matchedVendors.length ? [{ vendorId: { $in: matchedVendors.map((v) => v._id) } }] : []),
         ...(matchedWorkers.length ? [{ workerId: { $in: matchedWorkers.map((w) => w._id) } }] : []),
@@ -77,6 +78,7 @@ exports.getAllReviews = async (req, res) => {
           workerId: booking.workerId,
           rating: booking.rating,
           scores: booking.reviewScores || null,
+          tags: Array.isArray(booking.reviewTags) ? booking.reviewTags : [],
           review: booking.review || '',
           images: booking.reviewImages || [],
           status: 'active',

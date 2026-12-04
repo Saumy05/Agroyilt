@@ -1,27 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { REVIEW_CRITERIA, averageCriteriaRating } from '../../../../components/common/reviewCriteria';
+import { REVIEW_TAGS } from '../../../../components/common/reviewCriteria';
 import ReviewBottomSheet from '../../../../components/common/ReviewBottomSheet';
 
 const RatingModal = ({ isOpen, onClose, onSubmit, bookingName, workerName, subtitle, mode = 'vendor' }) => {
-  const questions = mode === 'worker' ? REVIEW_CRITERIA.worker : REVIEW_CRITERIA.vendor;
-  const [scores, setScores] = useState({});
+  const isWorker = mode === 'worker';
+  const tagGroups = isWorker ? REVIEW_TAGS.worker : REVIEW_TAGS.vendor;
+  const [rating, setRating] = useState(0);
+  const [tags, setTags] = useState([]);
   const [review, setReview] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setScores({});
+      setRating(0);
+      setTags([]);
       setReview('');
     }
   }, [isOpen]);
 
   const handleSubmit = async () => {
-    const rating = averageCriteriaRating(questions, scores);
-    if (!rating) return;
-    const cleanScores = Object.fromEntries(questions.map(([k]) => [k, Number(scores[k])]));
+    if (rating < 1 || rating > 5) return;
     setIsSubmitting(true);
     try {
-      await onSubmit({ rating, scores: cleanScores, review: review.trim() });
+      await onSubmit({ rating, tags, review: review.trim() });
     } catch {
       // caller handles error toast
     } finally {
@@ -29,19 +30,26 @@ const RatingModal = ({ isOpen, onClose, onSubmit, bookingName, workerName, subti
     }
   };
 
+  const resolvedTitle = workerName || bookingName || 'Rate your experience';
+  const resolvedSubtitle = subtitle || (workerName && bookingName ? bookingName : '');
+
   return (
     <ReviewBottomSheet
       isOpen={isOpen}
       onClose={onClose}
-      title={workerName ? `Rate ${workerName}` : 'Rate your experience'}
-      subtitle={subtitle || `How was the ${bookingName || 'service'}?`}
-      questions={questions}
-      values={scores}
-      onChange={setScores}
+      eyebrow={isWorker ? 'Rate your worker' : 'Rate your service'}
+      title={resolvedTitle}
+      subtitle={resolvedSubtitle}
+      iconType={isWorker ? 'worker' : 'vendor'}
+      rating={rating}
+      onRatingChange={setRating}
+      selectedTags={tags}
+      onTagsChange={setTags}
+      tagGroups={tagGroups}
       comment={review}
       onCommentChange={setReview}
-      placeholder="Tell us what you liked or what could be better... (optional)"
-      submitLabel="Submit Review"
+      placeholder="Anything else you'd like to share? (optional)"
+      submitLabel="Submit"
       onSubmit={handleSubmit}
       busy={isSubmitting}
     />

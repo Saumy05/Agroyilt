@@ -5,7 +5,7 @@ import { FiStar, FiArrowLeft, FiUser, FiCalendar, FiMessageSquare, FiFilter, FiL
 import { toastManager } from '../../../../utils/toastManager';
 import { vendorTheme as themeColors } from '../../../../theme';
 import { getRatings } from '../../services/bookingService';
-import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
+import { SCORE_LABELS, TAG_LABELS } from '../../../../components/common/reviewCriteria';
 import Header from '../../components/layout/Header';
 
 const MyRatings = () => {
@@ -151,6 +151,16 @@ const MyRatings = () => {
                     <span className="text-[10px] font-black text-gray-500 uppercase">{rating.serviceId?.title || rating.serviceName}</span>
                   </div>
                 </div>
+
+                {Array.isArray(rating.reviewTags) && rating.reviewTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {rating.reviewTags.map((tag) => (
+                      <span key={tag} className="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-100 text-[11px] font-bold text-teal-800">
+                        {TAG_LABELS[tag] || tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {rating.reviewScores && typeof rating.reviewScores === 'object' && Object.keys(rating.reviewScores).length > 0 && (
                   <p className="text-[11px] text-gray-500">

@@ -8,7 +8,7 @@ import {
   FiX
 } from 'react-icons/fi';
 import { toastManager } from '../../../../utils/toastManager';
-import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
+import { SCORE_LABELS, TAG_LABELS } from '../../../../components/common/reviewCriteria';
 import reviewService from '../../services/reviewService';
 import CardShell from '../UserCategories/components/CardShell';
 import FarmerReviews from './FarmerReviews';
@@ -362,6 +362,18 @@ const ReviewsPage = () => {
                           <td className="px-4 py-3.5 max-w-md align-top">
                             <div className="space-y-1">
                               {renderStars(review.rating)}
+                              {Array.isArray(review.tags) && review.tags.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {review.tags.map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200 text-[11px] font-medium text-gray-700"
+                                    >
+                                      {TAG_LABELS[tag] || tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               {scoreEntries.length > 0 && (
                                 <p className="text-[11px] text-gray-500">
                                   {scoreEntries.map(([key, value], idx) => (

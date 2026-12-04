@@ -1,6 +1,6 @@
 import React from 'react';
 import { FiStar } from 'react-icons/fi';
-import { SCORE_LABELS } from '../../../../components/common/reviewCriteria';
+import { SCORE_LABELS, TAG_LABELS } from '../../../../components/common/reviewCriteria';
 
 const ReviewCard = ({ booking, onWriteReview }) => {
   // Offered on every completed booking, whatever the payment route (online, cash, wallet, plan): the server accepts a review
@@ -61,6 +61,15 @@ const ReviewCard = ({ booking, onWriteReview }) => {
                 <p className="text-gray-700 italic font-medium leading-relaxed">
                   "{booking.rating?.review || booking.review}"
                 </p>
+              </div>
+            )}
+            {Array.isArray(booking.reviewTags) && booking.reviewTags.length > 0 && (
+              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                {booking.reviewTags.map((tag) => (
+                  <span key={tag} className="px-2.5 py-1 rounded-full bg-white border border-orange-200 text-[11px] font-bold text-orange-800">
+                    {TAG_LABELS[tag] || tag}
+                  </span>
+                ))}
               </div>
             )}
             {booking.reviewScores && typeof booking.reviewScores === 'object' && (

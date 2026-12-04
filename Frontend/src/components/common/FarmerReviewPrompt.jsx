@@ -10,14 +10,15 @@ import ReviewBottomSheet from './ReviewBottomSheet';
 const FarmerReviewPrompt = ({
   targetKey,
   enabled = true,
-  questions,
+  tagGroups = null,
   farmerName = '',
   fetchState,
   submitReview,
   wrapperClassName = ''
 }) => {
   const [state, setState] = useState(null);
-  const [values, setValues] = useState({});
+  const [rating, setRating] = useState(0);
+  const [tags, setTags] = useState([]);
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -52,15 +53,17 @@ const FarmerReviewPrompt = ({
   };
 
   const handleOpen = () => {
-    setValues({});
+    setRating(0);
+    setTags([]);
     setComment('');
     setSheetOpen(true);
   };
 
   const send = async () => {
+    if (rating < 1 || rating > 5) return;
     setBusy(true);
     try {
-      await submitReview({ ...values, comment: comment.trim() });
+      await submitReview({ rating, tags, comment: comment.trim() });
       toastManager.success('Thank you for your review');
       setSheetOpen(false);
       await load();
@@ -93,7 +96,7 @@ const FarmerReviewPrompt = ({
               <p className="text-sm font-bold text-slate-900 truncate">
                 {farmerName ? `Rate ${farmerName}` : 'Rate the farmer'}
               </p>
-              <p className="text-xs text-slate-500">Share payment, behaviour & work feedback</p>
+              <p className="text-xs text-slate-500">Tap to rate and share quick feedback</p>
             </div>
           </div>
           <button
@@ -109,15 +112,19 @@ const FarmerReviewPrompt = ({
       <ReviewBottomSheet
         isOpen={sheetOpen}
         onClose={handleClose}
-        title={farmerName ? `Rate ${farmerName}` : 'Rate the farmer'}
+        eyebrow="Rate the farmer"
+        title={farmerName || 'Farmer'}
         subtitle="Your honest feedback helps other workers and vendors."
-        questions={questions}
-        values={values}
-        onChange={setValues}
+        iconType="farmer"
+        rating={rating}
+        onRatingChange={setRating}
+        selectedTags={tags}
+        onTagsChange={setTags}
+        tagGroups={tagGroups}
         comment={comment}
         onCommentChange={setComment}
         placeholder="Anything else about payment or site conditions? (optional)"
-        submitLabel="Send Review"
+        submitLabel="Submit"
         onSubmit={send}
         busy={busy}
       />
