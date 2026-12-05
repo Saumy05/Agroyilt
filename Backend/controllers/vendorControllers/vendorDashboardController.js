@@ -405,47 +405,70 @@ const getServicePerformance = async (req, res) => {
 };
 
 /**
- * Get equipment ROI analytics (Hourly vs Land-based vs Monthly)
+ * Get equipment ROI analytics (vendor net earnings by equipment and pricing mode)
  */
 const getEquipmentROIAnalytics = async (req, res) => {
   try {
     const vendorId = req.user.id;
-    const mongoose = require('mongoose');
+    const vendorObjectId = new mongoose.Types.ObjectId(vendorId);
 
-    // Stats by Rental Type
-    const rentalTypeStats = await Booking.aggregate([
-      {
-        $match: {
-          vendorId: new mongoose.Types.ObjectId(vendorId),
-          status: BOOKING_STATUS.COMPLETED
-        }
-      },
-      {
-        $group: {
-          _id: '$rental_type',
-          totalEarnings: { $sum: '$finalAmount' }, // Fallback to finalAmount if vendorEarnings not available
-          count: { $sum: 1 }
-        }
-      }
+    const [completedBookings, globalSettings] = await Promise.all([
+      Booking.find({
+        vendorId: vendorObjectId,
+        status: BOOKING_STATUS.COMPLETED
+      })
+        .select('_id serviceName equipmentName rental_type basePrice discountFundedBy discount travelCharge')
+        .lean(),
+      Settings.findOne({ type: 'global' }).lean()
     ]);
 
-    // Stats by Equipment Name (Tractor vs Harvester etc)
-    const equipmentStats = await Booking.aggregate([
-      {
-        $match: {
-          vendorId: new mongoose.Types.ObjectId(vendorId),
-          status: BOOKING_STATUS.COMPLETED
+    if (completedBookings.length === 0) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          rentalTypeStats: [],
+          equipmentStats: []
         }
-      },
-      {
-        $group: {
-          _id: '$serviceName',
-          totalEarnings: { $sum: '$finalAmount' },
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { totalEarnings: -1 } }
-    ]);
+      });
+    }
+
+    const servicePayoutPercentage = getVendorPayoutPercentage(globalSettings);
+    const bills = await VendorBill.find({
+      bookingId: { $in: completedBookings.map((b) => b._id) }
+    })
+      .select('bookingId vendorTotalEarning')
+      .lean();
+    const billByBooking = Object.fromEntries(bills.map((bill) => [String(bill.bookingId), bill]));
+
+    const round2 = (n) => Math.round(Number(n) * 100) / 100;
+    const equipmentMap = new Map();
+    const rentalTypeMap = new Map();
+
+    completedBookings.forEach((booking) => {
+      const bill = billByBooking[String(booking._id)];
+      const earning = Number(
+        bill ? bill.vendorTotalEarning : estimateVendorEarning(booking, servicePayoutPercentage)
+      ) || 0;
+
+      const eqKey = booking.equipmentName || booking.serviceName || 'Equipment';
+      const eqEntry = equipmentMap.get(eqKey) || { _id: eqKey, totalEarnings: 0, count: 0 };
+      eqEntry.totalEarnings = round2(eqEntry.totalEarnings + earning);
+      eqEntry.count += 1;
+      equipmentMap.set(eqKey, eqEntry);
+
+      const rtKey = booking.rental_type || 'standard';
+      const rtEntry = rentalTypeMap.get(rtKey) || { _id: rtKey, totalEarnings: 0, count: 0 };
+      rtEntry.totalEarnings = round2(rtEntry.totalEarnings + earning);
+      rtEntry.count += 1;
+      rentalTypeMap.set(rtKey, rtEntry);
+    });
+
+    const equipmentStats = Array.from(equipmentMap.values()).sort(
+      (a, b) => b.totalEarnings - a.totalEarnings
+    );
+    const rentalTypeStats = Array.from(rentalTypeMap.values()).sort(
+      (a, b) => b.totalEarnings - a.totalEarnings
+    );
 
     res.status(200).json({
       success: true,

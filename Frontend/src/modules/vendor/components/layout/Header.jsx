@@ -98,13 +98,15 @@ const Header = memo(({
         borderBottom: '1px solid rgba(165, 214, 167, 0.4)',
       }}
     >
-      <div className="px-4 py-2.5 flex items-center justify-between max-w-lg mx-auto">
+      <div className="px-4 py-2.5 flex items-center justify-between gap-2 max-w-lg mx-auto">
         {/* Left: Back button or Logo */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className={`flex items-center gap-2 ${showBack ? 'flex-1 min-w-0' : 'shrink-0'}`}>
           {showBack ? (
             <motion.button
+              type="button"
+              aria-label="Go back"
               onClick={handleBack}
-              className="p-2 -ml-1.5 rounded-full hover:bg-gray-100 active:bg-gray-200 transition-colors"
+              className="p-2 -ml-1.5 rounded-full hover:bg-gray-100 active:bg-gray-200 transition-colors shrink-0"
               whileTap={{ scale: 0.95 }}
             >
               <FiArrowLeft className="w-5 h-5 text-emerald-800" />
@@ -122,7 +124,7 @@ const Header = memo(({
               <Logo className="h-10 w-10 sm:h-11 sm:w-11" />
             </motion.div>
           )}
-          {showBack && <h1 className="text-base font-bold text-gray-900 truncate max-w-[160px]">{title || 'Vendor'}</h1>}
+          {showBack && <h1 className="text-base font-bold text-gray-900 truncate">{title || 'Vendor'}</h1>}
         </div>
 
         {/* Center: Service Hub Location Selector (Dashboard only) */}
@@ -142,7 +144,7 @@ const Header = memo(({
         )}
 
         {/* Right: Help Support & Notifications */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {!showBack && (
             <button
               type="button"

@@ -39,6 +39,7 @@ const MyRatings = lazy(() => import('../pages/MyRatings'));
 const AboutGroo = lazy(() => import('../pages/AboutHomster'));
 const BillingPage = lazy(() => import('../pages/BillingPage'));
 const Maintenance = lazy(() => import('../pages/Maintenance'));
+const ScheduleMaintenance = lazy(() => import('../pages/Maintenance/ScheduleMaintenance'));
 const VendorOffers = lazy(() => import('../pages/Offers'));
 const VendorReferrals = lazy(() => import('../pages/Referrals'));
 const Compliance = lazy(() => import('../pages/Compliance'));
@@ -102,7 +103,8 @@ const VendorRoutes = () => {
     location.pathname.includes('/bank-details/edit') ||
     location.pathname === '/vendor/profile/edit' ||
     location.pathname.startsWith('/vendor/equipment/edit/') ||
-    location.pathname === '/vendor/equipment/add';
+    location.pathname === '/vendor/equipment/add' ||
+    location.pathname === '/vendor/maintenance/add';
 
   const shouldShowBottomNav = !shouldHideBottomNav;
 
@@ -145,6 +147,7 @@ const VendorRoutes = () => {
                 <Route path="/my-ratings" element={<ProtectedRoute userType="vendor"><MyRatings /></ProtectedRoute>} />
                 <Route path="/about-groo" element={<ProtectedRoute userType="vendor"><AboutGroo /></ProtectedRoute>} />
                 <Route path="/maintenance" element={<ProtectedRoute userType="vendor"><Maintenance /></ProtectedRoute>} />
+                <Route path="/maintenance/add" element={<ProtectedRoute userType="vendor"><ScheduleMaintenance /></ProtectedRoute>} />
                 <Route path="/offers" element={<ProtectedRoute userType="vendor"><VendorOffers /></ProtectedRoute>} />
                 <Route path="/referrals" element={<ProtectedRoute userType="vendor"><VendorReferrals /></ProtectedRoute>} />
                 <Route path="/compliance" element={<ProtectedRoute userType="vendor"><Compliance /></ProtectedRoute>} />
