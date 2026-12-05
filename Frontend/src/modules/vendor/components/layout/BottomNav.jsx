@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo, useMemo, useRef } from 'react';
+import React, { useState, useEffect, memo, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { FiHome, FiCalendar, FiUser } from 'react-icons/fi';
 import { HiHome, HiCalendar, HiUser } from 'react-icons/hi';
@@ -6,6 +6,7 @@ import { HiOutlineWallet, HiWallet } from 'react-icons/hi2';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useKeyboardVisibility } from '../../../../hooks/useKeyboardVisibility';
 import { vendorTheme as themeColors } from '../../../../theme';
+import { useOptionalVendorDashboard } from '../../../../context/VendorDashboardContext';
 
 // Agriculture-themed colors for each nav item matching User app
 const navItemColors = {
@@ -46,9 +47,8 @@ const navItemColors = {
 const BottomNav = memo(({ isGlobal = false }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const navRef = useRef(null);
-  const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0 });
-  const [pendingJobsCount, setPendingJobsCount] = useState(0);
+  const dashboardCtx = useOptionalVendorDashboard();
+  const [fallbackPendingCount, setFallbackPendingCount] = useState(0);
   const { isKeyboardOpen, keyboardHeight } = useKeyboardVisibility();
 
   if (isGlobal) {
@@ -58,13 +58,15 @@ const BottomNav = memo(({ isGlobal = false }) => {
   }
   const hiddenByGlobalNav = !isGlobal && window.__hasGlobalBottomNav;
 
-  // Load pending jobs count from localStorage
+  // Fallback pending jobs count from localStorage only when outside VendorDashboardProvider
   useEffect(() => {
+    if (dashboardCtx) return;
+
     const updatePendingCount = () => {
       try {
         const acceptedBookings = JSON.parse(localStorage.getItem('vendorAcceptedBookings') || '[]');
         const activeJobs = acceptedBookings.filter(job => job.status === 'PENDING');
-        setPendingJobsCount(activeJobs.length);
+        setFallbackPendingCount(activeJobs.length);
       } catch (error) {
         console.error('Error reading pending jobs:', error);
       }
@@ -78,14 +80,18 @@ const BottomNav = memo(({ isGlobal = false }) => {
       window.removeEventListener('storage', updatePendingCount);
       window.removeEventListener('vendorJobsUpdated', updatePendingCount);
     };
-  }, []);
+  }, [dashboardCtx]);
+
+  const bookingsBadgeCount = dashboardCtx
+    ? (dashboardCtx.stats?.pendingAlerts || 0)
+    : fallbackPendingCount;
 
   const navItems = useMemo(() => [
     { id: 'home', label: 'Home', icon: FiHome, filledIcon: HiHome, path: '/vendor/dashboard' },
-    { id: 'bookings', label: 'Bookings', icon: FiCalendar, filledIcon: HiCalendar, path: '/vendor/jobs', badge: pendingJobsCount },
+    { id: 'bookings', label: 'Bookings', icon: FiCalendar, filledIcon: HiCalendar, path: '/vendor/jobs', badge: bookingsBadgeCount },
     { id: 'wallet', label: 'Wallet', icon: HiOutlineWallet, filledIcon: HiWallet, path: '/vendor/wallet' },
     { id: 'profile', label: 'Profile', icon: FiUser, filledIcon: HiUser, path: '/vendor/profile' },
-  ], [pendingJobsCount]);
+  ], [bookingsBadgeCount]);
 
   const getActiveTab = () => {
     const path = location.pathname;
@@ -97,25 +103,6 @@ const BottomNav = memo(({ isGlobal = false }) => {
   };
 
   const activeTab = getActiveTab();
-  const activeIndex = navItems.findIndex(item => item.id === activeTab);
-  const activeColor = navItemColors[activeTab] || navItemColors.home;
-
-  // Update indicator position when active tab changes
-  useEffect(() => {
-    if (navRef.current) {
-      const buttons = navRef.current.querySelectorAll('button');
-      if (buttons[activeIndex]) {
-        const button = buttons[activeIndex];
-        const navRect = navRef.current.getBoundingClientRect();
-        const buttonRect = button.getBoundingClientRect();
-
-        setIndicatorStyle({
-          left: buttonRect.left - navRect.left + (buttonRect.width / 2) - 16,
-          width: 32
-        });
-      }
-    }
-  }, [activeIndex, activeTab]);
 
   const handleTabClick = (path) => {
     if (location.pathname !== path) {
@@ -156,24 +143,7 @@ const BottomNav = memo(({ isGlobal = false }) => {
           borderTop: '1px solid rgba(229, 231, 235, 0.6)',
         }}
       >
-        <div ref={navRef} className="flex items-center justify-around max-w-md mx-auto relative">
-          {/* Animated Sliding Indicator */}
-          <motion.div
-            className="absolute -top-2 h-1 rounded-full"
-            animate={{
-              left: indicatorStyle.left,
-              width: indicatorStyle.width,
-              background: activeColor?.gradient || navItemColors.home.gradient,
-            }}
-            transition={{
-              type: "spring",
-              stiffness: 380,
-              damping: 30
-            }}
-            style={{
-              boxShadow: `0 2px 12px ${activeColor?.shadow || navItemColors.home.shadow}`,
-            }}
-          />
+        <div className="flex items-center justify-around max-w-md mx-auto relative">
 
           {navItems.map((item) => {
             const IconComponent = activeTab === item.id ? item.filledIcon : item.icon;

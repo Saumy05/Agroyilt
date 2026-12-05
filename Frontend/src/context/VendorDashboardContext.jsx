@@ -492,4 +492,6 @@ export const useVendorDashboard = () => {
   return context;
 };
 
+export const useOptionalVendorDashboard = () => useContext(VendorDashboardContext);
+
 

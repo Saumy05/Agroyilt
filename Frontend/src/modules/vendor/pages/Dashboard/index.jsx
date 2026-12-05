@@ -1,48 +1,26 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, memo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, memo } from 'react';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import { useNavigate } from 'react-router-dom';
-import { FiBriefcase, FiUsers, FiBell, FiArrowRight, FiUser, FiClock, FiMapPin, FiCheckCircle, FiTrendingUp, FiChevronRight, FiAlertTriangle, FiCalendar, FiBarChart2, FiActivity, FiTruck, FiTag } from 'react-icons/fi';
-import { FaWallet } from 'react-icons/fa';
+import { FiBriefcase, FiArrowRight, FiUser, FiClock, FiMapPin, FiChevronRight, FiAlertTriangle, FiCalendar, FiBarChart2, FiTruck, FiTag, FiStar } from 'react-icons/fi';
 import { vendorTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
-import { vendorDashboardService } from '../../services/dashboardService';
 import { toastManager } from '../../../../utils/toastManager';
-import { io } from 'socket.io-client';
-import maintenanceService from '../../services/maintenanceService';
-import { isWithinInterval, parseISO } from 'date-fns';
 
-import { registerFCMToken } from '../../../../services/pushNotificationService';
-import LogoLoader from '../../../../components/common/LogoLoader';
 import StatsCards from './components/StatsCards';
 import { useVendorDashboard } from '../../../../context/VendorDashboardContext';
 import { useSocket } from '../../../../context/SocketContext';
 import api from '../../../../services/api';
 import NotificationPermissionBanner from '../../../../components/common/NotificationPermissionBanner';
 import { getBookingOrderSummaryParts } from '../../../../utils/bookingDisplay';
-// PendingBookings import removed
-
-
-const SOCKET_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/api$/, '') || 'http://localhost:5000';
 
 const Dashboard = memo(() => {
   const navigate = useNavigate();
-
-  // Helper function to convert hex to rgba
-  const hexToRgba = (hex, alpha) => {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  };
 
   const {
     stats,
     vendorProfile,
     recentJobs,
-    pendingBookings,
-    activeAlertBookings,
     setActiveAlertBookings,
-    loading,
     error,
     loadDashboardData
   } = useVendorDashboard();
@@ -70,23 +48,15 @@ const Dashboard = memo(() => {
     {
       title: 'Machinery Fleet',
       icon: FiTruck,
-      color: '#0284C7', // Sky blue
+      color: '#0284C7',
       bgLight: '#E0F2FE',
       path: '/vendor/equipment',
       subtitle: 'Manage fleet',
     },
     {
-      title: 'Field Operations',
-      icon: FiBriefcase,
-      color: '#0D9488', // Teal
-      bgLight: '#CCFBF1',
-      path: '/vendor/jobs',
-      subtitle: `${stats.activeJobs} on field`,
-    },
-    {
       title: 'Equipment Care',
       icon: FiCalendar,
-      color: '#10B981', // Emerald
+      color: '#10B981',
       bgLight: '#D1FAE5',
       path: '/vendor/maintenance',
       subtitle: stats.machinesInMaintenance > 0 ? `${stats.machinesInMaintenance} in care` : 'Maintenance',
@@ -94,7 +64,7 @@ const Dashboard = memo(() => {
     {
       title: 'My Offers',
       icon: FiTag,
-      color: '#EA580C', // Orange
+      color: '#EA580C',
       bgLight: '#FFEDD5',
       path: '/vendor/offers',
       subtitle: 'Discounts',
@@ -102,12 +72,12 @@ const Dashboard = memo(() => {
     {
       title: 'Analytics',
       icon: FiBarChart2,
-      color: '#7C3AED', // Violet
+      color: '#7C3AED',
       bgLight: '#EDE9FE',
       path: '/vendor/analytics',
       subtitle: 'Equipment ROI',
     },
-  ], [stats.activeJobs, stats.machinesInMaintenance]);
+  ], [stats.machinesInMaintenance]);
 
   const getStatusStyle = (status) => {
     const s = String(status).toLowerCase();
@@ -166,6 +136,7 @@ const Dashboard = memo(() => {
 
   const { socket } = useSocket();
   const [isOnline, setIsOnline] = useState(() => localStorage.getItem('vendorOnlineStatus') !== 'false');
+  const [isTogglingOnline, setIsTogglingOnline] = useState(false);
 
   // Real-time socket listener for vendor status updates (e.g. from Admin or other sessions)
   useEffect(() => {
@@ -186,19 +157,28 @@ const Dashboard = memo(() => {
 
   const handleToggleOnline = async (e) => {
     e?.stopPropagation();
-    const nextStatus = !isOnline;
+    if (isTogglingOnline) return;
+
+    const prevStatus = isOnline;
+    const nextStatus = !prevStatus;
     setIsOnline(nextStatus);
+    setIsTogglingOnline(true);
     localStorage.setItem('vendorOnlineStatus', String(nextStatus));
-    if (nextStatus) {
-      toastManager.success('You are Online • Ready to receive new booking alerts');
-    } else {
-      toastManager.info('You are Offline • New booking alerts paused');
-    }
 
     try {
       await api.put('/vendors/profile/availability', { isOnline: nextStatus });
+      if (nextStatus) {
+        toastManager.success('You are Online • Ready to receive new booking alerts');
+      } else {
+        toastManager.info('You are Offline • New booking alerts paused');
+      }
     } catch (err) {
       console.error('Failed to sync vendor availability to backend:', err);
+      setIsOnline(prevStatus);
+      localStorage.setItem('vendorOnlineStatus', String(prevStatus));
+      toastManager.error('Could not update availability. Please try again.');
+    } finally {
+      setIsTogglingOnline(false);
     }
   };
 
@@ -226,33 +206,16 @@ const Dashboard = memo(() => {
       <Header title="Dashboard" showBack={false} notificationCount={stats.pendingAlerts} />
 
       <main className="pt-1">
-        {/* Profile Card Section with Online/Offline Availability Toggle */}
+        {/* Compact Greeting & Availability Bar */}
         <div className="px-4 pt-2 pb-1">
-          <div
-            className="rounded-2xl p-3.5 cursor-pointer active:scale-[0.99] transition-all duration-200 relative overflow-hidden shadow-xs hover:shadow-sm"
-            onClick={() => navigate('/vendor/profile')}
-            style={{
-              background: 'linear-gradient(135deg, #1b5e20 0%, #2e7d32 50%, #388e3c 100%)',
-              border: '1px solid rgba(255, 255, 255, 0.2)',
-            }}
-          >
-            {/* Subtle light glow overlay */}
-            <div
-              className="absolute -top-10 -right-10 w-28 h-28 rounded-full opacity-20 pointer-events-none"
-              style={{
-                background: 'radial-gradient(circle, #ffffff 0%, transparent 70%)',
-              }}
-            />
-
-            <div className="relative z-10 flex items-center gap-3">
-              {/* Profile Photo */}
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden relative shadow-sm"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.15)',
-                  border: '2px solid rgba(255, 255, 255, 0.85)',
-                }}
-              >
+          <div className="bg-white rounded-2xl px-3.5 py-2.5 border border-emerald-100/80 shadow-xs flex items-center justify-between gap-3">
+            {/* Profile Tap Target */}
+            <button
+              type="button"
+              onClick={() => navigate('/vendor/profile')}
+              className="flex items-center gap-3 min-w-0 flex-1 text-left group cursor-pointer active:opacity-80 transition-opacity"
+            >
+              <div className="w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden relative bg-emerald-50 border-2 border-emerald-200">
                 {vendorProfile.photo ? (
                   <img
                     src={vendorProfile.photo}
@@ -260,62 +223,84 @@ const Dashboard = memo(() => {
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <FiUser className="w-6 h-6 text-white" />
+                  <FiUser className="w-5 h-5 text-emerald-700" />
                 )}
-                {/* Online status indicator dot */}
                 <span
-                  className={`absolute bottom-0 right-0 w-3.5 h-3.5 border-2 border-white rounded-full transition-colors ${
-                    isOnline ? 'bg-emerald-400' : 'bg-gray-400'
+                  className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full transition-colors ${
+                    isOnline ? 'bg-emerald-500' : 'bg-gray-400'
                   }`}
                 />
               </div>
 
-              {/* Profile Info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 mb-0.5">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200/90">
-                    Welcome back
-                  </span>
-                  <span className="inline-block w-1 h-1 rounded-full bg-emerald-300"></span>
-                  <span className="text-[10px] font-semibold text-emerald-100/90">
-                    ★ {stats.rating > 0 ? stats.rating.toFixed(1) : 'New'}
-                  </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-sm font-extrabold text-gray-900 truncate leading-tight">
+                    {vendorProfile.name}
+                  </h2>
+                  <FiChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0 group-hover:translate-x-0.5 transition-transform" />
                 </div>
-                <h2 className="text-base font-bold text-white truncate leading-tight">{vendorProfile.name}</h2>
-                <p className="text-xs text-white/85 truncate font-medium mt-0.5">{vendorProfile.businessName}</p>
-              </div>
-
-              {/* Interactive Online/Offline Switch & Chevron */}
-              <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-                <button
-                  onClick={handleToggleOnline}
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 transition-all border shadow-xs ${
-                    isOnline
-                      ? 'bg-emerald-400/25 text-emerald-100 border-emerald-300/40 hover:bg-emerald-400/35'
-                      : 'bg-black/30 text-gray-300 border-white/20 hover:bg-black/40'
-                  }`}
-                  title={isOnline ? 'Tap to go offline' : 'Tap to go online'}
-                >
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <p className="text-[11px] text-gray-500 truncate font-medium capitalize">
+                    {vendorProfile.businessName}
+                  </p>
+                  <span className="text-gray-300 text-[10px]">•</span>
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-gray-400'
-                    }`}
-                  />
-                  <span>{isOnline ? 'Online' : 'Offline'}</span>
-                </button>
-
-                <div
-                  className="w-7 h-7 rounded-xl flex items-center justify-center"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.18)',
-                    backdropFilter: 'blur(8px)',
-                    border: '1px solid rgba(255, 255, 255, 0.25)',
-                  }}
-                >
-                  <FiChevronRight className="w-3.5 h-3.5 text-white" />
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate('/vendor/my-ratings');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        navigate('/vendor/my-ratings');
+                      }
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded-md flex-shrink-0 hover:bg-amber-100/70"
+                  >
+                    <FiStar className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+                    {stats.rating > 0 ? stats.rating.toFixed(1) : 'New'}
+                  </span>
                 </div>
               </div>
-            </div>
+            </button>
+
+            {/* Unmistakable Online/Offline Switch */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isOnline}
+              aria-label={isOnline ? 'Availability online, tap to go offline' : 'Availability offline, tap to go online'}
+              disabled={isTogglingOnline}
+              onClick={handleToggleOnline}
+              className={`flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 rounded-full border transition-all cursor-pointer flex-shrink-0 active:scale-95 disabled:opacity-60 ${
+                isOnline
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-gray-100 border-gray-200 text-gray-600'
+              }`}
+            >
+              <div className="text-left leading-none">
+                <span className="block text-[11px] font-extrabold">
+                  {isOnline ? 'Online' : 'Offline'}
+                </span>
+                <span className={`block text-[9px] font-medium mt-0.5 ${isOnline ? 'text-emerald-700' : 'text-gray-500'}`}>
+                  {isOnline ? 'Active' : 'Paused'}
+                </span>
+              </div>
+              <span
+                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                  isOnline ? 'bg-emerald-600' : 'bg-gray-400'
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full bg-white shadow-xs transform transition-transform ${
+                    isOnline ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </span>
+            </button>
           </div>
         </div>
 
@@ -371,50 +356,18 @@ const Dashboard = memo(() => {
         {/* Stats & Operations Overview */}
         <StatsCards stats={stats} />
 
-        {/* Services & Quick Actions Grid (No text truncation) */}
-        <div className="px-4 py-1">
-          <div className="flex items-center justify-between mb-1.5">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-              Services & Operations
-            </h2>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {quickActions.map((action, index) => (
-              <div
-                key={index}
-                onClick={() => navigate(action.path)}
-                className={`bg-white p-2.5 rounded-xl shadow-xs border border-emerald-100/60 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2.5 hover:border-emerald-200 hover:shadow-sm ${quickActions.length % 2 === 1 && index === quickActions.length - 1 ? 'col-span-2' : ''}`}
-              >
-                <div
-                  className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
-                  style={{ backgroundColor: action.bgLight }}
-                >
-                  <action.icon className="w-4 h-4" style={{ color: action.color }} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-gray-800 leading-tight">
-                    {action.title}
-                  </p>
-                  <p className="text-[10px] text-gray-400 font-medium mt-0.5 truncate">
-                    {action.subtitle}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Recent Jobs - List View */}
-        <div className="px-4 pt-3 pb-4">
-          <div className="flex items-center justify-between mb-2.5">
+        {/* Recent Bookings - Primary Workflow Above the Fold */}
+        <div className="px-4 pt-2 pb-2">
+          <div className="flex items-center justify-between mb-2">
             <div>
               <h2 className="text-sm font-bold text-gray-900">Recent Bookings</h2>
-              <p className="text-[11px] text-gray-400 font-medium">Latest incoming customer requests</p>
+              <p className="text-[11px] text-gray-400 font-medium">Latest customer requests</p>
             </div>
             {recentJobs.length > 0 && (
               <button
+                type="button"
                 onClick={() => navigate('/vendor/jobs')}
-                className="px-3 py-1.5 rounded-lg font-bold text-xs transition-all duration-200 active:scale-95 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200"
+                className="px-2.5 py-1 rounded-lg font-bold text-xs transition-all duration-200 active:scale-95 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200"
               >
                 View All
               </button>
@@ -422,7 +375,7 @@ const Dashboard = memo(() => {
           </div>
 
           {recentJobs.length > 0 ? (
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {recentJobs.map((job) => {
                 const statusStyle = getStatusStyle(job.status);
                 const timeText = job.timeSlot?.time && job.timeSlot.time !== 'Time not set' ? job.timeSlot.time : (job.time || 'Scheduled');
@@ -437,10 +390,13 @@ const Dashboard = memo(() => {
                   }
                 }
                 const payoutAmount = job.vendorEarnings || job.price;
+                const locationText = typeof job.location === 'string' ? job.location : job.location?.address;
+                const orderSummaryParts = getBookingOrderSummaryParts(job);
 
                 return (
-                  <div
+                  <button
                     key={job.id}
+                    type="button"
                     onClick={() => {
                       if (['REQUESTED', 'SEARCHING'].includes(job.status?.toUpperCase())) {
                         setActiveAlertBookings([job]);
@@ -448,79 +404,112 @@ const Dashboard = memo(() => {
                         navigate(`/vendor/booking/${job.id}`);
                       }
                     }}
-                    className="bg-white rounded-2xl shadow-xs cursor-pointer active:scale-[0.99] transition-all duration-200 relative overflow-hidden border border-emerald-100/70 p-3 hover:border-emerald-300 hover:shadow-[0_4px_16px_rgba(46,125,50,0.08)]"
+                    className="w-full text-left bg-white rounded-2xl shadow-xs cursor-pointer active:scale-[0.99] transition-all duration-200 border border-gray-100 p-3 hover:border-emerald-200 hover:shadow-sm"
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-center gap-3">
                       {/* Avatar */}
-                      <div className="w-10 h-10 rounded-full bg-emerald-100/70 border-2 border-emerald-200 flex items-center justify-center flex-shrink-0 text-emerald-800 font-black text-sm shadow-2xs">
+                      <div className="w-10 h-10 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center flex-shrink-0 text-emerald-800 font-black text-sm">
                         {job.customerName ? job.customerName.charAt(0).toUpperCase() : <FiUser className="w-4 h-4" />}
                       </div>
 
                       {/* Main Info */}
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-1 mb-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <p className="text-xs font-bold text-gray-900 truncate">{job.customerName || 'Customer'}</p>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 flex-shrink-0 border border-emerald-200/60">
-                              {job.serviceName || job.serviceType || 'Equipment'}
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-gray-900 truncate">
+                            {job.customerName || 'Customer'}
+                          </p>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            {payoutAmount && Number(payoutAmount) > 0 && (
+                              <span className="text-xs font-black text-emerald-800">
+                                ₹{Number(payoutAmount).toLocaleString()}
+                              </span>
+                            )}
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`}></span>
+                              <span>{getStatusLabel(job.status)}</span>
                             </span>
                           </div>
-
-                          {payoutAmount && Number(payoutAmount) > 0 && (
-                            <span className="text-xs font-black text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 flex-shrink-0">
-                              ₹{Number(payoutAmount).toLocaleString()}
-                            </span>
-                          )}
                         </div>
 
-                        {/* Location & Time Tags */}
-                        <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                          {getBookingOrderSummaryParts(job).map((part, idx) => (
-                            <span key={idx} className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/70">
+                        <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                          <span className="text-[11px] font-semibold text-emerald-900">
+                            {job.serviceName || job.serviceType || 'Equipment'}
+                          </span>
+                          {orderSummaryParts.map((part, idx) => (
+                            <span key={idx} className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/70">
                               {part}
                             </span>
                           ))}
-                          {job.location && (
-                            <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-gray-50 border border-gray-100 max-w-[140px]">
-                              <FiMapPin className="w-2.5 h-2.5 text-gray-400 flex-shrink-0" />
-                              <span className="text-[10px] font-medium text-gray-600 truncate">{job.location}</span>
-                            </div>
-                          )}
+                        </div>
 
-                          <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-gray-50 border border-gray-100">
-                            <FiClock className="w-2.5 h-2.5 text-amber-500 flex-shrink-0" />
-                            <span className="text-[10px] font-medium text-gray-600">
-                              {timeText} {dateText ? `• ${dateText}` : ''}
+                        <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-1">
+                          {locationText && (
+                            <span className="inline-flex items-center gap-1 min-w-0 truncate max-w-[160px]">
+                              <FiMapPin className="w-3 h-3 text-gray-400 flex-shrink-0" />
+                              <span className="truncate">{locationText}</span>
                             </span>
-                          </div>
-
-                          <div className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`}></span>
-                            <span>{getStatusLabel(job.status)}</span>
-                          </div>
+                          )}
+                          {locationText && <span className="text-gray-300">•</span>}
+                          <span className="inline-flex items-center gap-1 flex-shrink-0">
+                            <FiClock className="w-3 h-3 text-amber-500 flex-shrink-0" />
+                            <span>{timeText}{dateText ? ` · ${dateText}` : ''}</span>
+                          </span>
                         </div>
                       </div>
 
-                      {/* Chevron Action */}
-                      <div className="self-center pl-1">
-                        <div className="w-7 h-7 rounded-lg bg-emerald-50/70 hover:bg-emerald-100 flex items-center justify-center text-emerald-700 border border-emerald-200/60 transition-colors">
-                          <FiArrowRight className="w-3.5 h-3.5" />
-                        </div>
-                      </div>
+                      <FiChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           ) : (
-            <div className="bg-white rounded-2xl p-6 shadow-xs text-center border border-gray-100">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-2.5">
-                <FiBriefcase className="w-6 h-6" />
+            <div className="bg-white rounded-2xl px-4 py-3.5 shadow-xs border border-gray-100 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
+                <FiBriefcase className="w-5 h-5" />
               </div>
-              <p className="text-xs text-gray-700 font-bold mb-0.5">No Active Bookings</p>
-              <p className="text-[11px] text-gray-400">New customer requests will show up here</p>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs text-gray-800 font-bold">No Active Bookings</p>
+                <p className="text-[11px] text-gray-400 truncate">
+                  {isOnline ? 'New customer requests will appear here' : 'Switch Online to receive requests'}
+                </p>
+              </div>
             </div>
           )}
+        </div>
+
+        {/* Quick Tools 2x2 Grid */}
+        <div className="px-4 py-1.5 pb-4">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+              Quick Tools
+            </h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            {quickActions.map((action) => (
+              <button
+                key={action.path}
+                type="button"
+                onClick={() => navigate(action.path)}
+                className="w-full text-left bg-white p-3 rounded-xl shadow-xs border border-gray-100 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2.5 hover:border-emerald-200 hover:shadow-sm"
+              >
+                <div
+                  className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+                  style={{ backgroundColor: action.bgLight }}
+                >
+                  <action.icon className="w-4 h-4" style={{ color: action.color }} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-gray-800 leading-tight truncate">
+                    {action.title}
+                  </p>
+                  <p className="text-[10px] text-gray-400 font-medium mt-0.5 truncate">
+                    {action.subtitle}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       </main>
     </div>

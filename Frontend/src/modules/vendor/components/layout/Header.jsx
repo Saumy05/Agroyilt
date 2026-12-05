@@ -127,23 +127,27 @@ const Header = memo(({
 
         {/* Center: Service Hub Location Selector (Dashboard only) */}
         {!showBack && (
-          <div
+          <button
+            type="button"
             onClick={() => navigate('/vendor/address-management')}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50/80 hover:bg-emerald-100/80 border border-emerald-200/60 cursor-pointer active:scale-95 transition-all max-w-[180px] shadow-2xs"
+            aria-label={`Service hub ${vendorCity}`}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50/90 hover:bg-emerald-100/80 border border-emerald-200/70 cursor-pointer active:scale-95 transition-all max-w-[180px] shadow-2xs"
           >
             <FiMapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-            <span className="text-xs font-bold text-emerald-900 truncate">
+            <span className="text-xs font-bold text-emerald-900 truncate capitalize">
               {vendorCity}
             </span>
             <FiChevronDown className="w-3 h-3 text-emerald-600 shrink-0" />
-          </div>
+          </button>
         )}
 
         {/* Right: Help Support & Notifications */}
         <div className="flex items-center gap-1.5">
           {!showBack && (
             <button
+              type="button"
               onClick={() => navigate('/vendor/help-support')}
+              aria-label="Help and Support"
               className="p-2 rounded-full hover:bg-gray-100 text-gray-600 transition-colors active:scale-95"
               title="Help & Support"
             >
@@ -153,6 +157,8 @@ const Header = memo(({
 
           {showSearch && (
             <button
+              type="button"
+              aria-label="Search bookings"
               className="p-2 rounded-full hover:bg-gray-100 text-gray-700 transition-colors active:scale-95"
               onClick={() => navigate('/vendor/jobs')}
             >
@@ -175,6 +181,8 @@ const Header = memo(({
             >
               {/* Inner Button */}
               <motion.button
+                type="button"
+                aria-label={count > 0 ? `Notifications (${count} unread)` : 'Notifications'}
                 onClick={handleNotifications}
                 className="relative z-10 w-full h-full rounded-full flex items-center justify-center overflow-hidden border border-emerald-100/80"
                 style={{
