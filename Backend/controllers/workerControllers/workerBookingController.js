@@ -418,7 +418,13 @@ exports.getWorkerIncomingRequests = async (req, res) => {
       }
     }
 
-    return res.json({ success: true, data: validRequests });
+    // hasMyOffer: did THIS worker send an offer (the list alone can't tell the app that)
+    const data = validRequests.map(r => ({
+      ...(r.toObject ? r.toObject() : r),
+      hasMyOffer: (r.workerOffers || []).some(o => String(o.workerId) === String(workerId) && ['accepted', 'selected'].includes(o.status))
+    }));
+
+    return res.json({ success: true, data });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to load requests.' });
   }

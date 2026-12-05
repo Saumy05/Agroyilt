@@ -164,9 +164,13 @@ const WorkerBookingRequests = () => {
        // For safety, fallback to visual display based on status string.
     }
 
-    const isExpired = isPastScheduledTime(req);
+    // A booked job keeps its real status even after its time has passed
+    const isBooked = ['confirmed', 'in_progress', 'partially_completed', 'completed'].includes(req.status);
+    const isExpired = !isBooked && req.status !== 'cancelled' && isPastScheduledTime(req);
     const isPending = (req.status === 'pending' || req.status === 'matching') && !isExpired;
     const canRespond = myStatus === 'pending' && isPending;
+    const isAwaitingPayment = req.hasMyOffer && !isExpired &&
+      ['pending', 'matching', 'accepted', 'awaiting_farmer_confirmation'].includes(req.status);
 
     return (
       <div key={req._id} className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden mb-4">
@@ -265,7 +269,13 @@ const WorkerBookingRequests = () => {
             </div>
           )}
 
-          {!canRespond && req.workerOffers && (
+          {isExpired && req.hasMyOffer && (
+            <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 text-center">
+              <p className="text-xs font-bold text-slate-600">Time is over. The farmer did not book.</p>
+            </div>
+          )}
+
+          {!canRespond && isAwaitingPayment && (
             <div className="mt-4 p-3 bg-blue-50 rounded-xl border border-blue-100 text-center">
               <p className="text-xs font-bold text-blue-700">You submitted an offer. Waiting for farmer's payment...</p>
             </div>
