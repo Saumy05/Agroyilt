@@ -227,6 +227,9 @@ const notificationSchema = new mongoose.Schema({
       'agriculture_trip',
       'agriculture_timer',
       'timer_paused',
+      'break_started',        // worker daily-job break
+      'break_resumed',
+      'booking_updated',      // farmer extended a rental
       'dispute_update',
       'penalty',
       'bid_accepted',

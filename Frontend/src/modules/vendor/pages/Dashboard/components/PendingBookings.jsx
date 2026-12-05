@@ -13,7 +13,7 @@ const PendingBookings = memo(({ bookings, setPendingBookings, setActiveAlertBook
   const [loadingAction, setLoadingAction] = React.useState({ id: null, type: null });
 
   const formatScheduleText = (b) => {
-    const rawDate = b.timeSlot?.date || b.scheduledDate;
+    const rawDate = b.scheduledDate || b.timeSlot?.date;
     let dateStr = '';
     if (rawDate) {
       try {

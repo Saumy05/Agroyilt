@@ -1,10 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import { createPortal } from 'react-dom';
-import { FiX, FiMapPin, FiClock, FiDollarSign, FiArrowRight, FiBell, FiAlertCircle, FiMinimize2, FiUsers } from 'react-icons/fi';
-import { FaRupeeSign } from 'react-icons/fa';
+import { FiX, FiMapPin, FiClock, FiArrowRight, FiBell, FiMinimize2 } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
-import { vendorTheme as themeColors } from '../../../../theme';
 import { playAlertRing, stopAlertRing, isSoundEnabled } from '../../../../utils/notificationSound';
 import authStorage from '../../../../utils/authStorage';
 import { formatFullAddress } from '../../../../utils/formatAddress';
@@ -77,16 +75,8 @@ const BookingAlertCard = ({ booking, onAccept, onReject, onAssign, initialTimeLe
     return () => clearInterval(timer);
   }, [booking, initialTimeLeft]);
 
-  const radius = 26;
-  const circumference = 2 * Math.PI * radius;
-  const progress = Math.min(1, timeLeft / Math.max(windowSeconds, 1)) * circumference;
-  const dashoffset = circumference - progress;
-
   const isUrgent = timeLeft <= 15;
   const isWarning = timeLeft > 15 && timeLeft <= 60;
-  const timerStrokeColor = isUrgent ? '#EF4444' : isWarning ? '#F59E0B' : '#059669';
-  const timerTextColor = isUrgent ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-emerald-700';
-
   const orderedItems = getBookingItems(booking);
   const extraImplements = getExtraImplements(booking, orderedItems);
   const primaryTitle = getBookingPrimaryTitle(booking);
@@ -184,7 +174,8 @@ const BookingAlertCard = ({ booking, onAccept, onReject, onAssign, initialTimeLe
     }
   };
 
-  const rawDate = booking?.timeSlot?.date || booking?.scheduledDate || booking?.date || booking?.startDate;
+  // timeSlot.date is display text ("5/12/2026"): parsing it again swaps day and month, so it is the last resort
+  const rawDate = booking?.scheduledDate || booking?.startDate || booking?.date || booking?.timeSlot?.date;
   const formattedDate = formatScheduleDate(rawDate);
 
   const rawTime = booking?.timeSlot?.time || booking?.scheduledTime || booking?.time || booking?.slot || 
@@ -196,253 +187,123 @@ const BookingAlertCard = ({ booking, onAccept, onReject, onAssign, initialTimeLe
     ? `${formattedDate} • ${formattedTime}`
     : (formattedDate || formattedTime || 'Flexible / ASAP')) + (rentalReturnText ? ` • ${rentalReturnText}` : '');
 
+  const distanceText = (() => {
+    const value = booking?.location?.distance || booking?.distance;
+    if (value === undefined || value === null) return '';
+    if (typeof value === 'string' && /\d\s*(km|m)\b/i.test(value)) return value;
+    const num = Number(value);
+    if (Number.isNaN(num)) return '';
+    return num < 1 ? `${Math.round(num * 1000)} m` : `${num.toFixed(1)} km away`;
+  })();
+
+  // one list, so the machine's name is not printed twice
+  const itemRows = [
+    ...orderedItems.map(item => ({
+      name: `${item.quantity > 1 ? `${item.quantity} × ` : ''}${item.title}`,
+      note: item.price > 0 ? `₹${item.price.toLocaleString('en-IN')}` : 'Attached'
+    })),
+    ...extraImplements.map(name => ({ name, note: 'Attached' }))
+  ].filter(row => row.name !== primaryTitle);
+
+  const details = [
+    quantityLabel && ['Quantity', quantityLabel],
+    booking?.rental_type === 'distance_based'
+      ? approxKm && ['Approx. trip', `~${approxKm} km${approxFare ? ` • ₹${approxFare} + GST` : ''}`]
+      : booking?.landSize
+        ? ['Area', durationLabel || booking.landSize]
+        : durationLabel && ['Duration', durationLabel],
+    booking?.cropType && ['Crop', booking.cropType],
+    booking?.chemicalUsed && ['Chemical', booking.chemicalUsed]
+  ].filter(Boolean);
+
+  const paymentText = isFullyPaid
+    ? `Paid online ₹${advancePaid.toLocaleString('en-IN')}. Do not collect cash.`
+    : `Collect from farmer: ${isEstimate ? '~' : ''}₹${farmerPayable.toLocaleString('en-IN')}${
+        advancePaid > 0 ? ` (₹${advancePaid.toLocaleString('en-IN')} already paid)` : isEstimate ? ' (estimate, pay after trip)' : ''}`;
+
+  const timerText = `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`;
+
   return (
-    <div className="bg-white w-[92vw] max-w-[340px] flex-none rounded-3xl overflow-hidden shadow-2xl relative flex flex-col font-sans border border-slate-100/90 mx-auto">
-      {/* Header Section */}
-      <div className="relative pt-3 pb-6 px-4 bg-gradient-to-br from-emerald-800 via-teal-800 to-green-900 flex flex-col items-center justify-center shrink-0">
-        <div className="absolute inset-0 opacity-10 pointer-events-none">
-          <motion.div
-            animate={{ scale: [1, 1.2, 1], opacity: [0.1, 0.2, 0.1] }}
-            transition={{ duration: 4, repeat: Infinity }}
-            className="absolute -top-6 -left-6 w-24 h-24 bg-white rounded-full"
-          />
-          <motion.div
-            animate={{ scale: [1.2, 1, 1.2], opacity: [0.1, 0.2, 0.1] }}
-            transition={{ duration: 5, repeat: Infinity }}
-            className="absolute -bottom-6 -right-6 w-28 h-28 bg-white rounded-full"
-          />
+    <div className="bg-white w-[92vw] max-w-[360px] max-h-[86dvh] flex-none rounded-3xl overflow-hidden shadow-2xl flex flex-col font-sans mx-auto">
+      {/* Header: what this is and how long is left */}
+      <div className="bg-emerald-800 text-white px-4 pt-3 shrink-0">
+        <div className="flex items-center justify-between gap-3 pb-3">
+          <h2 className="text-lg font-black flex items-center gap-2"><FiBell className="w-5 h-5" /> New booking</h2>
+          <span className={`font-mono font-black text-lg px-3 py-1 rounded-full ${isUrgent ? 'bg-red-600 text-white' : isWarning ? 'bg-amber-300 text-amber-950' : 'bg-white text-emerald-900'}`}>
+            {timerText}
+          </span>
         </div>
-
-        <div className="relative z-10 mb-1">
-          <div className="w-8 h-8 bg-white/10 backdrop-blur-xl rounded-xl border border-white/20 flex items-center justify-center shadow-md relative">
-            <FiBell className="w-4 h-4 text-white animate-bounce" />
-            <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-red-500 rounded-full border border-white animate-pulse" />
-          </div>
-        </div>
-
-        <h2 className="relative z-10 text-white text-base font-black tracking-tight leading-tight">New Order Alert!</h2>
-        <div className="relative z-10 px-2.5 py-0.5 mt-0.5 bg-white/20 backdrop-blur-md rounded-full border border-white/10 text-[8px] font-bold text-white uppercase tracking-wider">
-          Action Required Immediately
+        <div className="h-1.5 -mx-4 bg-white/20">
+          <div className="h-full bg-white transition-all duration-1000 ease-linear" style={{ width: `${Math.min(100, (timeLeft / Math.max(windowSeconds, 1)) * 100)}%` }} />
         </div>
       </div>
 
-      {/* Floating Countdown Ring (Overlaps header & body seam with z-30, completely unclipped) */}
-      <div className="relative flex justify-center -my-8 z-30 pointer-events-none">
-        <div className={`relative w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-xl p-0.5 border-2 border-white ring-2 ${isUrgent ? 'ring-red-500/30 shadow-red-500/20' : 'ring-emerald-900/10 shadow-emerald-900/10'}`}>
-          <svg className="absolute inset-0 w-full h-full -rotate-90 transform" viewBox="0 0 64 64">
-            <circle cx="32" cy="32" r={radius} fill="none" stroke="#F1F5F9" strokeWidth="3.5" />
-            <motion.circle
-              cx="32" cy="32" r={radius} fill="none"
-              stroke={timerStrokeColor} strokeWidth="3.5"
-              strokeDasharray={circumference} strokeDashoffset={dashoffset}
-              strokeLinecap="round" className="transition-all duration-1000 ease-linear"
-            />
-          </svg>
-          <div className="relative z-10 flex flex-col items-center justify-center text-center select-none">
-            <span className={`font-black font-mono tracking-tight leading-none ${timeLeft >= 60 ? 'text-[13px]' : 'text-base'} ${timerTextColor}`}>
-              {timeLeft >= 60 ? `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}` : timeLeft}
-            </span>
-            <span className={`text-[7.5px] font-extrabold uppercase tracking-wider block mt-1 leading-none ${isUrgent ? 'text-red-400' : 'text-slate-400'}`}>
-              {timeLeft >= 60 ? 'Min Left' : 'Sec Left'}
-            </span>
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3">
+        {/* Earning first, then who pays what */}
+        <div className="text-center">
+          <p className="text-sm font-bold text-slate-600">You will earn</p>
+          <p className="text-4xl font-black text-emerald-700 leading-tight">{isEstimate ? '~' : ''}₹{vendorNetEarning.toLocaleString('en-IN')}</p>
+          <p className="text-xs text-slate-500">{servicePayoutPct}% of base ₹{baseAmt}{travelCharge > 0 ? ` + travel ₹${travelCharge}` : ''}</p>
+          <p className={`mt-2 text-sm font-bold rounded-xl px-3 py-2 ${isFullyPaid ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{paymentText}</p>
+        </div>
+
+        {/* Machine and job */}
+        <div className="rounded-xl border border-slate-200 p-3">
+          <div className="flex items-center gap-2">
+            {booking?.categoryIcon && <img src={booking.categoryIcon} alt="" className="w-6 h-6 object-contain" />}
+            <h4 className="text-base font-black text-slate-900 leading-snug break-words">{primaryTitle}</h4>
           </div>
-          {isUrgent && <div className="absolute inset-0 rounded-full border-2 border-red-500/30 animate-ping pointer-events-none" />}
+          <p className="text-xs text-slate-500">
+            {[booking?.serviceCategory || booking?.categoryName || booking?.categoryId?.title, booking?.brandName].filter(Boolean).join(' • ')}
+          </p>
+          {itemRows.map((row, idx) => (
+            <div key={idx} className="flex justify-between gap-2 text-sm mt-1">
+              <span className="font-bold text-slate-700">+ {row.name}</span>
+              <span className="text-emerald-800 font-bold shrink-0">{row.note}</span>
+            </div>
+          ))}
+          {details.map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-2 text-sm mt-1">
+              <span className="text-slate-500">{label}</span>
+              <span className="font-bold text-slate-900 text-right">{value}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* When and where */}
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+          <div className="flex items-start gap-2">
+            <FiClock className="w-4 h-4 mt-1 text-emerald-700 shrink-0" />
+            <p className="text-base font-black text-slate-900 leading-snug">{scheduledDisplay}</p>
+          </div>
+          <div className="flex items-start gap-2">
+            <FiMapPin className="w-4 h-4 mt-0.5 text-emerald-700 shrink-0" />
+            <p className="text-sm text-slate-800 leading-snug break-words">
+              {formatFullAddress(booking?.address) || booking?.location?.address || 'Farm address provided'}
+              {distanceText && <span className="block font-bold text-emerald-700">{distanceText}</span>}
+            </p>
+          </div>
         </div>
       </div>
 
-      {/* Body Section */}
-      <div className="pt-9 px-3.5 pb-3 flex-1 space-y-2">
-        {/* Pricing Metrics: Farmer Total & Vendor Net Share */}
-        <div className="grid grid-cols-2 gap-2">
-          {/* Farmer Collection */}
-          <div className="bg-slate-50/90 py-2 px-1.5 rounded-xl border border-slate-200/90 flex flex-col justify-between items-center h-[82px] text-center">
-            <span className="text-[8.5px] font-black text-slate-500 uppercase tracking-wider leading-none">
-              {isFullyPaid ? 'Nothing to collect' : 'Collect from Farmer'}
-            </span>
-            <div className={`text-base font-black tracking-tight my-auto leading-none ${isFullyPaid ? 'text-emerald-700' : 'text-slate-900'}`}>
-              {isFullyPaid ? 'Paid' : `${isEstimate ? '~' : ''}₹${farmerPayable.toLocaleString('en-IN')}`}
-            </div>
-            <span className="text-[8px] font-black text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-full border border-emerald-200/60 leading-none">
-              {isFullyPaid
-                ? `Farmer paid ₹${advancePaid.toLocaleString('en-IN')} online`
-                : advancePaid > 0
-                  ? `₹${advancePaid.toLocaleString('en-IN')} already paid`
-                  : isEstimate ? 'Estimate: pay after trip' : `Incl. ${gstRate}% GST`}
-            </span>
-          </div>
-
-          {/* Vendor Share */}
-          <div className="bg-emerald-50/60 py-2 px-1.5 rounded-xl border border-emerald-200/90 flex flex-col justify-between items-center h-[82px] text-center">
-            <span className="text-[8.5px] font-black text-emerald-800 uppercase tracking-wider leading-none">Your Net Cut ({servicePayoutPct}%)</span>
-            <div className="text-base font-black text-emerald-700 tracking-tight my-auto leading-none">
-              ₹{vendorNetEarning.toLocaleString('en-IN')}
-            </div>
-            <span className="text-[8px] font-black text-slate-600 bg-slate-200/70 px-2 py-0.5 rounded-full border border-slate-300/40 leading-none">
-              Base ₹{baseAmt}
-            </span>
-          </div>
-        </div>
-
-        {/* Category & Urgent Badge Row */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="bg-slate-50 border border-slate-200/80 px-2 py-1 rounded-lg flex items-center justify-center gap-1 shadow-2xs h-7">
-            {booking?.categoryIcon ? (
-              <img src={booking.categoryIcon} alt="Cat" className="w-3.5 h-3.5 object-contain" />
-            ) : (
-              <span className="text-[10px] text-amber-500 font-bold">⚡</span>
-            )}
-            <span className="text-[9.5px] font-black tracking-wider text-slate-700 uppercase truncate">
-              {booking?.serviceCategory || booking?.categoryName || (booking?.categoryId && booking.categoryId.title) || 'Equipment'}
-            </span>
-          </div>
-          <div className="bg-red-50 border border-red-200/70 px-2 py-1 rounded-lg flex items-center justify-center gap-1 shadow-2xs h-7">
-            <FiBell className="w-3 h-3 text-red-500 animate-pulse shrink-0" />
-            <span className="text-[9.5px] font-black tracking-wider text-red-600 uppercase truncate">
-              Urgent Request
-            </span>
-          </div>
-        </div>
-
-        {/* Service / Equipment Details Card */}
-        <div className="bg-white rounded-xl p-2.5 border border-emerald-200/80 shadow-2xs relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-emerald-500 to-green-600 rounded-full" />
-
-          <div className="pl-2">
-            <div className="flex items-center justify-between gap-1 mb-0.5">
-              <p className="text-[8.5px] font-black text-emerald-700 uppercase tracking-wider">Equipment & Task</p>
-              {booking?.brandName && (
-                <span className="text-[8.5px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded uppercase truncate max-w-[120px]">
-                  {booking.brandName}
-                </span>
-              )}
-            </div>
-            <h4 className="text-xs font-black text-slate-900 leading-snug line-clamp-2 break-words">
-              {primaryTitle}
-            </h4>
-
-            {/* Booked Items (e.g. Tractor + Rotavator, or multi-quantity service items) */}
-            {(orderedItems.length > 0 || extraImplements.length > 0) && (
-              <div className="space-y-0.5 my-1">
-                {orderedItems.map((item, idx) => (
-                  <div key={idx} className="flex items-center justify-between gap-2 text-[11px] py-0.2">
-                    <span className="font-bold text-slate-700 truncate">
-                      • {item.quantity > 1 ? `${item.quantity} × ` : ''}{item.title}
-                    </span>
-                    <span className="text-[9.5px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded shrink-0">
-                      {item.price > 0 ? `₹${item.price.toLocaleString('en-IN')}` : 'Attached (₹0)'}
-                    </span>
-                  </div>
-                ))}
-                {extraImplements.map((implTitle, idx) => (
-                  <div key={`impl-${idx}`} className="flex items-center justify-between gap-2 text-[11px] py-0.2">
-                    <span className="font-bold text-slate-700 truncate">• {implTitle}</span>
-                    <span className="text-[9.5px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded shrink-0">
-                      Attached
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Quantity / Duration / Agriculture Badges */}
-            {(quantityLabel || durationLabel || approxKm || booking?.landSize || booking?.cropType || booking?.chemicalUsed) && (
-              <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-emerald-50">
-                {quantityLabel && (
-                  <div className="bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/80 flex items-center gap-1">
-                    <span className="text-[8.5px] text-amber-800 font-bold uppercase">Quantity:</span>
-                    <span className="text-[10px] font-black text-amber-950">{quantityLabel}</span>
-                  </div>
-                )}
-                {booking?.rental_type === 'distance_based' ? (
-                  approxKm ? (
-                    <div className="bg-teal-50 px-1.5 py-0.5 rounded border border-teal-100 flex items-center gap-1">
-                      <span className="text-[8.5px] text-teal-700 font-bold uppercase">Approx. trip:</span>
-                      <span className="text-[10px] font-black text-teal-950">
-                        ~{approxKm} km
-                        {approxFare ? ` • ₹${approxFare} + GST` : ''}
-                      </span>
-                    </div>
-                  ) : null
-                ) : booking?.landSize ? (
-                  <div className="bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 flex items-center gap-1">
-                    <span className="text-[8.5px] text-emerald-700 font-bold uppercase">Area:</span>
-                    <span className="text-[10px] font-black text-emerald-950">{durationLabel || booking.landSize}</span>
-                  </div>
-                ) : durationLabel ? (
-                  <div className="bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 flex items-center gap-1">
-                    <span className="text-[8.5px] text-emerald-700 font-bold uppercase">Duration:</span>
-                    <span className="text-[10px] font-black text-emerald-950">{durationLabel}</span>
-                  </div>
-                ) : null}
-                {booking?.cropType && (
-                  <div className="bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100 flex items-center gap-1">
-                    <span className="text-[8.5px] text-amber-700 font-bold uppercase">Crop:</span>
-                    <span className="text-[10px] font-black text-amber-950">{booking.cropType}</span>
-                  </div>
-                )}
-                {booking?.chemicalUsed && (
-                  <div className="bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100 flex items-center gap-1">
-                    <span className="text-[8.5px] text-indigo-700 font-bold uppercase">Chemical:</span>
-                    <span className="text-[10px] font-black text-indigo-950">{booking.chemicalUsed}</span>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Location & Scheduled Time */}
-        <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-100 space-y-1.5">
-          <div className="flex items-center gap-1.5">
-            <FiMapPin className="text-emerald-600 w-3 h-3 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <div className="flex justify-between items-center text-[8px] font-bold text-slate-400 uppercase tracking-wider">
-                <span>Farm Destination</span>
-                <span className="text-emerald-700 font-black text-[9px]">
-                  {(() => {
-                    const distVal = booking?.location?.distance || booking?.distance;
-                    if (distVal === undefined || distVal === null) return 'Near You';
-                    if (typeof distVal === 'string' && (distVal.includes('km') || distVal.includes('m'))) return distVal;
-                    const numDist = Number(distVal);
-                    if (isNaN(numDist)) return 'Near You';
-                    return numDist < 1 ? `${Math.round(numDist * 1000)} m` : `${numDist.toFixed(1)} km away`;
-                  })()}
-                </span>
-              </div>
-              <p className="text-[11px] font-bold text-slate-800 leading-snug break-words">
-                {formatFullAddress(booking?.address) || booking?.location?.address || 'Farm address provided'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/50">
-            <FiClock className="text-emerald-600 w-3 h-3 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block leading-none">Scheduled Time</span>
-              <p className="text-[11px] font-bold text-slate-800 truncate leading-tight mt-0.5" title={scheduledDisplay}>
-                {scheduledDisplay}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-col gap-1.5 pt-0.5">
-          <button
-            disabled={!!loadingAction}
-            onClick={() => handleAction(onAccept, 'accept')}
-            className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-700 hover:to-green-800 text-white font-black text-xs shadow-md shadow-emerald-900/15 active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:active:scale-100 cursor-pointer"
-          >
-            {loadingAction === 'accept' ? 'Accepting...' : 'Accept Order'} {loadingAction !== 'accept' && <FiArrowRight className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            disabled={!!loadingAction}
-            onClick={() => handleAction(onReject, 'reject')}
-            className="w-full py-1.5 rounded-xl bg-red-50 hover:bg-red-100/80 border border-red-100 text-red-600 font-bold text-[10.5px] active:scale-95 transition-all uppercase tracking-wider flex items-center justify-center gap-1 disabled:opacity-50 disabled:active:scale-100 cursor-pointer"
-          >
-            {loadingAction === 'reject' ? 'Declining...' : <><FiX className="w-3 h-3" /> Decline Order</>}
-          </button>
-        </div>
+      {/* Actions stay visible; the gap keeps Decline from being tapped by mistake */}
+      <div className="shrink-0 px-4 pt-2 pb-3 border-t border-slate-100 flex flex-col gap-3">
+        <button
+          type="button"
+          disabled={!!loadingAction}
+          onClick={() => handleAction(onAccept, 'accept')}
+          className="w-full min-h-[56px] rounded-xl bg-emerald-700 text-white font-black text-lg active:scale-95 transition-transform flex items-center justify-center gap-2 disabled:opacity-50"
+        >
+          {loadingAction === 'accept' ? 'Accepting...' : 'Accept Order'} {loadingAction !== 'accept' && <FiArrowRight className="w-5 h-5" />}
+        </button>
+        <button
+          type="button"
+          disabled={!!loadingAction}
+          onClick={() => handleAction(onReject, 'reject')}
+          className="self-center min-h-[44px] px-6 text-red-600 font-bold text-sm flex items-center gap-1 disabled:opacity-50"
+        >
+          {loadingAction === 'reject' ? 'Declining...' : <><FiX className="w-4 h-4" /> Decline Order</>}
+        </button>
       </div>
     </div>
   );

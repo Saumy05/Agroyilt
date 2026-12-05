@@ -379,7 +379,7 @@ const Dashboard = memo(() => {
               {recentJobs.map((job) => {
                 const statusStyle = getStatusStyle(job.status);
                 const timeText = job.timeSlot?.time && job.timeSlot.time !== 'Time not set' ? job.timeSlot.time : (job.time || 'Scheduled');
-                const rawDate = job.timeSlot?.date || job.scheduledDate;
+                const rawDate = job.scheduledDate || job.timeSlot?.date;
                 let dateText = '';
                 if (rawDate) {
                   try {
