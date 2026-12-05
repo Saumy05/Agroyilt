@@ -50,7 +50,7 @@ import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../../../utils/fo
 import authStorage from '../../../../utils/authStorage';
 import { isDayRental, formatRentalReturn } from '../../../../utils/rentalReturn';
 import { configService } from '../../../../services/configService'; // For commission %
-import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
+import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking, to12HourText } from '../../../../utils/bookingDisplay';
 
 
 const getScheduledDateTime = (b) => {
@@ -931,7 +931,7 @@ export default function BookingDetails() {
                   📦 {booking.unitsBooked} {booking.categoryId?.unitLabel || 'pcs'} requested
                 </span>
               )}
-              {booking.estimatedDuration && (
+              {booking.estimatedDuration && !/(estimated|अनुमानित).*(hour|hr|घंट)/i.test(booking.description || '') && (
                 <span className="text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200/60 px-2 py-0.5 rounded-md">
                   ⏱ {booking.estimatedDuration} {booking.rental_type === 'daily' ? 'Days' : 'Hrs'}
                 </span>
@@ -967,7 +967,7 @@ export default function BookingDetails() {
             </div>
             <div className="flex items-center gap-1.5">
               <FiClock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span className="font-medium text-gray-800">{getActualTimeRange(booking) || booking.timeSlot?.time || 'Flexible'}</span>
+              <span className="font-medium text-gray-800">{to12HourText(getActualTimeRange(booking) || booking.timeSlot?.time) || 'Flexible'}</span>
             </div>
           </div>
           {booking.rentalReturnText && (
@@ -1739,7 +1739,7 @@ export default function BookingDetails() {
         )}
 
         {/* ══════ LIVE AGRICULTURAL SERVICE TIMER (PLAY / PAUSE / BREAKDOWN) ══════ */}
-        {hasLiveTimer && (
+        {hasLiveTimer && !['confirmed', 'accepted', 'assigned', 'journey_started', 'visited'].includes(booking.status?.toLowerCase()) && (
           <div className="mb-4">
             <LiveServiceTimer
               booking={booking}
@@ -1900,7 +1900,7 @@ export default function BookingDetails() {
                 }}
               >
                 <FiNavigation className="w-4 h-4" />
-                <span>Start Journey to Farmer</span>
+                <span>Start Journey</span>
               </button>
             )}
 

@@ -390,6 +390,8 @@ export const CORE_DICTIONARY = {
     'Put the land on the map': 'ज़मीन को नक्शे पर दिखाएं',
     'Use this location': 'यही स्थान रखें',
     'Accept this offer?': 'प्रस्ताव स्वीकार करें?',
+    'Call farmer': 'किसान को कॉल करें',
+    'Start Journey': 'यात्रा शुरू करें',
     'Agreement language': 'अनुबंध की भाषा',
     'Lease Agreement': 'पट्टा अनुबंध',
     'Waiting for signatures': 'हस्ताक्षर बाकी',
