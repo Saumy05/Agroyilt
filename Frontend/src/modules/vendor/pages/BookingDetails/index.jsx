@@ -5,6 +5,9 @@ import { FaSeedling } from 'react-icons/fa';
 import { motion, AnimatePresence } from 'framer-motion';
 import { vendorTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
+import StatusCard from './StatusCard';
+import FarmerPlaceRows from './FarmerPlaceRows';
+import FoldSection from './FoldSection';
 import BottomNav from '../../components/layout/BottomNav';
 import {
   getBookingById,
@@ -116,7 +119,7 @@ const BookingCountdown = ({ booking }) => {
   if (!timeLeft) return null;
 
   return (
-    <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-100 text-blue-700 text-[10px] font-bold">
+    <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-100 text-blue-700 text-xs font-bold">
       <FiClock className="w-3 h-3 text-blue-600" />
       <span>{timeLeft}</span>
     </div>
@@ -843,8 +846,14 @@ export default function BookingDetails() {
   const finalTotal = bill?.grandTotal || (booking?.finalAmount || 0);
   const hasBill = !!bill;
 
+  // What the farmer still owes: same rule as the billing page (balance due, else total minus advance paid)
+  const amountDue = Number(booking?.balanceDue) > 0
+    ? Number(booking.balanceDue)
+    : Math.max(0, (Number(booking?.finalAmount) || parseFloat(booking?.price) || 0) - (Number(booking?.advancePaidAmount) || 0));
+  const amountDueText = `₹${amountDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
   return (
-    <div className="min-h-screen pb-28" style={{ background: themeColors.backgroundGradient }}>
+    <div className="min-h-screen pb-52" style={{ background: themeColors.backgroundGradient }}>
       <Header title="Booking Details" />
 
       <main className="px-3.5 py-3 space-y-2.5 max-w-lg mx-auto">
@@ -858,17 +867,17 @@ export default function BookingDetails() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-1">
                   <h3 className="font-bold text-red-950 text-xs uppercase tracking-wide">Booking Cancelled</h3>
-                  <span className="text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-700 px-2 py-0.5 rounded-full border border-red-200">
+                  <span className="text-xs font-black uppercase tracking-wider bg-red-100 text-red-700 px-2 py-0.5 rounded-full border border-red-200">
                     Closed
                   </span>
                 </div>
-                <p className="text-[11px] text-red-800 font-medium mt-1 leading-snug">
+                <p className="text-xs text-red-800 font-medium mt-1 leading-snug">
                   {booking.cancellationReason
                     ? `Reason: "${booking.cancellationReason}"`
                     : 'This booking was cancelled by the customer.'}
                 </p>
                 {booking.cancelledAt && (
-                  <p className="text-[10px] text-red-500 font-semibold mt-1.5">
+                  <p className="text-xs text-red-500 font-semibold mt-1.5">
                     Cancelled on {formatDateTimeDDMMYYYY(booking.cancelledAt)}
                   </p>
                 )}
@@ -877,41 +886,11 @@ export default function BookingDetails() {
           </div>
         )}
 
-        {/* Action Required: Incoming Request Banner */}
-        {['requested', 'pending', 'searching'].includes(booking.status?.toLowerCase()) && (
-          <div className="bg-gradient-to-br from-emerald-50 via-teal-50/70 to-emerald-50 border border-emerald-500/30 rounded-xl p-3 shadow-xs relative overflow-hidden">
-            <div className="flex items-center justify-between mb-1.5">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" />
-                <h3 className="font-black text-emerald-950 text-xs uppercase tracking-wide">Action Required: New Order</h3>
-              </div>
-              <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white px-2 py-0.5 rounded-full shadow-2xs">
-                Awaiting Response
-              </span>
-            </div>
-            <p className="text-[11px] text-emerald-800 font-medium mb-2.5 leading-snug">
-              Farmer <span className="font-bold text-emerald-950">{booking.user?.name || booking.customerName || 'Farmer'}</span> is waiting for your confirmation.
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={handleReject}
-                disabled={actionLoading}
-                className="flex-1 py-2.5 rounded-lg font-bold text-xs text-red-600 bg-white border border-red-200 hover:bg-red-50 flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-2xs disabled:opacity-50"
-              >
-                <FiXCircle className="w-4 h-4" />
-                Decline
-              </button>
-              <button
-                onClick={handleAccept}
-                disabled={actionLoading}
-                className="flex-1 py-2.5 rounded-lg font-bold text-xs text-white bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-700 hover:to-green-800 flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-sm shadow-emerald-900/10 disabled:opacity-50"
-              >
-                <FiCheckCircle className="w-4 h-4" />
-                {actionLoading ? 'Accepting...' : 'Accept Order'}
-              </button>
-            </div>
-          </div>
-        )}
+        <StatusCard
+          status={booking.status}
+          isRental={isRental}
+          isPaid={['success', 'paid'].includes(booking.paymentStatus?.toLowerCase()) || !!booking.cashCollected}
+        />
 
         {/* Unified Service, Farmer & Schedule Card */}
         <div className="bg-white rounded-xl p-3.5 shadow-sm border border-gray-100/90">
@@ -919,17 +898,17 @@ export default function BookingDetails() {
           <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-gray-100">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 truncate">
+                <span className="text-xs font-black uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 truncate">
                   {booking.serviceCategory || (isAgriBooking ? 'Agriculture' : 'Service')}
                 </span>
                 {booking.assignedTo?.name === 'You (Self)' && (
-                  <span className="text-[9px] font-bold text-green-700 bg-green-50 px-1.5 py-0.5 rounded border border-green-100 uppercase tracking-wider">
+                  <span className="text-xs font-bold text-green-700 bg-green-50 px-1.5 py-0.5 rounded border border-green-100 uppercase tracking-wider">
                     Self Job
                   </span>
                 )}
               </div>
               {booking.bookingNumber && (
-                <p className="text-[10px] font-bold text-gray-400 tracking-wider mb-0.5 select-all">
+                <p className="text-xs font-bold text-gray-400 tracking-wider mb-0.5 select-all">
                   Booking ID: <span className="text-gray-700">#{booking.bookingNumber}</span>
                 </p>
               )}
@@ -937,94 +916,48 @@ export default function BookingDetails() {
                 {booking.serviceType || 'Equipment Service'}
               </h2>
             </div>
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-xs font-bold shrink-0 capitalize ${
-                ['cancelled', 'rejected'].includes(booking.status?.toLowerCase())
-                  ? 'bg-red-50 text-red-700 border border-red-200'
-                  : ''
-              }`}
-              style={
-                ['cancelled', 'rejected'].includes(booking.status?.toLowerCase())
-                  ? {}
-                  : {
-                      background: `${themeColors.button}15`,
-                      color: themeColors.button,
-                    }
-              }
-            >
-              {booking.status}
-            </span>
           </div>
 
           {/* Agri / Scope Badges (if applicable) */}
           {(booking.rental_type || booking.unitsBooked || booking.landSize || booking.estimatedDuration || booking.cropType || booking.chemicalUsed || booking.distanceTrip?.estimatedKm) && (
             <div className="flex flex-wrap items-center gap-1.5 py-2 border-b border-gray-100">
               {booking.rental_type && (
-                <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/60 px-2 py-0.5 rounded-md capitalize">
+                <span className="text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200/60 px-2 py-0.5 rounded-md capitalize">
                   {booking.rental_type.replace('_', ' ')}
                 </span>
               )}
               {booking.unitsBooked > 0 && (
-                <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/60 px-2 py-0.5 rounded-md">
+                <span className="text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200/60 px-2 py-0.5 rounded-md">
                   📦 {booking.unitsBooked} {booking.categoryId?.unitLabel || 'pcs'} requested
                 </span>
               )}
               {booking.estimatedDuration && (
-                <span className="text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200/60 px-2 py-0.5 rounded-md">
+                <span className="text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200/60 px-2 py-0.5 rounded-md">
                   ⏱ {booking.estimatedDuration} {booking.rental_type === 'daily' ? 'Days' : 'Hrs'}
                 </span>
               )}
               {booking.distanceTrip?.estimatedKm > 0 && (
-                <span className="text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/60 px-2 py-0.5 rounded-md">
+                <span className="text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200/60 px-2 py-0.5 rounded-md">
                   🚛 ~{booking.distanceTrip.estimatedKm} km approx{booking.distanceTrip.estimatedFare ? ` • ₹${booking.distanceTrip.estimatedFare} + GST` : ''}
                 </span>
               )}
               {booking.landSize && (
-                <span className="text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/60 px-2 py-0.5 rounded-md">
+                <span className="text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/60 px-2 py-0.5 rounded-md">
                   🌾 {booking.landSize}
                 </span>
               )}
               {booking.cropType && (
-                <span className="text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200/60 px-2 py-0.5 rounded-md">
+                <span className="text-xs font-bold bg-purple-50 text-purple-800 border border-purple-200/60 px-2 py-0.5 rounded-md">
                   🌱 {booking.cropType}
                 </span>
               )}
               {booking.chemicalUsed && (
-                <span className="text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200/60 px-2 py-0.5 rounded-md">
+                <span className="text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200/60 px-2 py-0.5 rounded-md">
                   🧪 {booking.chemicalUsed}
                 </span>
               )}
             </div>
           )}
-
-          {/* Farmer Contact Row */}
-          <div className="pt-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div
-                className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
-                style={{ backgroundColor: `${themeColors.icon}15` }}
-              >
-                <FiUser className="w-4 h-4" style={{ color: themeColors.icon }} />
-              </div>
-              <div className="min-w-0">
-                <p className="font-bold text-xs text-gray-900 truncate">
-                  {booking.user?.name || booking.customerName || 'Farmer'}
-                </p>
-                <p className="text-[11px] text-gray-500 truncate">
-                  {booking.user?.phone || booking.customerPhone || 'Phone hidden'}
-                </p>
-              </div>
-            </div>
-
-            <button
-              onClick={handleCallUser}
-              className="w-8 h-8 rounded-full flex items-center justify-center transition-colors active:scale-95 shrink-0"
-              style={{ backgroundColor: `${themeColors.button}15`, color: themeColors.button }}
-              title="Call Farmer"
-            >
-              <FiPhone className="w-4 h-4" />
-            </button>
-          </div>
 
           {/* Schedule Footer Strip */}
           <div className="mt-2.5 pt-2 border-t border-dashed border-gray-100 flex items-center justify-between text-xs text-gray-600">
@@ -1040,74 +973,14 @@ export default function BookingDetails() {
           {booking.rentalReturnText && (
             <p className="mt-1.5 text-xs font-bold text-emerald-700">{booking.rentalReturnText}</p>
           )}
-        </div>
 
-        {/* Address & Destination Card */}
-        <div className="bg-white rounded-xl p-3.5 shadow-sm border border-gray-100/90">
-          <div className="flex items-start justify-between gap-2 mb-2">
-            <div className="flex items-start gap-2 min-w-0 flex-1">
-              <FiMapPin className="w-4 h-4 mt-0.5 shrink-0" style={{ color: themeColors.icon }} />
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Destination</p>
-                <p className="font-semibold text-xs text-gray-800 leading-snug line-clamp-2">{booking.location.address}</p>
-              </div>
-            </div>
-            {booking.location.distance && booking.location.distance !== 'N/A' && (
-              <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 shrink-0">
-                {booking.location.distance}
-              </span>
-            )}
-          </div>
-
-          {/* Interactive Map Preview (Compact) */}
-          <div
-            className="w-full h-28 rounded-lg overflow-hidden my-2 bg-gray-100 relative group cursor-pointer border border-gray-200/70"
-            onClick={() => navigate(`/vendor/booking/${booking.id}/map`)}
-          >
-            {(() => {
-              const hasCoordinates = booking.location.lat && booking.location.lng && booking.location.lat !== 0 && booking.location.lng !== 0;
-              const mapQuery = hasCoordinates
-                ? `${booking.location.lat},${booking.location.lng}`
-                : encodeURIComponent(booking.location.address);
-
-              return (
-                <>
-                  <iframe
-                    width="100%"
-                    height="100%"
-                    frameBorder="0"
-                    style={{ border: 0, pointerEvents: 'none' }}
-                    src={`https://maps.google.com/maps?q=${mapQuery}&z=15&output=embed`}
-                    allowFullScreen
-                    tabIndex="-1"
-                  />
-                  <div className="absolute inset-0 bg-black/10 group-hover:bg-black/20 transition-colors flex items-center justify-center">
-                    <span className="bg-white/95 px-2.5 py-1 rounded-full text-[10px] font-bold text-gray-700 shadow-sm flex items-center gap-1">
-                      <FiMapPin className="w-3 h-3 text-emerald-600" /> Tap to view full map
-                    </span>
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-
-          {/* Single Primary Action: Directions */}
-          <button
-            onClick={() => {
-              const hasCoords = booking.location.lat && booking.location.lng;
-              const dest = hasCoords
-                ? `${booking.location.lat},${booking.location.lng}`
-                : encodeURIComponent(booking.location.address);
-              window.location.href = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
-            }}
-            className="w-full py-2.5 rounded-lg font-bold text-xs text-white flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-sm"
-            style={{
-              background: 'linear-gradient(135deg, #3B82F6, #2563EB)',
-            }}
-          >
-            <FiNavigation className="w-3.5 h-3.5" />
-            Get Directions
-          </button>
+          <FarmerPlaceRows
+            name={booking.user?.name || booking.customerName || 'Farmer'}
+            phone={booking.user?.phone || booking.customerPhone}
+            location={booking.location}
+            onCall={handleCallUser}
+            onOpenMap={() => navigate(`/vendor/booking/${booking.id}/map`)}
+          />
         </div>
 
         {/* Custom Service Description / Note (Only if present and not generic) */}
@@ -1122,7 +995,7 @@ export default function BookingDetails() {
 
           return (
             <div className="bg-white rounded-xl p-3 shadow-sm border border-gray-100/90">
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Service Notes</p>
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Service Notes</p>
               <p className="text-xs text-gray-700 leading-relaxed">{displayDesc}</p>
             </div>
           );
@@ -1142,7 +1015,7 @@ export default function BookingDetails() {
           if (extraItems.length === 0 && !(booking.selectedImplements?.length > 0)) return null;
           return (
             <div className="bg-white rounded-xl p-3.5 shadow-sm border border-gray-100/90 space-y-2">
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Additional Items & Implements</p>
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Additional Items & Implements</p>
               {booking.selectedImplements?.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {booking.selectedImplements.map((imp, idx) => (
@@ -1166,10 +1039,11 @@ export default function BookingDetails() {
           );
         })()}
 
+        <FoldSection title="Bill and earnings" summary={`₹${finalTotal.toLocaleString('en-IN')}`}>
         {/* Payment Invoice Card - Clean Compact Style */}
         <div className="bg-white rounded-xl overflow-hidden shadow-sm border border-gray-100/90 mb-2.5">
           <div className="bg-gray-900 px-4 py-3.5 text-white text-center">
-            <p className="text-gray-400 text-[10px] font-bold uppercase tracking-widest mb-0.5">TOTAL INVOICE AMOUNT</p>
+            <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-0.5">TOTAL INVOICE AMOUNT</p>
             <h2 className="text-2xl font-black">₹{finalTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h2>
             <div className="mt-1">
               {(() => {
@@ -1177,7 +1051,7 @@ export default function BookingDetails() {
                 const isPaid = payState.isPaid;
                 const isRefunded = payState.state === 'refunded';
                 return (
-                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${
                     isRefunded
                       ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
                       : isPaid
@@ -1191,7 +1065,7 @@ export default function BookingDetails() {
               })()}
             </div>
             {isPlanBenefit && (
-              <span className="inline-block mt-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase">
+              <span className="inline-block mt-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full text-xs font-bold tracking-wide uppercase">
                 Plan Benefit Applied
               </span>
             )}
@@ -1199,7 +1073,7 @@ export default function BookingDetails() {
               <button
                 onClick={handleDownloadInvoice}
                 disabled={actionLoading}
-                className="mt-2.5 flex items-center justify-center gap-1.5 w-full max-w-[180px] mx-auto py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-all active:scale-95 text-[11px] font-bold"
+                className="mt-2.5 flex items-center justify-center gap-1.5 w-full max-w-[180px] mx-auto py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-all active:scale-95 text-xs font-bold"
               >
                 <FiDownload className="w-3.5 h-3.5" />
                 {actionLoading ? 'Generating...' : 'Download Invoice PDF'}
@@ -1211,7 +1085,7 @@ export default function BookingDetails() {
             {/* Services Section */}
             <div>
               <h4 className="font-bold text-gray-900 flex items-center gap-1.5 mb-2 pb-1.5 border-b border-gray-100 text-xs">
-                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center text-[10px]"><FiTool /></span>
+                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center text-xs"><FiTool /></span>
                 Services
               </h4>
               <div className="space-y-2 pl-2">
@@ -1220,7 +1094,7 @@ export default function BookingDetails() {
                   {isPlanBenefit ? (
                     <div className="flex items-center gap-2">
                       <span className="line-through text-gray-400 text-xs">₹{originalBase.toFixed(2)}</span>
-                      <span className="text-emerald-600 font-bold text-[10px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">FREE</span>
+                      <span className="text-emerald-600 font-bold text-xs bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">FREE</span>
                     </div>
                   ) : (
                     <span className="font-medium text-gray-900">₹{originalBase.toFixed(2)}</span>
@@ -1230,9 +1104,9 @@ export default function BookingDetails() {
                 {/* How the service amount was worked out (rate × time / area / distance), recorded on the bill */}
                 {!isPlanBenefit && Array.isArray(bill?.serviceBreakdown) && bill.serviceBreakdown.length > 0 && (
                   <div className="ml-2 pl-2.5 border-l-2 border-emerald-100 space-y-1">
-                    <p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">How this was calculated</p>
+                    <p className="text-xs font-black uppercase tracking-wider text-emerald-700">How this was calculated</p>
                     {bill.serviceBreakdown.map((line, i) => (
-                      <div key={i} className="flex justify-between text-[11px] text-gray-500">
+                      <div key={i} className="flex justify-between text-xs text-gray-500">
                         <span>{line.label}</span>
                         <span className="font-mono text-gray-700">₹{Number(line.amount || 0).toFixed(2)}</span>
                       </div>
@@ -1242,7 +1116,7 @@ export default function BookingDetails() {
 
                 {/* Bills made before the calculation was recorded: the bill's own service line says how it was billed */}
                 {!isPlanBenefit && !(bill?.serviceBreakdown?.length) && originalServiceFromBill?.name && /\(.*(min|km|day|hr|acre).*\)|\d+\s*(min|km|day|hr|acre)/i.test(originalServiceFromBill.name) && (
-                  <p className="ml-2 pl-2.5 border-l-2 border-emerald-100 text-[11px] text-gray-500">Billed as: {originalServiceFromBill.name}</p>
+                  <p className="ml-2 pl-2.5 border-l-2 border-emerald-100 text-xs text-gray-500">Billed as: {originalServiceFromBill.name}</p>
                 )}
 
                 {services.map((s, i) => (
@@ -1257,7 +1131,7 @@ export default function BookingDetails() {
                   <div className="flex justify-between text-emerald-600 font-medium">
                     <span>
                       {booking.discountFundedBy === 'vendor' ? `Your offer${booking.vendorOffer?.title ? `: ${booking.vendorOffer.title}` : ''}` : 'Discount (paid by platform)'}
-                      <span className="block text-[10px] font-normal text-gray-400">
+                      <span className="block text-xs font-normal text-gray-400">
                         {booking.discountFundedBy === 'vendor' ? 'Your earning is on the discounted price' : 'Your earning is on the full price'}
                       </span>
                     </span>
@@ -1308,7 +1182,7 @@ export default function BookingDetails() {
                     <div key={`c-${i}`} className="flex justify-between text-gray-600">
                       <div>
                         <span>{c.name} x {c.quantity}</span>
-                        {c.hsnCode && <p className="text-[9px] text-gray-400">HSN: {c.hsnCode}</p>}
+                        {c.hsnCode && <p className="text-xs text-gray-400">HSN: {c.hsnCode}</p>}
                       </div>
                       <span className="font-mono">₹{(c.price * c.quantity).toFixed(2)}</span>
                     </div>
@@ -1416,7 +1290,7 @@ export default function BookingDetails() {
 
               {/* Only show commission when there are actual earnings — hide on a ₹0 bill */}
               {finalTotal > 0 && (
-                <div className="flex justify-between text-emerald-600/70 text-[10px] mt-2">
+                <div className="flex justify-between text-emerald-600/70 text-xs mt-2">
                   <span>Platform Commission</span>
                   <span>-₹{(bill
                     ? Math.max(0, (bill.companyRevenue || 0) - (bill.totalGST || 0))
@@ -1427,15 +1301,15 @@ export default function BookingDetails() {
               {/* Commission % info badge */}
               {finalTotal > 0 && (
                 <div className="mt-2 flex items-center gap-1.5 bg-orange-50 border border-orange-100 rounded-lg px-3 py-2">
-                  <span className="text-[9px] font-black text-orange-500 uppercase tracking-wider">Per Booking Commission</span>
-                  <span className="ml-auto text-[11px] font-black text-orange-600">{bookingCommissionPct}%</span>
-                  <span className="text-[9px] text-orange-400">deducted by platform</span>
+                  <span className="text-xs font-black text-orange-500 uppercase tracking-wider">Per Booking Commission</span>
+                  <span className="ml-auto text-xs font-black text-orange-600">{bookingCommissionPct}%</span>
+                  <span className="text-xs text-orange-400">deducted by platform</span>
                 </div>
               )}
             </div>
           ) : (
             <div className="bg-gray-50 px-6 py-4 border-t border-gray-100/50 text-center">
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center justify-center gap-2">
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-widest flex items-center justify-center gap-2">
                 <FiAlertCircle className="w-3 h-3" />
                 Net Earnings will be visible once completed
               </p>
@@ -1460,21 +1334,21 @@ export default function BookingDetails() {
           return (
             <div className="bg-white rounded-xl p-3.5 mb-2.5 shadow-sm border border-gray-100/90 text-xs space-y-2.5">
               <h4 className="font-bold text-gray-900 flex items-center gap-1.5 text-xs">
-                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center text-[10px]"><FiDollarSign /></span>
+                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center text-xs"><FiDollarSign /></span>
                 Quote, bill & refund
               </h4>
               <div className="space-y-1">
-                <p className="text-[9px] font-black uppercase tracking-wider text-gray-400">Quoted when the farmer booked</p>
+                <p className="text-xs font-black uppercase tracking-wider text-gray-400">Quoted when the farmer booked</p>
                 {quoteRows.map(r => (
                   <div key={r.label} className="flex justify-between text-gray-600"><span>{r.label}</span><span className="font-mono">{rs(r.value)}</span></div>
                 ))}
                 <div className="flex justify-between font-bold text-gray-800 border-t border-dashed border-gray-100 pt-1"><span>Paid by farmer in advance</span><span className="font-mono">{rs(booking.advancePaidAmount)}</span></div>
               </div>
               <div className="space-y-1 pt-1 border-t border-gray-100">
-                <p className="text-[9px] font-black uppercase tracking-wider text-gray-400">Final bill</p>
+                <p className="text-xs font-black uppercase tracking-wider text-gray-400">Final bill</p>
                 <div className="flex justify-between text-gray-600"><span>Billed for the work done</span><span className="font-mono">{rs(billed)}</span></div>
                 {noWork && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5 leading-snug">
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5 leading-snug">
                     No billable work was recorded (the live timer ran 0 minutes), so the quoted amount was not charged.
                   </p>
                 )}
@@ -1486,6 +1360,7 @@ export default function BookingDetails() {
             </div>
           );
         })()}
+        </FoldSection>
 
         {/* Work Photos (after completion) */}
         {booking.workPhotos && booking.workPhotos.length > 0 && booking.assignedTo?.name !== 'You (Self)' && (
@@ -1583,7 +1458,7 @@ export default function BookingDetails() {
                 {booking.workerAcceptedAt && (
                   <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/60 border border-green-100/50 backdrop-blur-sm shadow-sm">
                     <FiClock className="w-3 h-3 text-green-600" />
-                    <span className="text-[10px] text-green-700 font-bold font-mono">
+                    <span className="text-xs text-green-700 font-bold font-mono">
                       {new Date(booking.workerAcceptedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
@@ -1622,7 +1497,7 @@ export default function BookingDetails() {
                         <div className="w-8 h-8 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center text-white shadow-lg shadow-green-200 ring-4 ring-white z-10 transition-transform group-hover:scale-110 duration-300">
                           <FiCheck className="w-4 h-4 text-white" />
                         </div>
-                        <span className="text-[10px] font-bold text-emerald-800 tracking-wide uppercase bg-white/50 px-2 py-0.5 rounded-full backdrop-blur-sm">Accepted</span>
+                        <span className="text-xs font-bold text-emerald-800 tracking-wide uppercase bg-white/50 px-2 py-0.5 rounded-full backdrop-blur-sm">Accepted</span>
                       </div>
 
                       {/* Started Step */}
@@ -1630,7 +1505,7 @@ export default function BookingDetails() {
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center shadow-lg ring-4 ring-white z-10 transition-all duration-500 group-hover:scale-110 ${['journey_started', 'visited', 'in_progress', 'work_done', 'completed'].includes(booking.status) ? 'bg-gradient-to-br from-green-400 to-emerald-600 text-white shadow-green-200' : 'bg-white text-gray-300 border-2 border-dashed border-gray-200'}`}>
                           <FiNavigation className="w-4 h-4" />
                         </div>
-                        <span className={`text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full backdrop-blur-sm transition-colors ${['journey_started', 'visited', 'in_progress', 'work_done', 'completed'].includes(booking.status) ? 'text-emerald-800 bg-white/50' : 'text-gray-400'}`}>On Way</span>
+                        <span className={`text-xs font-bold tracking-wide uppercase px-2 py-0.5 rounded-full backdrop-blur-sm transition-colors ${['journey_started', 'visited', 'in_progress', 'work_done', 'completed'].includes(booking.status) ? 'text-emerald-800 bg-white/50' : 'text-gray-400'}`}>On Way</span>
                       </div>
 
                       {/* Working Step */}
@@ -1638,7 +1513,7 @@ export default function BookingDetails() {
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center shadow-lg ring-4 ring-white z-10 transition-all duration-500 group-hover:scale-110 ${['visited', 'in_progress', 'work_done', 'completed'].includes(booking.status) ? 'bg-gradient-to-br from-green-400 to-emerald-600 text-white shadow-green-200' : 'bg-white text-gray-300 border-2 border-dashed border-gray-200'}`}>
                           <FiTool className="w-4 h-4" />
                         </div>
-                        <span className={`text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full backdrop-blur-sm transition-colors ${['visited', 'in_progress', 'work_done', 'completed'].includes(booking.status) ? 'text-emerald-800 bg-white/50' : 'text-gray-400'}`}>Working</span>
+                        <span className={`text-xs font-bold tracking-wide uppercase px-2 py-0.5 rounded-full backdrop-blur-sm transition-colors ${['visited', 'in_progress', 'work_done', 'completed'].includes(booking.status) ? 'text-emerald-800 bg-white/50' : 'text-gray-400'}`}>Working</span>
                       </div>
 
                       {/* Done Step */}
@@ -1646,7 +1521,7 @@ export default function BookingDetails() {
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center shadow-lg ring-4 ring-white z-10 transition-all duration-500 group-hover:scale-110 ${['work_done', 'completed'].includes(booking.status) ? 'bg-gradient-to-br from-green-400 to-emerald-600 text-white shadow-green-200' : 'bg-white text-gray-300 border-2 border-dashed border-gray-200'}`}>
                           <FiCheckCircle className="w-4 h-4" />
                         </div>
-                        <span className={`text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full backdrop-blur-sm transition-colors ${['work_done', 'completed'].includes(booking.status) ? 'text-emerald-800 bg-white/50' : 'text-gray-400'}`}>Done</span>
+                        <span className={`text-xs font-bold tracking-wide uppercase px-2 py-0.5 rounded-full backdrop-blur-sm transition-colors ${['work_done', 'completed'].includes(booking.status) ? 'text-emerald-800 bg-white/50' : 'text-gray-400'}`}>Done</span>
                       </div>
                     </div>
                   </div>
@@ -1688,7 +1563,7 @@ export default function BookingDetails() {
                   <FiXCircle className="w-5 h-5" />
                   <div className="flex-1">
                     <p className="font-bold text-sm">Request Declined</p>
-                    <p className="text-[10px] opacity-80">Operator is unavailable.</p>
+                    <p className="text-xs opacity-80">Operator is unavailable.</p>
                   </div>
                 </div>
               )}
@@ -1741,45 +1616,19 @@ export default function BookingDetails() {
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Amount to Collect</span>
                     <span className="text-2xl font-black text-orange-600">
-                      ₹{(booking.finalAmount || parseFloat(booking.price) || 0).toLocaleString()}
+                      {amountDueText}
                     </span>
                   </div>
-                  <div className="mt-3 flex items-start gap-2 text-[11px] text-orange-700/80 leading-relaxed">
+                  <div className="mt-3 flex items-start gap-2 text-xs text-orange-700/80 leading-relaxed">
                     <FiClock className="w-3 h-3 mt-0.5" />
                     <span>Farmer chose {booking.paymentMethod?.replace('_', ' ') || 'Cash'} payment. Please verify collection to proceed.</span>
                   </div>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
-                <button
-                  type="button"
-                  id="vendor-scan-admin-qr-btn"
-                  onClick={() => {
-                    setCashModalMode('qr');
-                    setIsCashModalOpen(true);
-                  }}
-                  disabled={loading}
-                  className="w-full py-4 rounded-xl font-black bg-gradient-to-r from-emerald-600 via-teal-600 to-green-700 hover:from-emerald-700 hover:to-green-800 text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md cursor-pointer"
-                >
-                  <FiCheckCircle className="w-5 h-5 text-emerald-200" />
-                  <span>📲 Scan Admin QR (Online)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCollectCashClick}
-                  disabled={loading}
-                  className="w-full py-4 rounded-xl font-bold bg-gray-900 hover:bg-black text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md cursor-pointer"
-                >
-                  <FiDollarSign className="w-5 h-5 text-orange-400" />
-                  <span>{booking.paymentMethod === 'plan_benefit' ? 'Prepare/Edit Final Bill' : '💵 Collect Cash Notes'}</span>
-                </button>
-              </div>
-
               {booking.status === 'work_done' && booking.paymentMethod !== 'plan_benefit' && (
                 booking.paymentDispute?.isActive ? (
-                  <div className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-800 leading-relaxed">
+                  <div className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 leading-relaxed">
                     <FiAlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                     <span>You reported that the farmer is not paying. Support is reviewing it and will contact the farmer. You will be notified.</span>
                   </div>
@@ -1808,9 +1657,9 @@ export default function BookingDetails() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h3 className="text-xs font-bold text-gray-900 leading-tight">Paid Online</h3>
-                  <span className="text-[9px] font-black text-green-700 bg-green-50 px-1.5 py-0.5 rounded border border-green-200 uppercase">Verified</span>
+                  <span className="text-xs font-black text-green-700 bg-green-50 px-1.5 py-0.5 rounded border border-green-200 uppercase">Verified</span>
                 </div>
-                <p className="text-[11px] text-gray-600 mt-0.5">Farmer paid ₹{booking.finalAmount.toLocaleString()} online via Razorpay. No cash collection needed.</p>
+                <p className="text-xs text-gray-600 mt-0.5">Farmer paid ₹{booking.finalAmount.toLocaleString()} online via Razorpay. No cash collection needed.</p>
               </div>
             </div>
           </div>
@@ -1821,28 +1670,16 @@ export default function BookingDetails() {
           <div className="bg-white rounded-xl mb-2.5 overflow-hidden shadow-sm border border-violet-100">
             <div className="h-1 bg-gradient-to-r from-violet-400 to-indigo-600" />
             <div className="p-3.5">
-              <div className="flex items-center gap-2.5 mb-3">
+              <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-violet-50 flex items-center justify-center text-violet-600 shrink-0">
                   <FiCheckCircle className="w-4 h-4" />
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-gray-900">Finish Job · Close Booking</h3>
-                  <p className="text-[10px] text-emerald-700 font-semibold">Payment Verified (₹{booking.finalAmount.toLocaleString()})</p>
+                  <p className="text-xs text-emerald-700 font-semibold">Payment Verified (₹{booking.finalAmount.toLocaleString()})</p>
                 </div>
               </div>
 
-              <button
-                onClick={handleFinalSettlement}
-                disabled={loading}
-                className="w-full py-3 rounded-lg font-bold text-xs text-white flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 hover:brightness-105"
-                style={{
-                  background: 'linear-gradient(135deg, #8B5CF6, #6366F1)',
-                  boxShadow: '0 4px 12px -2px rgba(139, 92, 246, 0.3)',
-                }}
-              >
-                <FiCheckCircle className="w-4 h-4" />
-                Close Booking & Finalize
-              </button>
             </div>
           </div>
         )}
@@ -1875,38 +1712,13 @@ export default function BookingDetails() {
                 <FiClock className="w-3.5 h-3.5" />
               </div>
               <span className="text-slate-800 font-semibold">Booking Timeline</span>
-              <span className="text-[10px] text-slate-400 font-normal">
+              <span className="text-xs text-slate-400 font-normal">
                 {['cancelled', 'rejected'].includes(booking?.status?.toLowerCase()) ? '• Booking was cancelled' : '• Step-by-step progress'}
               </span>
             </div>
             <FiChevronRight className="w-4 h-4 text-slate-400" />
           </button>
         </div>
-                      {/* Action Button for Rentals */}
-        {isRental && !['cancelled', 'rejected'].includes(booking?.status?.toLowerCase()) && (
-          <div className="space-y-2 mb-3">
-            {['confirmed', 'accepted', 'assigned', 'visited'].includes(booking?.status?.toLowerCase()) && (
-              <button
-                onClick={() => openTripModal('start')}
-                className="w-full py-3.5 rounded-2xl font-black text-xs text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md shadow-emerald-700/25 bg-emerald-600 hover:bg-emerald-700 cursor-pointer uppercase tracking-wider"
-              >
-                <FiPackage className="w-4 h-4" />
-                <span>Handover Equipment (Verify Pickup OTP)</span>
-              </button>
-            )}
-
-            {booking?.status?.toLowerCase() === 'in_progress' && (
-              <button
-                onClick={() => openTripModal('end')}
-                className="w-full py-3.5 rounded-2xl font-black text-xs text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md shadow-teal-700/25 bg-teal-600 hover:bg-teal-700 cursor-pointer uppercase tracking-wider"
-              >
-                <FiCheckCircle className="w-4 h-4" />
-                <span>Verify Return & Settle Bill</span>
-              </button>
-            )}
-          </div>
-        )}
-
         {/* Rental Return Handover & Damage Claims Card */}
         {isRental && ['in_progress', 'work_done', 'completed', 'returned', 'disputed'].includes(booking?.status?.toLowerCase()) && (
           <div className="mb-4">
@@ -1926,9 +1738,157 @@ export default function BookingDetails() {
           </div>
         )}
 
+        {/* ══════ LIVE AGRICULTURAL SERVICE TIMER (PLAY / PAUSE / BREAKDOWN) ══════ */}
+        {hasLiveTimer && (
+          <div className="mb-4">
+            <LiveServiceTimer
+              booking={booking}
+              role="vendor"
+              onStatusChange={refreshBooking}
+              onStartClick={() => openTripModal('start')}
+              onStartJourneyClick={handleStartJourney}
+              hideStartAction={booking?.status?.toLowerCase() !== 'in_progress'}
+            />
+          </div>
+        )}
+
+        {/* ══════ RENTAL DURATION / OVERDUE TIMER (FOR RENTALS ONLY) ══════ */}
+        {isRental && booking?.status?.toLowerCase() === 'in_progress' && (
+          <div className="mb-4">
+            <RentalTimer booking={booking} role="vendor" />
+          </div>
+        )}
+
+        {/* ══════ EQUIPMENT TRIP FLOW (New - agriculture feature) ══════ */}
+        {/* Note: Equipment trip start/end actions are handled inside the Booking Timeline page */}
+
+        {booking.start_kilometer_photo && booking.end_kilometer_photo && (
+          <FoldSection title="Trip photos">
+        {/* Trip Completed Badge */}
+        {booking.start_kilometer_photo && booking.end_kilometer_photo && (
+          <div className="bg-white rounded-2xl mb-4 overflow-hidden shadow-lg border-t-4 border-green-500">
+            <div className="p-5">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="w-10 h-10 rounded-full bg-green-50 flex items-center justify-center text-green-600">
+                  <FiCheckCircle className="w-6 h-6" />
+                </div>
+                <div>
+                  <p className="font-bold text-gray-900">Trip Completed & Verified</p>
+                  <p className="text-xs text-gray-500">Operation details and photos submitted.</p>
+                </div>
+              </div>
+              
+              <div className="grid grid-cols-2 gap-3 mt-2">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Start KM Photo</p>
+                  <div className="aspect-video rounded-lg overflow-hidden bg-gray-100 border relative group">
+                    <img src={booking.start_kilometer_photo} alt="Start KM" className="w-full h-full object-cover" />
+                    <button onClick={() => window.open(booking.start_kilometer_photo, '_blank')} className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold">View</button>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">End KM Photo</p>
+                  <div className="aspect-video rounded-lg overflow-hidden bg-gray-100 border relative group">
+                    <img src={booking.end_kilometer_photo} alt="End KM" className="w-full h-full object-cover" />
+                    <button onClick={() => window.open(booking.end_kilometer_photo, '_blank')} className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold">View</button>
+                  </div>
+                </div>
+                {booking.work_evidence_photo && (
+                  <div className="col-span-2 space-y-1 pt-2">
+                    <p className="text-xs font-bold text-gray-400 uppercase tracking-widest flex items-center gap-1">
+                      <FiTool className="w-3 h-3 text-emerald-600" />
+                      <span>Work Evidence (Field Photo)</span>
+                    </p>
+                    <div className="w-full aspect-video rounded-xl overflow-hidden bg-gray-100 border-2 border-dashed border-gray-200 relative group">
+                      <img src={booking.work_evidence_photo} alt="Work Proof" className="w-full h-full object-cover" />
+                      <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <button onClick={() => window.open(booking.work_evidence_photo, '_blank')} className="bg-white text-gray-900 px-4 py-1.5 rounded-full text-xs font-bold shadow-lg">View Full Evidence</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+          </FoldSection>
+        )}
+        {/* ═══════════════════════════════════════════════════════════ */}
+
+        {/* Vendor -> Farmer Review */}
+        <VendorFarmerReviewCard
+          bookingId={booking._id || booking.id || id}
+          status={booking.status}
+          farmerName={booking.userId?.name}
+        />
+
+        {/* Raise Dispute (Vendor Side) */}
+        {['completed', 'work_done', 'cancelled'].includes(booking.status?.toLowerCase()) && (
+          <div className="px-5 mb-10">
+            <button
+              onClick={() => setShowDisputeModal(true)}
+              className="w-full py-4 rounded-xl text-amber-600 font-bold text-xs bg-amber-50 border border-amber-100 flex items-center justify-center gap-2 active:scale-95 transition-all"
+            >
+              <FiAlertTriangle className="w-4 h-4" />
+              Report an Issue / Payment Dispute
+            </button>
+          </div>
+        )}
+      </main>
+
+
+
+      {/* Next step: one fixed place, just above the bottom nav (empty:hidden when there is nothing to do) */}
+      <div className="fixed left-0 right-0 bottom-[76px] z-30 max-w-lg mx-auto px-3.5 py-2 bg-white/95 border-t border-gray-200 shadow-lg empty:hidden">
+        {['requested', 'pending', 'searching'].includes(booking.status?.toLowerCase()) && (
+            <div className="flex gap-2">
+              <button
+                onClick={handleReject}
+                disabled={actionLoading}
+                className="flex-1 min-h-[48px] rounded-xl font-bold text-sm text-red-600 bg-white border border-red-200 hover:bg-red-50 flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-2xs disabled:opacity-50"
+              >
+                <FiXCircle className="w-4 h-4" />
+                Decline
+              </button>
+              <button
+                onClick={handleAccept}
+                disabled={actionLoading}
+                className="flex-1 min-h-[48px] rounded-xl font-bold text-sm text-white bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-700 hover:to-green-800 flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-sm shadow-emerald-900/10 disabled:opacity-50"
+              >
+                <FiCheckCircle className="w-4 h-4" />
+                {actionLoading ? 'Accepting...' : 'Accept Order'}
+              </button>
+            </div>
+        )}
+
+        {/* Action Button for Rentals */}
+        {isRental && !['cancelled', 'rejected'].includes(booking?.status?.toLowerCase()) && (
+          <div className="space-y-2 ">
+            {['confirmed', 'accepted', 'assigned', 'visited'].includes(booking?.status?.toLowerCase()) && (
+              <button
+                onClick={() => openTripModal('start')}
+                className="w-full py-3.5 rounded-2xl font-black text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md shadow-emerald-700/25 bg-emerald-600 hover:bg-emerald-700 cursor-pointer uppercase tracking-wider"
+              >
+                <FiPackage className="w-4 h-4" />
+                <span>Handover Equipment (Verify Pickup OTP)</span>
+              </button>
+            )}
+
+            {booking?.status?.toLowerCase() === 'in_progress' && (
+              <button
+                onClick={() => openTripModal('end')}
+                className="w-full py-3.5 rounded-2xl font-black text-sm text-white flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md shadow-teal-700/25 bg-teal-600 hover:bg-teal-700 cursor-pointer uppercase tracking-wider"
+              >
+                <FiCheckCircle className="w-4 h-4" />
+                <span>Verify Return & Settle Bill</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Service Journey / Arrival / Completion Buttons (All non-rental vendor services, including Tractor/Machinery) */}
         {!isRental && !booking?.workerId && !['cancelled', 'rejected'].includes(booking?.status?.toLowerCase()) && (
-          <div className="space-y-2.5 pt-1 mb-3">
+          <div className="space-y-2">
             {['confirmed', 'accepted', 'assigned'].includes(booking?.status?.toLowerCase()) && (
               <button
                 onClick={handleStartJourney}
@@ -1972,7 +1932,7 @@ export default function BookingDetails() {
 
                 <button
                   onClick={() => navigate(`/vendor/booking/${booking.id || id}/map`)}
-                  className="w-full py-2.5 rounded-xl font-bold text-xs text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  className="w-full min-h-[44px] rounded-xl font-bold text-sm text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
                 >
                   <FiNavigation className="w-3.5 h-3.5" />
                   <span>Open Navigation Map</span>
@@ -2015,102 +1975,46 @@ export default function BookingDetails() {
             )}
           </div>
         )}
-
-        {/* ══════ LIVE AGRICULTURAL SERVICE TIMER (PLAY / PAUSE / BREAKDOWN) ══════ */}
-        {hasLiveTimer && (
-          <div className="mb-4">
-            <LiveServiceTimer
-              booking={booking}
-              role="vendor"
-              onStatusChange={refreshBooking}
-              onStartClick={() => openTripModal('start')}
-              onStartJourneyClick={handleStartJourney}
-              hideStartAction={booking?.status?.toLowerCase() !== 'in_progress'}
-            />
-          </div>
-        )}
-
-        {/* ══════ RENTAL DURATION / OVERDUE TIMER (FOR RENTALS ONLY) ══════ */}
-        {isRental && booking?.status?.toLowerCase() === 'in_progress' && (
-          <div className="mb-4">
-            <RentalTimer booking={booking} role="vendor" />
-          </div>
-        )}
-
-        {/* ══════ EQUIPMENT TRIP FLOW (New - agriculture feature) ══════ */}
-        {/* Note: Equipment trip start/end actions are handled inside the Booking Timeline page */}
-
-        {/* Trip Completed Badge */}
-        {booking.start_kilometer_photo && booking.end_kilometer_photo && (
-          <div className="bg-white rounded-2xl mb-4 overflow-hidden shadow-lg border-t-4 border-green-500">
-            <div className="p-5">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-full bg-green-50 flex items-center justify-center text-green-600">
-                  <FiCheckCircle className="w-6 h-6" />
-                </div>
-                <div>
-                  <p className="font-bold text-gray-900">Trip Completed & Verified</p>
-                  <p className="text-[10px] text-gray-500">Operation details and photos submitted.</p>
-                </div>
-              </div>
-              
-              <div className="grid grid-cols-2 gap-3 mt-2">
-                <div className="space-y-1">
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Start KM Photo</p>
-                  <div className="aspect-video rounded-lg overflow-hidden bg-gray-100 border relative group">
-                    <img src={booking.start_kilometer_photo} alt="Start KM" className="w-full h-full object-cover" />
-                    <button onClick={() => window.open(booking.start_kilometer_photo, '_blank')} className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-bold">View</button>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">End KM Photo</p>
-                  <div className="aspect-video rounded-lg overflow-hidden bg-gray-100 border relative group">
-                    <img src={booking.end_kilometer_photo} alt="End KM" className="w-full h-full object-cover" />
-                    <button onClick={() => window.open(booking.end_kilometer_photo, '_blank')} className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-bold">View</button>
-                  </div>
-                </div>
-                {booking.work_evidence_photo && (
-                  <div className="col-span-2 space-y-1 pt-2">
-                    <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-1">
-                      <FiTool className="w-3 h-3 text-emerald-600" />
-                      <span>Work Evidence (Field Photo)</span>
-                    </p>
-                    <div className="w-full aspect-video rounded-xl overflow-hidden bg-gray-100 border-2 border-dashed border-gray-200 relative group">
-                      <img src={booking.work_evidence_photo} alt="Work Proof" className="w-full h-full object-cover" />
-                      <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <button onClick={() => window.open(booking.work_evidence_photo, '_blank')} className="bg-white text-gray-900 px-4 py-1.5 rounded-full text-xs font-bold shadow-lg">View Full Evidence</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-        {/* ═══════════════════════════════════════════════════════════ */}
-
-        {/* Vendor -> Farmer Review */}
-        <VendorFarmerReviewCard
-          bookingId={booking._id || booking.id || id}
-          status={booking.status}
-          farmerName={booking.userId?.name}
-        />
-
-        {/* Raise Dispute (Vendor Side) */}
-        {['completed', 'work_done', 'cancelled'].includes(booking.status?.toLowerCase()) && (
-          <div className="px-5 mb-10">
+        {canCollectCash(booking) && (
+          <div className="grid grid-cols-2 gap-2">
             <button
-              onClick={() => setShowDisputeModal(true)}
-              className="w-full py-4 rounded-xl text-amber-600 font-bold text-xs bg-amber-50 border border-amber-100 flex items-center justify-center gap-2 active:scale-95 transition-all"
+              type="button"
+              id="vendor-scan-admin-qr-btn"
+              onClick={() => {
+                setCashModalMode('qr');
+                setIsCashModalOpen(true);
+              }}
+              disabled={loading}
+              className="min-h-[52px] px-2 rounded-xl font-bold text-sm bg-emerald-700 text-white flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
             >
-              <FiAlertTriangle className="w-4 h-4" />
-              Report an Issue / Payment Dispute
+              <FiCheckCircle className="w-4 h-4 shrink-0" />
+              <span>Scan Admin QR (Online)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCollectCashClick}
+              disabled={loading}
+              className="min-h-[52px] px-2 rounded-xl font-bold text-sm bg-gray-900 text-white flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+            >
+              <FiDollarSign className="w-4 h-4 shrink-0" />
+              <span>{booking.paymentMethod === 'plan_benefit' ? 'Prepare/Edit Final Bill' : amountDue > 0 ? `Collect Cash ${amountDueText}` : 'Collect Cash'}</span>
             </button>
           </div>
         )}
-      </main>
 
+        {canDoFinalSettlement(booking) && (
+          <button
+            type="button"
+            onClick={handleFinalSettlement}
+            disabled={loading}
+            className="w-full min-h-[52px] rounded-xl font-bold text-sm bg-emerald-700 text-white flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+          >
+            <FiCheckCircle className="w-4 h-4" />
+            Close Booking & Finalize
+          </button>
+        )}
 
+      </div>
 
       {/* Pay Operator Modal */}
       <OperatorPaymentModal
