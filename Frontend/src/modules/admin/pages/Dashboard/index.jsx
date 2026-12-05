@@ -91,6 +91,9 @@ const AdminDashboard = () => {
             totalWorkers: s.totalWorkers || 0,
             totalTeamLeaders: s.totalTeamLeaders || 0,
             totalIndependentWorkers: s.totalIndependentWorkers || 0,
+            newUsers: s.newUsers || 0,
+            newVendors: s.newVendors || 0,
+            newWorkers: s.newWorkers || 0,
             activeBookings: s.pendingBookings || 0,
             completedBookings: s.completedBookings || 0,
             totalRevenue: s.totalRevenue || 0,
@@ -209,6 +212,7 @@ const AdminDashboard = () => {
     },
     {
       title: 'Total Farmers',
+      note: `+${stats.newUsers || 0} new in selected period`,
       value: (stats.totalUsers || 0).toLocaleString(),
       change: 0,
       icon: FiUser,
@@ -220,6 +224,7 @@ const AdminDashboard = () => {
     },
     {
       title: 'Vendors',
+      note: `+${stats.newVendors || 0} new in selected period`,
       value: (stats.totalVendors || 0).toLocaleString(),
       change: 0,
       icon: FiBriefcase,
@@ -231,6 +236,7 @@ const AdminDashboard = () => {
     },
     {
       title: 'Total Workers',
+      note: `+${stats.newWorkers || 0} new in selected period`,
       value: (stats.totalWorkers || 0).toLocaleString(),
       change: 0,
       icon: FiUsers,
@@ -660,6 +666,7 @@ const AdminDashboard = () => {
                   <div className="relative z-10">
                     <h3 className="text-gray-600 text-[10px] sm:text-xs font-medium mb-0.5">{card.title}</h3>
                     <p className="text-gray-800 text-lg sm:text-xl font-bold">{card.value}</p>
+                    {card.note && <p className="text-xs text-gray-500 mt-0.5">{card.note}</p>}
                   </div>
                 </motion.div>
               );

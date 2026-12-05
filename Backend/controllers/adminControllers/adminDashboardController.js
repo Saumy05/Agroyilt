@@ -98,8 +98,11 @@ const getDashboardStats = async (req, res) => {
     const workerTypeScope = Object.keys(workerScope).length > 0 ? { $and: [dateFilter, workerScope] } : dateFilter;
     const globalSettings = await Settings.findOne({ type: 'global' }).lean();
 
+    // All-time totals for the people cards: area scope applies, the date filter does not
+    const allTime = (base, scope) => (Object.keys(scope).length > 0 ? { $and: [base, scope] } : base);
+
     const [
-      totalUsers,
+      newUsers,
       vendorStatusStats,
       workerTypeStats,
       bookingStatusStats,
@@ -108,7 +111,8 @@ const getDashboardStats = async (req, res) => {
       pendingWithdrawals,
       pendingSettlementsCount,
       recentActivityDocs,
-      [myFarmersCount, myVendorsCount, myWorkersCount]
+      [myFarmersCount, myVendorsCount, myWorkersCount],
+      [totalUsers, totalVendors, allWorkerTypeStats]
     ] = await Promise.all([
       // 1. Total users
       User.countDocuments(userQuery),
@@ -191,7 +195,17 @@ const getDashboardStats = async (req, res) => {
             Vendor.countDocuments({ createdByAdmin: adminId }),
             Worker.countDocuments({ createdByAdmin: adminId })
           ])
-        : Promise.resolve([0, 0, 0])
+        : Promise.resolve([0, 0, 0]),
+
+      // 12. All-time totals (active farmers and vendors, all workers by type)
+      Promise.all([
+        User.countDocuments(allTime({ isActive: true }, userScope)),
+        Vendor.countDocuments(allTime({ isActive: true }, vendorScope)),
+        Worker.aggregate([
+          { $match: allTime({}, workerScope) },
+          { $group: { _id: '$workerType', count: { $sum: 1 } } }
+        ])
+      ])
     ]);
 
     // Fetch Admin Compensation, Official Payroll Status & Territory details
@@ -300,12 +314,12 @@ const getDashboardStats = async (req, res) => {
       }
     }
 
-    // Parse vendor counts
-    let totalVendors = 0;
+    // Parse vendor counts (this period)
+    let newVendors = 0;
     let pendingVendors = 0;
     let approvedVendors = 0;
     vendorStatusStats.forEach(item => {
-      totalVendors += item.count;
+      newVendors += item.count;
       if (item._id === VENDOR_STATUS.PENDING) pendingVendors = item.count;
       if (item._id === VENDOR_STATUS.APPROVED) approvedVendors = item.count;
     });
@@ -314,7 +328,8 @@ const getDashboardStats = async (req, res) => {
     let totalWorkers = 0;
     let totalTeamLeaders = 0;
     let totalIndependentWorkers = 0;
-    workerTypeStats.forEach(item => {
+    const newWorkers = workerTypeStats.reduce((sum, item) => sum + item.count, 0);
+    allWorkerTypeStats.forEach(item => {
       totalWorkers += item.count;
       if (item._id === 'TEAM_LEADER') {
         totalTeamLeaders += item.count;
@@ -368,6 +383,9 @@ const getDashboardStats = async (req, res) => {
           totalWorkers,
           totalTeamLeaders,
           totalIndependentWorkers,
+          newUsers,
+          newVendors,
+          newWorkers,
           totalBookings,
           pendingBookings,
           completedBookings,
