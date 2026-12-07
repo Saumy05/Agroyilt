@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import Logo from './Logo';
 
@@ -28,16 +29,19 @@ const SIZE_PRESETS = {
   xl: "w-28 h-28"
 };
 
-const LogoLoader = ({ fullScreen, overlay = false, inline = false, size = "w-20 h-20", delay = 0 }) => {
-  const [isVisible, setIsVisible] = React.useState(delay === 0);
+const LogoLoader = ({ fullScreen, overlay = false, inline = false, size = "w-20 h-20", delay }) => {
+  // A page-level loader waits a moment so a fast load never flashes the logo; inline / in-section loaders show at once
+  const isPageLevel = !inline && fullScreen !== false;
+  const waitMs = delay ?? (isPageLevel ? 150 : 0);
+  const [isVisible, setIsVisible] = React.useState(waitMs === 0);
   const finalSize = SIZE_PRESETS[size] || size || "w-20 h-20";
 
   React.useEffect(() => {
-    if (delay > 0) {
-      const timer = setTimeout(() => setIsVisible(true), delay);
+    if (waitMs > 0) {
+      const timer = setTimeout(() => setIsVisible(true), waitMs);
       return () => clearTimeout(timer);
     }
-  }, [delay]);
+  }, [waitMs]);
 
   if (!isVisible) return null;
 
@@ -58,9 +62,13 @@ const LogoLoader = ({ fullScreen, overlay = false, inline = false, size = "w-20 
 
   // On iOS: show a simple native spinner — no logo animation
   // This avoids App Store Guideline 4.2 rejection (web-wrapper detection)
+  // A page-level loader is fixed to the screen. Rendered in place it would be placed against any parent that has a
+  // transform / filter / blur (and end up clipped at the top), so it goes to the page body instead.
+  const place = (node) => (isPageLevel && typeof document !== 'undefined' ? createPortal(node, document.body) : node);
+
   if (isIOS()) {
     const spinnerSize = inline ? "w-6 h-6" : "w-10 h-10";
-    return (
+    return place(
       <div className={containerClasses}>
         <div
           className={`${spinnerSize} border-4 border-teal-100 border-t-teal-500 rounded-full animate-spin`}
@@ -70,7 +78,7 @@ const LogoLoader = ({ fullScreen, overlay = false, inline = false, size = "w-20 
   }
 
   // On non-iOS (Android/Desktop): show the full branded logo loader
-  return (
+  return place(
     <div className={containerClasses}>
       <motion.div
         initial={{ scale: 0.9, opacity: 0.7 }}
