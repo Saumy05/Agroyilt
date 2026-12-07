@@ -50,7 +50,7 @@ import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../../../utils/fo
 import authStorage from '../../../../utils/authStorage';
 import { isDayRental, formatRentalReturn } from '../../../../utils/rentalReturn';
 import { configService } from '../../../../services/configService'; // For commission %
-import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking, to12HourText, isOnlinePaidStatus, isPaymentReceivedStatus } from '../../../../utils/bookingDisplay';
+import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking, to12HourText, isOnlinePaidStatus, isPaymentReceivedStatus, getCashDue } from '../../../../utils/bookingDisplay';
 
 
 const getScheduledDateTime = (b) => {
@@ -853,7 +853,9 @@ export default function BookingDetails() {
   const amountDue = Number(booking?.balanceDue) > 0
     ? Number(booking.balanceDue)
     : Math.max(0, (Number(booking?.finalAmount) || parseFloat(booking?.price) || 0) - (Number(booking?.advancePaidAmount) || 0));
-  const amountDueText = `₹${amountDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  // Cash is settled in whole rupees: the server rounds the amount UP and credits the few paise of change to the farmer's wallet
+  const { cashDue, cashChange } = getCashDue(amountDue);
+  const amountDueText = `₹${cashDue.toLocaleString('en-IN')}`;
 
   return (
     <div className="min-h-screen pb-52" style={{ background: themeColors.backgroundGradient }}>
@@ -1626,6 +1628,11 @@ export default function BookingDetails() {
                     <FiClock className="w-3 h-3 mt-0.5" />
                     <span>Farmer chose {booking.paymentMethod?.replace('_', ' ') || 'Cash'} payment. Please verify collection to proceed.</span>
                   </div>
+                  {cashChange > 0 && (
+                    <p className="mt-2 text-[11px] text-gray-500 leading-snug">
+                      Bill is ₹{amountDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}; collect the whole rupee amount. The extra ₹{cashChange.toFixed(2)} is added to the farmer's wallet.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -2000,7 +2007,7 @@ export default function BookingDetails() {
               className="min-h-[52px] px-2 rounded-xl font-bold text-sm bg-gray-900 text-white flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
             >
               <FiDollarSign className="w-4 h-4 shrink-0" />
-              <span>{booking.paymentMethod === 'plan_benefit' ? 'Prepare/Edit Final Bill' : amountDue > 0 ? `Collect Cash ${amountDueText}` : 'Collect Cash'}</span>
+              <span>{booking.paymentMethod === 'plan_benefit' ? 'Prepare/Edit Final Bill' : cashDue > 0 ? `Collect Cash ${amountDueText}` : 'Collect Cash'}</span>
             </button>
           </div>
         )}

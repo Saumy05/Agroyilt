@@ -12,6 +12,16 @@ export const isCashPaidStatus = (v) => normStatus(v) === 'collected_by_vendor';
 export const isPaymentReceivedStatus = (v) => isOnlinePaidStatus(v) || isCashPaidStatus(v);
 
 /**
+ * Cash is settled in whole rupees: the server rounds the amount owed UP (settleVendorCash) and credits the few paise of
+ * change to the farmer's wallet. Show the vendor the amount they will really collect, never the exact paise.
+ */
+export const getCashDue = (amountDue) => {
+  const exact = Math.max(0, Math.round((Number(amountDue) || 0) * 100) / 100);
+  const cashDue = Math.ceil(exact);
+  return { exact, cashDue, cashChange: Math.round((cashDue - exact) * 100) / 100 };
+};
+
+/**
  * Payment state of a booking for list cards, from what the booking really holds:
  * 'paid' (online or cash), 'refunded', 'cancelled' or 'pending'.
  * A completed booking with nothing left to pay is never shown as pending.

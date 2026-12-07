@@ -61,6 +61,7 @@ import RentalHandoverCard from '../../../../components/rental/RentalHandoverCard
 import rentalService from '../../../../services/rentalService';
 import { getPaymentState, getActualTimeRange, formatTimeOfDay, isRentalBooking, hasStartedServiceTimer, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
 import RentalTimer, { rentalUnitRate } from '../../../../components/common/RentalTimer';
+import FarmerDuesBanner from '../../components/common/FarmerDuesBanner';
 
 
 // The independent-worker amount cards are switched off; flip to bring them back.
@@ -1601,7 +1602,27 @@ const BookingDetails = () => {
           )}
 
           {/* Payment Card - Show when work is done AND bill is finalized (OTP exists) or paid */}
-          {booking.providerType !== 'WORKER' && (booking.vendorBillId || booking.customerConfirmationOTP || booking.paymentStatus === 'success' || booking.status?.toLowerCase() === 'completed') && ['work_done', 'completed'].includes(booking.status?.toLowerCase()) && !booking.cashCollected && (
+          {/* Unpaid bill resolved against the farmer: nothing to pay on this booking any more, the amount is now a due on the account */}
+          {booking.paymentStatus === 'payment_default' && (
+            <div className={`rounded-3xl border p-4 ${String(booking.paymentDefault?.status).toUpperCase() === 'PAID' ? 'border-green-100 bg-green-50' : 'border-red-100 bg-red-50'}`}>
+              {String(booking.paymentDefault?.status).toUpperCase() === 'PAID' ? (
+                <>
+                  <p className="text-sm font-black text-green-800">Dues cleared</p>
+                  <p className="mt-1 text-xs text-green-700 leading-snug">The ₹{Number(booking.paymentDefault?.amount || 0).toLocaleString('en-IN')} for this booking has been paid. You can book again.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-black text-red-800">This bill was not paid</p>
+                  <p className="mt-1 text-xs text-red-700 leading-snug">
+                    ₹{Number(booking.paymentDefault?.amount || 0).toLocaleString('en-IN')} has been added to your dues and the vendor has been paid by AgroYilt. New bookings are blocked until you clear it.
+                  </p>
+                  <div className="-mx-4 -mb-3"><FarmerDuesBanner onCleared={loadBooking} /></div>
+                </>
+              )}
+            </div>
+          )}
+
+          {booking.providerType !== 'WORKER' && booking.paymentStatus !== 'payment_default' && (booking.vendorBillId || booking.customerConfirmationOTP || booking.paymentStatus === 'success' || booking.status?.toLowerCase() === 'completed') && ['work_done', 'completed'].includes(booking.status?.toLowerCase()) && !booking.cashCollected && (
             <div
               onClick={() => setShowPaymentModal(true)}
               className={`relative overflow-hidden rounded-3xl shadow-lg border cursor-pointer active:scale-[0.98] transition-all ${booking.paymentStatus === 'success' ? 'border-green-100' : 'border-orange-100'

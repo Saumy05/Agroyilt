@@ -105,6 +105,11 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
+    // The farmer has unpaid dues from a payment default: tell the app so it can offer to pay them right there
+    if (error.response?.status === 403 && error.response?.data?.code === 'FARMER_DUES_PENDING' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('farmer-dues-blocked', { detail: { dues: error.response.data.dues, message: error.response.data.message } }));
+    }
+
     // Check if the request is an authentication/login endpoint or public/pre-auth endpoint
     const reqUrl = (originalRequest?.url || '').toLowerCase();
     const isAuthRequest = [

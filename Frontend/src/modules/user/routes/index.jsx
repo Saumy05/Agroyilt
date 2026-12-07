@@ -3,6 +3,7 @@ import { Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import PageTransition from '../components/common/PageTransition';
 import BottomNav from '../components/layout/BottomNav';
 import ErrorBoundary from '../components/common/ErrorBoundary';
+import FarmerDuesBlockedPrompt from '../components/common/FarmerDuesBlockedPrompt';
 import ProtectedRoute from '../../../components/auth/ProtectedRoute';
 import PublicRoute from '../../../components/auth/PublicRoute';
 import { importOrReload } from '../../../utils/importOrReload';
@@ -122,6 +123,7 @@ const UserRoutes = () => {
 
   return (
     <ErrorBoundary>
+      <FarmerDuesBlockedPrompt />
       {/* Main content area - leaves space for bottom nav when needed */}
       <div className={shouldShowBottomNav ? "pb-24" : ""}>
         <Suspense fallback={<LoadingFallback />}>

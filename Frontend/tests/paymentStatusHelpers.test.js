@@ -27,3 +27,13 @@ test('a payment default reads as dues, not as a pending payment, and as cleared 
   assert.equal(cleared.isPaid, true);
   assert.equal(cleared.label, 'Dues Cleared');
 });
+
+test('the cash amount the vendor sees is the whole-rupee amount the server settles, with the change shown', async () => {
+  const { getCashDue } = await import('../src/utils/bookingDisplay.js');
+  assert.deepEqual(getCashDue(1234.56), { exact: 1234.56, cashDue: 1235, cashChange: 0.44 });
+  assert.deepEqual(getCashDue(500), { exact: 500, cashDue: 500, cashChange: 0 });
+  assert.deepEqual(getCashDue(0.5), { exact: 0.5, cashDue: 1, cashChange: 0.5 });
+  assert.equal(getCashDue(1234.0000001).cashDue, 1234);   // float noise must not add a rupee
+  assert.deepEqual(getCashDue(-5), { exact: 0, cashDue: 0, cashChange: 0 });
+  assert.equal(getCashDue(undefined).cashDue, 0);
+});

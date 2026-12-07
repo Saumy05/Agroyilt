@@ -7,16 +7,19 @@ import { toastManager } from '../../../../utils/toastManager';
  * Shown while the farmer owes dues from an unpaid bill that support resolved against them.
  * Dues block new bookings; they can be paid from the wallet here. Renders nothing when there are none.
  */
-const FarmerDuesBanner = () => {
+const FarmerDuesBanner = ({ onCleared }) => {
   const [dues, setDues] = useState(null);
   const [paying, setPaying] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res = await paymentDefaultService.getMyDues();
-      setDues(res?.success ? res.data : null);
+      const data = res?.success ? res.data : null;
+      setDues(data);
+      return data;
     } catch {
       setDues(null);
+      return null;
     }
   }, []);
 
@@ -30,7 +33,8 @@ const FarmerDuesBanner = () => {
       const res = await paymentDefaultService.payFromWallet();
       if (res?.data?.paid > 0) toastManager.success(res.message);
       else toastManager.info(res?.message || 'Your wallet balance is not enough to pay these dues.');
-      await load();
+      const fresh = await load();
+      if (fresh && !(fresh.total > 0)) onCleared?.();
     } catch (err) {
       toastManager.error(err.response?.data?.message || 'Could not pay dues. Please try again.');
     } finally {
