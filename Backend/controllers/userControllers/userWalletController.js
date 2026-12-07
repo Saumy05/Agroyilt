@@ -261,6 +261,8 @@ const getWalletTransactions = async (req, res) => {
         wt.reason === 'referral_reversal' ? 'Referral Reward Reversal' :
         wt.reason === 'lease_payment' ? 'Land lease rent payment' :
         wt.reason === 'lease_receipt' ? 'Land lease rent received' :
+        wt.reason === 'admin_adjustment' ? (wt.type === 'credit' ? 'Amount added by Agroyilt support' : 'Amount adjusted by Agroyilt support') :
+        wt.reason === 'admin_incentive' ? 'Incentive from Agroyilt' :
         (wt.reason || 'Wallet Credit')
       );
 

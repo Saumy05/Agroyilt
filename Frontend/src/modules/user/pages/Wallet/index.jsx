@@ -410,7 +410,7 @@ const Wallet = () => {
                   // Subtle, calm categorization (NO loud warning borders)
                   // A payment still in flight (status pending) is Processing, not money taken
                   const processing = String(item.status || '').toLowerCase() === 'pending';
-                  const isCredit = !processing && ['credit', 'refund', 'topup', 'referral', 'referral_reward', 'cashback', 'cash_collected', 'earnings_credit', 'lease_receipt'].includes(item.type);
+                  const isCredit = !processing && ['credit', 'refund', 'topup', 'referral', 'referral_reward', 'cashback', 'cash_collected', 'earnings_credit', 'lease_receipt', 'admin_adjustment_credit', 'user_incentive'].includes(item.type);
                   const isPenalty = !processing && ['penalty', 'fine', 'cancellation_fee', 'debit'].includes(item.type);
 
                   const iconBg = isCredit 
@@ -437,6 +437,9 @@ const Wallet = () => {
                         ? 'Lease Rent Paid'
                         : item.type === 'earnings_credit'
                           ? 'Rent Received'
+                          : item.type === 'admin_adjustment_credit' ? 'Added by Agroyilt'
+                          : item.type === 'admin_adjustment_debit' ? 'Adjusted by Agroyilt'
+                          : item.type === 'user_incentive' ? 'Incentive'
                           : item.type ? item.type.replace(/_/g, ' ') : 'Transaction';
 
                   return (

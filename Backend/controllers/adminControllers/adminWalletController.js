@@ -86,7 +86,7 @@ const applyAdminWalletChange = async ({ role, entity, target, action, amount, al
       { upsert: true }
     ).catch((e) => { if (!e || e.code !== 11000) throw e; });
     const key = `admin_adjust_${crypto.randomBytes(10).toString('hex')}`;
-    const reason = incentive ? 'earnings_credit' : 'admin_adjustment';
+    const reason = incentive ? 'admin_incentive' : 'admin_adjustment';
     let r;
     if (credit) r = await ledger.applyOnce({ ownerId: id, ownerModel: Model.modelName, amount, key, reason, referenceId: String(id) });
     else if (allowNegative) r = await ledger.applyOnce({ ownerId: id, ownerModel: Model.modelName, amount: -amount, key, reason, referenceId: String(id) });
@@ -95,7 +95,7 @@ const applyAdminWalletChange = async ({ role, entity, target, action, amount, al
     if (!r.applied) return { ok: false, status: 409, message: 'This adjustment was already applied.' };
     if (incentive) await Model.updateOne({ _id: id }, { $inc: { 'wallet.totalIncentivesEarned': amount } });
     const after = round2(r.balance);
-    return { ok: true, before: round2(credit ? after - amount : after + amount), after, entity: await fresh() };
+    return { ok: true, before: round2(credit ? after - amount : after + amount), after, entity: await fresh(), ledgerKey: key };
   }
 
   if (target === 'wallet_balance') {
@@ -266,7 +266,7 @@ const adjustWallet = async (req, res) => {
 
     const change = await applyAdminWalletChange({ role, entity, target: walletTarget, action: actionType, amount: numAmount, allowNegative });
     if (!change.ok) return res.status(change.status).json({ success: false, message: change.message });
-    const { before: balanceBefore, after: balanceAfter } = change;
+    const { before: balanceBefore, after: balanceAfter, ledgerKey } = change;
     entity = change.entity;
 
     const credit = actionType === 'credit';
@@ -294,7 +294,9 @@ const adjustWallet = async (req, res) => {
         role: roleName,
         target: walletTarget,
         actionType,
-        reason: reason || ''
+        reason: reason || '',
+        // same key as the wallet ledger row, so the farmer's statement shows one entry, not two
+        ...(ledgerKey ? { idempotencyKey: ledgerKey } : {})
       }
     };
     transactionPayload[keyId] = entity._id;
@@ -491,7 +493,7 @@ const awardIncentive = async (req, res) => {
     const finBefore = getEntityFinancials(entity, role);
     const change = await applyAdminWalletChange({ role, entity, target: 'wallet_balance', action: 'credit', amount: numAmount, incentive: true });
     if (!change.ok) return res.status(change.status).json({ success: false, message: change.message });
-    const { before: balanceBefore, after: balanceAfter } = change;
+    const { before: balanceBefore, after: balanceAfter, ledgerKey } = change;
     entity = change.entity;
 
     // Create Transaction record
@@ -509,7 +511,8 @@ const awardIncentive = async (req, res) => {
         adminName: req.user?.name || 'Super Admin',
         role: roleName,
         period,
-        reason: reason.trim()
+        reason: reason.trim(),
+        ...(ledgerKey ? { idempotencyKey: ledgerKey } : {})
       }
     };
     transactionPayload[keyId] = entity._id;

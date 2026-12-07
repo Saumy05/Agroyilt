@@ -136,3 +136,16 @@ test('vendor can only withdraw earnings minus the cash dues they hold', async ()
   assert.equal(v2.wallet.earnings, 700);
   assert.equal(v2.wallet.reservedWithdrawal, 300);
 });
+
+test('farmer wallet statement shows readable text for admin adjustments and incentives', async () => {
+  const { getWalletTransactions } = require('../controllers/userControllers/userWalletController');
+  const f = await farmer(100, 100);
+  await call(adjustWallet, { body: { role: 'user', targetId: String(f._id), walletTarget: 'wallet_balance', actionType: 'credit', amount: 50, reason: 't' } });
+  await call(awardIncentive, { body: { role: 'user', targetId: String(f._id), amount: 25, reason: 'good' } });
+  const r = await call(getWalletTransactions, { user: { id: String(f._id) }, query: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const texts = JSON.stringify(r.body);
+  assert.equal(r.body.data.length, 2, texts); // one row per action, not a ledger row plus a passbook row
+  assert.ok(r.body.data.some((t) => t.type === 'admin_adjustment_credit' && /Reason: t/.test(t.description)), texts);
+  assert.ok(r.body.data.some((t) => t.type === 'user_incentive'), texts);
+});
