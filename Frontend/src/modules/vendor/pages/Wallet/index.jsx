@@ -206,8 +206,13 @@ const Wallet = () => {
                     <span className="truncate">Available</span>
                   </div>
                   <p className="text-lg sm:text-xl font-black tracking-tight text-white mb-1.5">
-                    ₹{Number(wallet.earnings || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ₹{Math.max(0, Number(wallet.earnings || 0) - Number(wallet.dues || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
+                  {Number(wallet.dues || 0) > 0 && Number(wallet.earnings || 0) > 0 && (
+                    <p className="text-[9px] text-emerald-100/80 -mt-1 mb-1.5 leading-tight">
+                      ₹{Number(wallet.earnings).toLocaleString('en-IN')} earned − ₹{Number(wallet.dues).toLocaleString('en-IN')} dues
+                    </p>
+                  )}
                 </div>
                 <button
                   onClick={() => navigate('/vendor/wallet/withdraw')}
