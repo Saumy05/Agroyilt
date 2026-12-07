@@ -4,7 +4,9 @@ import { FiSearch, FiUser, FiPhone, FiMail, FiCheckCircle, FiSlash, FiCheck, FiT
 import { toastManager } from '../../../../utils/toastManager';
 import { adminUserService } from '../../../../services/adminUserService';
 import { refreshAdminCounts } from '../../utils/adminCounts';
-import { FeeStatusBadge, LocationCell, FeeFilter } from '../../components/common/FeeAndLocation';
+import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
+import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
+import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
 
 const AllFarmers = () => {
   const [users, setUsers] = useState([]);
@@ -21,7 +23,8 @@ const AllFarmers = () => {
 
   // Add Farmer State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [newFarmer, setNewFarmer] = useState({ name: '', phone: '', email: '', gender: '' });
+  const addFees = useRegistrationFees();
+  const [newFarmer, setNewFarmer] = useState({ name: '', phone: '', email: '', gender: '', ...EMPTY_PHOTO_FEE });
   const [modalError, setModalError] = useState('');
   const [isAdding, setIsAdding] = useState(false);
 
@@ -64,6 +67,7 @@ const AllFarmers = () => {
       setIsAdding(true);
       const response = await adminUserService.addUser({
         ...newFarmer,
+        ...photoFeePayload(newFarmer, Number(addFees.USER) > 0),
         name: newFarmer.name.trim(),
         phone: cleanPhone,
         email: newFarmer.email?.trim() || undefined,
@@ -72,7 +76,7 @@ const AllFarmers = () => {
       if (response.success) {
         toastManager.success(response.message || 'Farmer added successfully');
         setIsAddModalOpen(false);
-        setNewFarmer({ name: '', phone: '', email: '', gender: '' });
+        setNewFarmer({ name: '', phone: '', email: '', gender: '', ...EMPTY_PHOTO_FEE });
         setModalError('');
         fetchUsers();
       }
@@ -562,7 +566,7 @@ const AllFarmers = () => {
                 <button
                   onClick={() => {
                     setIsAddModalOpen(false);
-                    setNewFarmer({ name: '', phone: '', email: '', gender: '' });
+                    setNewFarmer({ name: '', phone: '', email: '', gender: '', ...EMPTY_PHOTO_FEE });
                     setModalError('');
                   }}
                   className="p-1 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100"
@@ -672,12 +676,14 @@ const AllFarmers = () => {
                   </select>
                 </div>
 
+                <PhotoAndFeeFields role="USER" value={newFarmer} onChange={setNewFarmer} onError={setModalError} />
+
                 <div className="pt-2 flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setIsAddModalOpen(false);
-                      setNewFarmer({ name: '', phone: '', email: '', gender: '' });
+                      setNewFarmer({ name: '', phone: '', email: '', gender: '', ...EMPTY_PHOTO_FEE });
                       setModalError('');
                     }}
                     className="px-4 py-2 border border-gray-200 text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-50"

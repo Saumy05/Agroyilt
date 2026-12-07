@@ -181,7 +181,8 @@ const releaseVendorIfIdle = async (vendorId, exceptBookingId = null) => {
   const query = { vendorId, status: { $in: ACTIVE_JOB_STATUSES } };
   if (exceptBookingId) query._id = { $ne: exceptBookingId };
   const stillBusy = await Booking.exists(query);
-  if (!stillBusy) await Vendor.findByIdAndUpdate(vendorId, { availability: 'AVAILABLE' });
+  // only a vendor still marked on-job goes back to available; one who switched themselves OFFLINE stays offline
+  if (!stillBusy) await Vendor.updateOne({ _id: vendorId, availability: { $in: ['ON_JOB', 'BUSY'] } }, { availability: 'AVAILABLE' });
 };
 
 const expireOpenRequests = (bookingId, status = 'EXPIRED', extra = {}) =>

@@ -1,5 +1,6 @@
 const User = require('../../models/User');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const Admin = require('../../models/Admin');
 const Booking = require('../../models/Booking');
@@ -557,9 +558,17 @@ const addUser = async (req, res) => {
     // Auto-assign admin's scope fields (Phase 4: scope enforcement on create)
     const scopeFields = extractAdminScopeFields(req.user);
 
+    let photoUrl = null;
+    try {
+      photoUrl = await uploadAdminProfilePhoto(req.body.profilePhoto, 'users/profile');
+    } catch (photoErr) {
+      return res.status(photoErr.status || 400).json({ success: false, message: photoErr.message });
+    }
+
     const isSuperAdmin = req.user?.role === 'super_admin';
     const userData = {
       name: name.trim(),
+      ...(photoUrl ? { profilePhoto: photoUrl } : {}),
       phone: cleanPhone,
       email: email || null,
       gender: cleanGender,
@@ -593,11 +602,17 @@ const addUser = async (req, res) => {
 
     const user = await User.create(userData);
 
+    let feeNote = '';
+    if (req.body.feeCollected) {
+      const fee = await recordAdminCollectedFee({ account: user, role: 'USER', method: req.body.feeMethod, adminId: req.user?._id });
+      if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+    }
+
     await auditAdminAction(
       req,
       'CREATE_USER',
       'USER_MANAGEMENT',
-      `Registered new farmer "${user.name}" (${user.phone})`,
+      `Registered new farmer "${user.name}" (${user.phone}).${feeNote}`,
       user._id,
       'User',
       user.name

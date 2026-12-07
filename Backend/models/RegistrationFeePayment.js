@@ -72,8 +72,14 @@ const registrationFeePaymentSchema = new mongoose.Schema({
   },
   paymentMethod: {
     type: String,
-    enum: ['razorpay', 'wallet'],
+    enum: ['razorpay', 'wallet', 'admin_cash', 'admin_online'],
     default: 'razorpay'
+  },
+  // Set when an admin collected the fee in person while adding the account
+  collectedByAdmin: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Admin',
+    default: null
   }
 }, { timestamps: true });
 

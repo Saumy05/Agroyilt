@@ -10,7 +10,9 @@ import { publicCatalogService } from '../../../../services/catalogService';
 import GoogleMapPicker from '../../../vendor/pages/AddressManagement/components/GoogleMapPicker';
 import { calculateAge } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
-import { FeeStatusBadge, LocationCell, FeeFilter } from '../../components/common/FeeAndLocation';
+import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
+import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
+import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
 import { useSocket } from '../../../../context/SocketContext';
 
 const isVendorOnline = (vendor) => {
@@ -110,8 +112,10 @@ const AllOwners = () => {
     aadharDocument: '',
     aadharBackDocument: '',
     panDocument: '',
-    otherDocuments: []
+    otherDocuments: [],
+    ...EMPTY_PHOTO_FEE
   });
+  const addFees = useRegistrationFees();
   const [documentPreviews, setDocumentPreviews] = useState({
     aadhar: '',
     aadharBack: '',
@@ -497,7 +501,8 @@ const AllOwners = () => {
         aadharDocument: formData.aadharDocument,
         aadharBackDocument: formData.aadharBackDocument,
         panDocument: formData.panDocument,
-        otherDocuments: formData.otherDocuments
+        otherDocuments: formData.otherDocuments,
+        ...photoFeePayload(formData, Number(addFees.VENDOR) > 0)
       };
       
       const response = await adminVendorService.addVendor(payload);
@@ -516,7 +521,8 @@ const AllOwners = () => {
           aadharDocument: '',
           aadharBackDocument: '',
           panDocument: '',
-          otherDocuments: []
+          otherDocuments: [],
+          ...EMPTY_PHOTO_FEE
         });
         setDocumentPreviews({
           aadhar: '',
@@ -1271,6 +1277,8 @@ const AllOwners = () => {
 
               </div>
 
+              <PhotoAndFeeFields role="VENDOR" value={formData} onChange={setFormData} onError={toastManager.error} />
+
               <div className="p-3 bg-teal-50 border border-teal-100 rounded-xl mt-4">
                 <p className="text-[10px] text-teal-700 leading-relaxed italic">
                   Note: Vendors registered directly by the admin are automatically verified and marked active, allowing immediate catalog listing and login.
@@ -1297,7 +1305,8 @@ const AllOwners = () => {
                   aadharDocument: '',
                   aadharBackDocument: '',
                   panDocument: '',
-                  otherDocuments: []
+                  otherDocuments: [],
+                  ...EMPTY_PHOTO_FEE
                 });
                 setDocumentPreviews({
                   aadhar: '',

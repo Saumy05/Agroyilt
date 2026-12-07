@@ -35,7 +35,9 @@ import LogoLoader from '../../../../components/common/LogoLoader';
 import DobInput from '../../../../components/common/DobInput';
 import { calculateAge, getDobError } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
-import { FeeStatusBadge, LocationCell, FeeFilter } from '../../components/common/FeeAndLocation';
+import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
+import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
+import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
 import { getLocationInfo } from '../../utils/locationInfo';
 import { useSocket } from '../../../../context/SocketContext';
 
@@ -156,8 +158,10 @@ const AllWorkers = () => {
     aadharNumber: '',
     experienceYears: '',
     city: '',
-    pincode: ''
+    pincode: '',
+    ...EMPTY_PHOTO_FEE
   };
+  const addFees = useRegistrationFees();
   const [isSkillsOpen, setIsSkillsOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const skillsDropdownRef = useRef(null);
@@ -424,7 +428,8 @@ const AllWorkers = () => {
         aadharNumber: cleanAadhar || undefined,
         experienceYears: Number(newWorker.experienceYears) || 0,
         city: newWorker.city?.trim() || undefined,
-        pincode: newWorker.pincode?.trim() || undefined
+        pincode: newWorker.pincode?.trim() || undefined,
+        ...photoFeePayload(newWorker, Number(addFees.WORKER) > 0)
       });
       if (res.success) {
         toast.success(res.message || 'Worker added successfully');
@@ -1810,6 +1815,8 @@ const AllWorkers = () => {
                     </div>
                   )}
                 </div>
+
+                <PhotoAndFeeFields role="WORKER" value={newWorker} onChange={setNewWorker} onError={toast.error} />
 
                 <p className="text-[11px] text-gray-500 bg-blue-50 border border-blue-100 rounded-lg p-2.5">
                   The worker is approved right away. They log in with their mobile number and an OTP, then set their own MPIN.

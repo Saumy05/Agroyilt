@@ -905,6 +905,7 @@ module.exports = {
 
       // Upload documents to Cloudinary if they are base64 (data:)
       const cloudinaryService = require('../../services/cloudinaryService');
+      const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
       if (aadharUrl && aadharUrl.startsWith('data:')) {
         const uploadRes = await cloudinaryService.uploadFile(aadharUrl, { folder: 'vendors/documents' });
         if (uploadRes.success) aadharUrl = uploadRes.url;
@@ -936,6 +937,13 @@ module.exports = {
         if (uploadRes.success) parsedLabDetails.certificationDocument = uploadRes.url;
       }
 
+      let profilePhotoUrl = null;
+      try {
+        profilePhotoUrl = await uploadAdminProfilePhoto(req.body.profilePhoto, 'vendors/profile');
+      } catch (photoErr) {
+        return res.status(photoErr.status || 400).json({ success: false, message: photoErr.message });
+      }
+
       // Automatically add soil_testing to service if registering as a lab
       const serviceArray = Array.isArray(service) ? service : (service ? [service] : []);
       if (parsedLabDetails && !serviceArray.includes('soil_testing')) {
@@ -950,6 +958,7 @@ module.exports = {
       // Admin created vendors bypass the review process, so approvalStatus is APPROVED and isActive is true.
       const vendorData = {
         name,
+        ...(profilePhotoUrl ? { profilePhoto: profilePhotoUrl } : {}),
         email,
         phone: cleanPhone,
         businessName,
@@ -1000,11 +1009,17 @@ module.exports = {
 
       const vendor = await Vendor.create(vendorData);
 
+      let feeNote = '';
+      if (req.body.feeCollected) {
+        const fee = await recordAdminCollectedFee({ account: vendor, role: 'VENDOR', method: req.body.feeMethod, adminId: req.user?._id });
+        if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+      }
+
       await auditAdminAction(
         req,
         'CREATE_VENDOR',
         'VENDOR_MANAGEMENT',
-        `Registered equipment owner "${vendor.name}" (${vendor.phone})`,
+        `Registered equipment owner "${vendor.name}" (${vendor.phone}).${feeNote}`,
         vendor._id,
         'Vendor',
         vendor.name

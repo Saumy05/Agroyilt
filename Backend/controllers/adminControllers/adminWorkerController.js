@@ -1,5 +1,6 @@
 const Worker = require('../../models/Worker');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
 const { forceWorkerOffline } = require('../../sockets');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const User = require('../../models/User');
@@ -1394,8 +1395,16 @@ const addWorker = async (req, res) => {
       ? Number(experienceYears)
       : 0;
 
+    let photoUrl = null;
+    try {
+      photoUrl = await uploadAdminProfilePhoto(req.body.profilePhoto, 'workers/profile');
+    } catch (photoErr) {
+      return res.status(photoErr.status || 400).json({ success: false, message: photoErr.message });
+    }
+
     const worker = await Worker.create({
       name: name.trim(),
+      ...(photoUrl ? { profilePhoto: photoUrl } : {}),
       email: email || undefined, // never null: a sparse unique index still counts null, so a second worker without an email would be refused
       phone: cleanPhone,
       workerType: ['WORKER', 'TEAM_LEADER'].includes(workerType) ? workerType : 'WORKER',
@@ -1443,11 +1452,17 @@ const addWorker = async (req, res) => {
       }
     });
 
+    let feeNote = '';
+    if (req.body.feeCollected) {
+      const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id });
+      if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+    }
+
     await auditAdminAction(
       req,
       'CREATE_WORKER',
       'WORKER_MANAGEMENT',
-      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${worker.workerType}]`,
+      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${worker.workerType}].${feeNote}`,
       worker._id,
       'Worker',
       worker.name

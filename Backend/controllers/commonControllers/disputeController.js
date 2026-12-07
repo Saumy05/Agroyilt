@@ -1067,6 +1067,8 @@ async function _handleCompletionOverride(dispute, adminId, adminName) {
     booking.adminOverride = true;
     booking.adminOverrideNote = `Admin completion override — Dispute #${dispute._id}`;
     await booking.save();
+    // the job is over: the vendor can take new requests again
+    if (booking.vendorId) await require('../../services/bookingSettlementService').releaseVendorIfIdle(booking.vendorId, booking._id);
 
   } else if (dispute.bookingDomain === 'WORKER_BOOKING') {
     if (dispute.workerRequestId) {
@@ -1119,11 +1121,20 @@ async function _cancelBookingForDispute(dispute, adminId, adminName, reason) {
     if (['completed', 'cancelled', 'rejected', 'expired'].includes(String(booking.status || '').toLowerCase())) {
       throw new Error(`Cannot cancel booking in ${booking.status} state`);
     }
-    booking.status             = 'cancelled';
-    booking.cancelledAt        = new Date();
-    booking.cancelledBy        = 'admin';
-    booking.cancellationReason = reason || `Admin cancelled — Dispute #${dispute._id}`;
-    await booking.save();
+    // Same clean-up as every other cancel: one atomic status change, stop a running timer, close open vendor alerts, free the vendor
+    const settlementSvc = require('../../services/bookingSettlementService');
+    const cancelled = await Booking.findOneAndUpdate(
+      { _id: booking._id, status: { $nin: ['completed', 'cancelled', 'rejected', 'expired'] } },
+      { $set: { status: 'cancelled', cancelledAt: new Date(), cancelledBy: 'admin', cancellationReason: reason || `Admin cancelled — Dispute #${dispute._id}` } },
+      { new: true }
+    );
+    if (!cancelled) throw new Error('Booking changed state, please refresh and retry');
+    if (cancelled.serviceTimer && ['RUNNING', 'PAUSED'].includes(cancelled.serviceTimer.status)) {
+      settlementSvc.closeServiceTimer(cancelled, new Date(), 'STOPPED');
+      await cancelled.save();
+    }
+    await settlementSvc.expireOpenRequests(cancelled._id, 'CANCELLED');
+    if (cancelled.vendorId) await settlementSvc.releaseVendorIfIdle(cancelled.vendorId, cancelled._id);
 
   } else if (dispute.bookingDomain === 'WORKER_BOOKING' && dispute.workerRequestId) {
     const reqDoc = await WorkerBookingRequest.findById(dispute.workerRequestId).select('status').lean();
@@ -1136,10 +1147,17 @@ async function _cancelBookingForDispute(dispute, adminId, adminName, reason) {
       { parentRequestId: dispute.workerRequestId, assignmentStatus: { $in: ['CONFIRMED', 'JOURNEY_STARTED', 'ARRIVED'] } },
       { assignmentStatus: 'CANCELLED', updatedAt: new Date() }
     );
-    await WorkerBookingRequest.findByIdAndUpdate(dispute.workerRequestId, {
+    const cancelNote = reason || `Admin cancelled — Dispute #${dispute._id}`;
+    const parent = await WorkerBookingRequest.findByIdAndUpdate(dispute.workerRequestId, {
       status:            'cancelled',
-      cancellationReason: reason || `Admin cancelled — Dispute #${dispute._id}`
-    });
+      cancellationReason: cancelNote
+    }, { new: true }).select('finalBookingId finalBookingIds').lean();
+    // the farmer's booking records for this request must show it too, not stay open beside a cancelled request
+    const linkedIds = [parent?.finalBookingId, ...(parent?.finalBookingIds || [])].filter(Boolean);
+    await Booking.updateMany(
+      { $or: [{ workerRequestId: dispute.workerRequestId }, ...(linkedIds.length ? [{ _id: { $in: linkedIds } }] : [])], status: { $nin: ['completed', 'cancelled', 'rejected', 'expired'] } },
+      { $set: { status: 'cancelled', cancelledAt: new Date(), cancelledBy: 'admin', cancellationReason: cancelNote } }
+    );
   }
 }
 
@@ -1218,6 +1236,9 @@ module.exports = {
   markMemberPayoutPaid,
   executeDisputeResolution,
   attachRaisers,
-  computeRefundCap: _refundCap
+  computeRefundCap: _refundCap,
+  // exported for tests
+  _cancelBookingForDispute,
+  _handleCompletionOverride
 };
 
