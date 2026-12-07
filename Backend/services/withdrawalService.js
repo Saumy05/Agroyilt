@@ -94,7 +94,8 @@ const getWithdrawableBalance = async (userId, rawRole) => {
   let reservedINR = 0;
 
   if (modelName === 'Vendor') {
-    availableINR = Number(entity.wallet?.earnings || 0);
+    // Cash the vendor still holds for the platform (dues) is set against what the platform owes them
+    availableINR = Math.max(0, Math.round((Number(entity.wallet?.earnings || 0) - Number(entity.wallet?.dues || 0)) * 100) / 100);
     reservedINR = Number(entity.wallet?.reservedWithdrawal || 0);
   } else {
     const walletDoc = await Wallet.findOne({ userId, userModel: modelName });
@@ -333,7 +334,7 @@ const createWithdrawalRequest = async (userIdOrObj, rawRole, amountINR, clientNo
 
   if (modelName === 'Vendor') {
     updatedEntity = await Vendor.findOneAndUpdate(
-      { _id: userId, isActive: true, 'wallet.earnings': { $gte: numINR } },
+      { _id: userId, isActive: true, $expr: { $gte: [{ $subtract: [{ $ifNull: ['$wallet.earnings', 0] }, { $ifNull: ['$wallet.dues', 0] }] }, numINR] } },
       {
         $inc: {
           'wallet.earnings': -numINR,

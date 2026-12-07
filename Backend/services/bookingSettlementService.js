@@ -754,6 +754,13 @@ const computeMachineryBase = ({ booking, service, equipment, workUnits, now }) =
       usedBookingBaseFallback = true;
       lines.push({ label: 'Service charge', amount: round2(base) });
   }
+  // Approved extension hours: an hourly rental (and a timed service) is billed on the time really used, which already covers them.
+  // Every other type is billed on a fixed price, so the approved extension is added here as its own line.
+  const extensionCharge = Number(booking.extensionChargesTotal) || 0;
+  if (extensionCharge > 0 && booking.rental_type !== 'hourly') {
+    base += extensionCharge;
+    lines.push({ label: 'Approved extension', amount: round2(extensionCharge) });
+  }
   for (const impl of (attachmentInRate || usedBookingBaseFallback) ? [] : (booking.selectedImplements || [])) {
     const p = impl.pricing || {};
     const name = impl.title || impl.name || 'Attachment';

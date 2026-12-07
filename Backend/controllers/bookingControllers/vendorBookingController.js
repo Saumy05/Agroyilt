@@ -1988,8 +1988,8 @@ const approveExtension = async (req, res) => {
     request.status = 'approved';
     request.chargeAmount = charge;
     request.respondedAt = new Date();
-    booking.extensionChargesTotal += charge;
-    booking.basePrice += charge;
+    // basePrice stays the booked price (rates are derived from it); the final bill adds the approved extension as its own line
+    booking.extensionChargesTotal = (Number(booking.extensionChargesTotal) || 0) + charge;
     await booking.save();
 
     await createNotification({

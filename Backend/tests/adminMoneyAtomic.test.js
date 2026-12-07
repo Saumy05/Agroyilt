@@ -124,3 +124,15 @@ test('rejecting a withdrawal twice restores the balance only once', async () => 
   assert.equal(wd.balance, 500);
   assert.equal(wd.reservedBalance, 0);
 });
+
+test('vendor can only withdraw earnings minus the cash dues they hold', async () => {
+  const v = await makeVendor({ earnings: 1000, dues: 700 });
+  await Vendor.collection.updateOne({ _id: v._id }, { $set: { bankDetails: bank } });
+  const info = await getWithdrawableBalance(v._id, 'vendor');
+  assert.equal(info.data.availableBalance, 300);
+  await assert.rejects(() => createWithdrawalRequest(v._id, 'vendor', 500), /Insufficient/);
+  await createWithdrawalRequest(v._id, 'vendor', 300);
+  const v2 = await Vendor.findById(v._id);
+  assert.equal(v2.wallet.earnings, 700);
+  assert.equal(v2.wallet.reservedWithdrawal, 300);
+});
