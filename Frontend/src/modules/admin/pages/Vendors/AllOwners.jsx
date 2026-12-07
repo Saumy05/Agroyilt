@@ -14,6 +14,7 @@ import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '..
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
 import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
 import { useSocket } from '../../../../context/SocketContext';
+import { compressImage } from '../../../../utils/imageCompression';
 
 const isVendorOnline = (vendor) => {
   if (vendor?.isOnline === true) return true;
@@ -425,6 +426,13 @@ const AllOwners = () => {
     const loadingToast = toastManager.info("Processing file...");
 
     try {
+      // Phone camera photos are several MB; shrink images so the request is not rejected as too large
+      let toRead = file;
+      if (file.type.startsWith('image/') && file.type !== 'image/gif') {
+        try {
+          toRead = await compressImage(file, { maxWidth: 1600, maxHeight: 1600, quality: 0.7, outputType: 'image/jpeg' });
+        } catch (_) { toRead = file; }
+      }
       const reader = new FileReader();
       reader.onloadend = () => {
         const previewUrl = reader.result;
@@ -446,7 +454,7 @@ const AllOwners = () => {
         setUploadingDocs(prev => ({ ...prev, [type]: false }));
       };
 
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(toRead);
     } catch (error) {
       toastManager.dismiss(loadingToast);
       toastManager.error("Failed to process file");

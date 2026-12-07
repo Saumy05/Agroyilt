@@ -37,13 +37,13 @@ const Roles = () => {
   };
   useEffect(() => { load(); }, []);
 
-  const openNew = () => setEditing({ name: '', description: '', permissions: buildDefaultPermissions(), members: [], memberCount: 0 });
+  const openNew = () => setEditing({ name: '', description: '', requiresArea: false, permissions: buildDefaultPermissions(), members: [], memberCount: 0 });
 
   const openEdit = async (role) => {
     try {
       const res = await getRole(role._id);
       const r = res.data;
-      setEditing({ id: r._id, name: r.name, description: r.description || '', permissions: keysToMap(r.permissionKeys), members: r.members || [], memberCount: (r.members || []).length });
+      setEditing({ id: r._id, name: r.name, description: r.description || '', requiresArea: r.requiresArea === true, permissions: keysToMap(r.permissionKeys), members: r.members || [], memberCount: (r.members || []).length });
     } catch (e) {
       toastManager.error('Failed to open role');
     }
@@ -51,7 +51,7 @@ const Roles = () => {
 
   const save = async (applyToMembers = false) => {
     if (!editing.name.trim()) return toastManager.error('Give the role a name');
-    const body = { name: editing.name.trim(), description: editing.description, permissionKeys: mapToKeys(editing.permissions) };
+    const body = { name: editing.name.trim(), description: editing.description, requiresArea: editing.requiresArea === true, permissionKeys: mapToKeys(editing.permissions) };
     try {
       setSaving(true);
       if (editing.id) {
@@ -162,6 +162,14 @@ const Roles = () => {
                   className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
               </div>
             </div>
+
+            <label className="flex items-start gap-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+              <input type="checkbox" checked={editing.requiresArea === true} onChange={(e) => setEditing({ ...editing, requiresArea: e.target.checked })} className="mt-0.5 w-4 h-4" />
+              <span className="text-sm text-gray-700">
+                <b>Must be limited to an area</b>
+                <span className="block text-xs text-gray-500">Anyone given this role has to be assigned a State, District or Sub-district. They can never be set to all of India. Use this for field staff like Site Manager.</span>
+              </span>
+            </label>
 
             {risky.length > 0 && (
               <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">

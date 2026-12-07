@@ -337,6 +337,8 @@ const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = '
     getRoles().then((res) => setSavedRoles(res?.data || [])).catch(() => {});
   }, []);
 
+  const roleNeedsArea = savedRoles.some((r) => r._id === form.roleId && r.requiresArea);
+
   // One dropdown: Super Admin, a saved role, or custom. A saved role fills the permission ticks (still editable per person).
   const handleRoleSelect = (value) => {
     if (value === 'super_admin') {
@@ -348,6 +350,8 @@ const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = '
       ...p,
       role: 'admin',
       roleId: picked ? picked._id : '',
+      // A role that needs an area can't stay on "all of India": start at District
+      scopeType: picked?.requiresArea && !['STATE', 'DISTRICT', 'SUB_DISTRICT'].includes(p.scopeType) ? 'DISTRICT' : p.scopeType,
       permissions: picked
         ? picked.permissionKeys.reduce((acc, k) => ({ ...acc, [k]: true }), buildDefaultPermissions())
         : p.permissions
@@ -671,12 +675,18 @@ const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = '
                       <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Scope Type</label>
                       <select name="scopeType" value={form.scopeType} onChange={handleChange}
                         className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white">
-                        <option value="GLOBAL_INDIA">Global India (Entire India)</option>
+                        {!roleNeedsArea && <option value="GLOBAL_INDIA">Global India (Entire India)</option>}
                         <option value="STATE">State</option>
                         <option value="DISTRICT">District</option>
                         <option value="SUB_DISTRICT">Sub-District</option>
                       </select>
                     </div>
+
+                    {roleNeedsArea && (
+                      <p className="text-[11px] text-amber-700 flex items-center gap-1">
+                        <FiAlertCircle className="w-3 h-3" /> This role must be limited to an area. Pick a State, District or Sub-District.
+                      </p>
+                    )}
 
                     {/* State Selector (for all non-global scopes) */}
                     {form.scopeType !== 'GLOBAL_INDIA' && (

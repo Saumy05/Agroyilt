@@ -93,6 +93,7 @@ const AdminHeader = ({ onMenuClick }) => {
       { path: '/admin/agreements', title: 'Lease Agreements', description: 'Track signing status, audit trails and disputes, and manage the agreement wording' },
       { path: '/admin/soil-tests', title: 'Soil Testing', description: 'Manage and monitor soil testing requests' },
       { path: '/admin/roles', title: 'Roles', description: 'Save sets of permissions (Support Agent, Site Manager…) and reuse them when creating admins' },
+      { path: '/admin/field-collections', title: 'Field Collections', description: 'Registration fees collected by Site Managers, and the cash they still hold' },
       { path: '/admin/admin-management', title: 'Admin Management', description: 'Configure admins, track lead attribution & record monthly salary' },
       { path: '/admin/equipment-approvals', title: 'Machinery Approvals', description: 'Review and approve machinery listings submitted by vendors' },
       { path: '/admin/vendor-offers', title: 'Vendor Offers', description: 'Approve, reject or stop the discounts vendors run on their own machines' },

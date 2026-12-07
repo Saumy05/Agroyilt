@@ -9,7 +9,7 @@ const VendorBill = require('../../models/VendorBill');
 const { validationResult } = require('express-validator');
 const { VENDOR_STATUS, BOOKING_STATUS, PAYMENT_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
-const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields } = require('../../utils/adminScopeHelper');
+const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields, addressScopeProblem } = require('../../utils/adminScopeHelper');
 
 /**
  * Get all vendors with filters and pagination
@@ -951,6 +951,10 @@ module.exports = {
       }
       const resolvedServices = await resolveVendorServices({ ids: req.body.serviceCategoryIds, titles: serviceArray });
 
+      // A scoped admin can only add people who live inside their assigned area
+      const outOfArea = addressScopeProblem(req.user, { state: req.body.state, district: req.body.district, subDistrict: req.body.subDistrict });
+      if (outOfArea) return res.status(403).json({ success: false, message: outOfArea });
+
       // Auto-assign admin's scope fields (Phase 4: scope enforcement on create)
       const scopeFields = extractAdminScopeFields(req.user);
 
@@ -996,7 +1000,7 @@ module.exports = {
           subDistrict: scopeFields.subDistrictName || req.body.subDistrict || req.user?.subDistrictName || '',
           districtId: scopeFields.districtId || null,
           subDistrictId: scopeFields.subDistrictId || null,
-          state: req.body.state || 'Maharashtra',
+          state: req.body.state || req.user?.stateName || 'Maharashtra',
           pincode: req.body.pincode || '',
           cityId: req.user?.cityId || null
         },

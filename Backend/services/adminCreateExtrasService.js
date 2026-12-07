@@ -51,7 +51,8 @@ const recordAdminCollectedFee = async ({ account, role, method, adminId }) => {
     feeVersion: cfg.version,
     paidAt: new Date(),
     paymentMethod: method === 'online' ? 'admin_online' : 'admin_cash',
-    collectedByAdmin: adminId || null
+    collectedByAdmin: adminId || null,
+    depositStatus: method === 'online' ? null : 'HELD'
   });
 
   account.registrationFeeStatus = 'PAID';

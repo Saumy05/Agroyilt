@@ -51,6 +51,7 @@ const KisanSuvidha = lazy(() => import('../pages/KisanSuvidha'));
 
 const AdminManagement = lazy(() => import('../pages/AdminManagement'));
 const Roles = lazy(() => import('../pages/Roles'));
+const FieldCollections = lazy(() => import('../pages/FieldCollections'));
 const MySalary = lazy(() => import('../pages/MySalary'));
 const GeographicManagement = lazy(() => import('../pages/Geographic'));
 
@@ -121,6 +122,7 @@ const AdminRoutes = () => {
             <Route path="settings/*" element={<Settings />} />
             <Route path="admin-management" element={<AdminManagement />} />
             <Route path="roles" element={<Roles />} />
+            <Route path="field-collections" element={<FieldCollections />} />
             <Route path="admin-salaries" element={<Navigate to="/admin/admin-management" replace />} />
             <Route path="admin-payroll" element={<Navigate to="/admin/admin-management" replace />} />
             <Route path="my-salary" element={<MySalary />} />

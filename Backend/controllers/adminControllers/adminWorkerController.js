@@ -11,7 +11,7 @@ const WorkerBookingRequest = require('../../models/WorkerBookingRequest');
 const { validationResult } = require('express-validator');
 const { WORKER_STATUS, BOOKING_STATUS, VENDOR_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
-const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields } = require('../../utils/adminScopeHelper');
+const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields, addressScopeProblem } = require('../../utils/adminScopeHelper');
 const { validateDob } = require('../../utils/age');
 
 // Farmer worker requests that haven't turned into a paid booking yet
@@ -1380,6 +1380,10 @@ const addWorker = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Worker with this phone already exists' });
     }
 
+    // A scoped admin can only add people who live inside their assigned area
+    const outOfArea = addressScopeProblem(req.user, { state, district, subDistrict });
+    if (outOfArea) return res.status(403).json({ success: false, message: outOfArea });
+
     // Auto-assign admin's scope fields (Phase 4: scope enforcement on create)
     const scopeFields = extractAdminScopeFields(req.user);
 
@@ -1447,7 +1451,7 @@ const addWorker = async (req, res) => {
         subDistrict: scopeFields.subDistrictName || subDistrict || req.user?.subDistrictName || '',
         districtId: scopeFields.districtId || null,
         subDistrictId: scopeFields.subDistrictId || null,
-        state: state || 'Maharashtra',
+        state: state || req.user?.stateName || 'Maharashtra',
         pincode: pincode || ''
       }
     });

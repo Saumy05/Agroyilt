@@ -20,6 +20,12 @@ const resolveRoleInput = async (roleId) => {
   const role = await AdminRole.findById(roleId).lean();
   return role ? { role } : { error: 'Role not found' };
 };
+/** A role that requires an area cannot be given to an admin whose scope is the whole country. Returns an error text or ''. */
+const areaProblem = (role, scopeType) => {
+  if (!role?.requiresArea) return '';
+  if (['STATE', 'DISTRICT', 'SUB_DISTRICT'].includes(scopeType)) return '';
+  return `The "${role.name}" role must be limited to an area. Choose a State, District or Sub-district.`;
+};
 const { calculateAdminCombinedIncentives } = require('../../utils/adminIncentiveHelper');
 
 /**
@@ -169,6 +175,10 @@ const createAdmin = async (req, res) => {
 
     const roleInput = await resolveRoleInput(req.body.roleId);
     if (roleInput.error) return res.status(400).json({ success: false, message: roleInput.error });
+    if (role !== 'super_admin') {
+      const problem = areaProblem(roleInput.role, scopeType || 'GLOBAL_INDIA');
+      if (problem) return res.status(400).json({ success: false, message: problem });
+    }
 
     // Build permissions object (only relevant for non-super_admin)
     let resolvedPermissions = Admin.defaultPermissions();
@@ -351,6 +361,11 @@ const updateAdmin = async (req, res) => {
 
     const roleInput = await resolveRoleInput(req.body.roleId);
     if (roleInput.error) return res.status(400).json({ success: false, message: roleInput.error });
+    if (admin.role !== 'super_admin') {
+      const effectiveRole = roleInput.skip && admin.roleId ? await AdminRole.findById(admin.roleId).lean() : roleInput.role;
+      const problem = areaProblem(effectiveRole, admin.scopeType);
+      if (problem) return res.status(400).json({ success: false, message: problem });
+    }
     if (!roleInput.skip) admin.roleId = admin.role === 'super_admin' ? null : (roleInput.role?._id || null);
 
     // Permissions (only for non-super_admin)

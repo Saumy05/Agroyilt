@@ -19,6 +19,7 @@
 const mongoose     = require('mongoose');
 const Dispute      = require('../../models/Dispute');
 const Booking      = require('../../models/Booking');
+const { disputeScopeFilter } = require('../../utils/disputeScope');
 const WorkerBookingRequest = require('../../models/WorkerBookingRequest');
 const IndWorkerAssignment  = require('../../models/IndWorkerAssignment');
 const AdminAuditLog        = require('../../models/AdminAuditLog');
@@ -321,6 +322,10 @@ const getAdminDisputes = async (req, res) => {
     if (bookingDomain)  filter.bookingDomain   = bookingDomain;
     if (priority)       filter.priority        = priority;
     if (resolutionType) filter.resolutionType  = resolutionType;
+
+    // scoped admins only see disputes from their own area
+    const scope = await disputeScopeFilter(req.user);
+    if (Object.keys(scope).length) filter.$and = [scope];
 
     const [disputes, total] = await Promise.all([
       Dispute.find(filter)
@@ -855,11 +860,12 @@ const escalateDispute = async (req, res) => {
  */
 const getDisputeStats = async (req, res) => {
   try {
+    const scope = await disputeScopeFilter(req.user);
     const [byStatus, byDomain, byPriority, total] = await Promise.all([
-      Dispute.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-      Dispute.aggregate([{ $group: { _id: '$bookingDomain', count: { $sum: 1 } } }]),
-      Dispute.aggregate([{ $group: { _id: '$priority', count: { $sum: 1 } } }]),
-      Dispute.countDocuments()
+      Dispute.aggregate([{ $match: scope }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+      Dispute.aggregate([{ $match: scope }, { $group: { _id: '$bookingDomain', count: { $sum: 1 } } }]),
+      Dispute.aggregate([{ $match: scope }, { $group: { _id: '$priority', count: { $sum: 1 } } }]),
+      Dispute.countDocuments(scope)
     ]);
 
     return res.status(200).json({

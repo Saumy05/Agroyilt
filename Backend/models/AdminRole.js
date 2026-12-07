@@ -19,6 +19,8 @@ const adminRoleSchema = new mongoose.Schema({
       message: 'Unknown permission key'
     }
   },
+  // Admins given this role must be limited to a State, District or Sub-district (never the whole country)
+  requiresArea: { type: Boolean, default: false },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null },
   updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null }
 }, { timestamps: true });

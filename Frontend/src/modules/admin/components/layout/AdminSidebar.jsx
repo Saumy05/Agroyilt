@@ -70,6 +70,7 @@ const iconMap = {
   Referrals: FiGift,
   "Admin Management": FiShield,
   Roles: FiKey,
+  "Field Collections": FiDollarSign,
   "Geographic Management": FiMapPin,
   "My Salary": FiCreditCard,
   "Help & Support": FiAlertTriangle,

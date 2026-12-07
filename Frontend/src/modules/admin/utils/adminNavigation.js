@@ -109,6 +109,7 @@ export const MENU_PERMISSION_MAP = {
   'Referrals': 'referrals.view',
   'Admin Management': null, // strictly super_admin only
   'Roles': null, // strictly super_admin only
+  'Field Collections': 'users.create', // super admin sees all; an admin who can add people sees their own fees
   'Geographic Management': null, // strictly super_admin only
   'Settings': 'settings.view'
 };

@@ -80,8 +80,21 @@ const registrationFeePaymentSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Admin',
     default: null
+  },
+  // Cash an admin collected must be handed to the company. HELD until the super admin confirms receipt.
+  // (Older admin_cash rows have no value here and count as HELD.)
+  depositStatus: {
+    type: String,
+    enum: ['HELD', 'DEPOSITED', null],
+    default: null
+  },
+  cashDepositId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'AdminCashDeposit',
+    default: null
   }
 }, { timestamps: true });
+registrationFeePaymentSchema.index({ collectedByAdmin: 1, paymentMethod: 1, depositStatus: 1 }, { sparse: true });
 
 // Prevent duplicate successful payments for the exact same account
 // A unique index on accountId and status="PAID" is tricky because status is a string,

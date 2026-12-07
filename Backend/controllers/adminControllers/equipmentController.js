@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const VendorEquipment = require('../../models/VendorEquipment');
 const Category = require('../../models/Category');
+const Vendor = require('../../models/Vendor');
+const { buildAdminScopeFilter } = require('../../utils/adminScopeHelper');
 const { validationResult } = require('express-validator');
 const { sanitizeSlug } = require('../../utils/requestedImplements');
 
@@ -40,6 +42,38 @@ const linkParentCategory = async (category, parentCategoryId) => {
 };
 
 /**
+ * Equipment a scoped admin (e.g. Site Manager) may see: listings placed in their area, or owned by a vendor in their area.
+ * Returns {} for super admin / all-India admins.
+ */
+const equipmentScopeFilter = async (admin) => {
+  const vendorScope = buildAdminScopeFilter(admin, 'vendor');
+  if (!Object.keys(vendorScope).length) return {};
+  const vendorIds = await Vendor.find(vendorScope).distinct('_id');
+  const own = [];
+  if (admin.scopeType === 'STATE' && admin.stateId) own.push({ stateId: admin.stateId });
+  if (admin.scopeType === 'DISTRICT' && admin.districtId) own.push({ districtId: admin.districtId });
+  if (admin.scopeType === 'SUB_DISTRICT' && admin.subDistrictId) own.push({ subDistrictId: admin.subDistrictId });
+  return { $or: [...own, { vendorId: { $in: vendorIds } }] };
+};
+
+/** Route guard for /:id routes: a scoped admin cannot touch equipment outside their area. */
+exports.equipmentScopeGuard = async (req, res, next) => {
+  try {
+    const scope = await equipmentScopeFilter(req.user);
+    if (!Object.keys(scope).length) return next();
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return next();
+    const allowed = await VendorEquipment.exists({ $and: [{ _id: req.params.id }, scope] });
+    if (!allowed) {
+      return res.status(403).json({ success: false, message: 'Access denied. This machinery is outside your assigned area.' });
+    }
+    return next();
+  } catch (error) {
+    console.error('equipmentScopeGuard error:', error);
+    return res.status(500).json({ success: false, message: 'Could not check machinery area' });
+  }
+};
+
+/**
  * Get all equipment for management
  * GET /api/admin/equipment
  */
@@ -62,7 +96,9 @@ exports.getAllEquipment = async (req, res) => {
     if (districtId) query.districtId = districtId;
     if (subDistrictId) query.subDistrictId = subDistrictId;
 
-    const equipment = await populateEquipmentQuery(VendorEquipment.find(query)).sort({ createdAt: -1 });
+    const scope = await equipmentScopeFilter(req.user);
+    const finalQuery = Object.keys(scope).length ? { $and: [query, scope] } : query;
+    const equipment = await populateEquipmentQuery(VendorEquipment.find(finalQuery)).sort({ createdAt: -1 });
 
     res.status(200).json({
       success: true,

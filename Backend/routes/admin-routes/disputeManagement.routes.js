@@ -12,6 +12,7 @@ const {
   getDisputeStats,
   markMemberPayoutPaid
 } = require('../../controllers/commonControllers/disputeController');
+const { disputeScopeGuard } = require('../../utils/disputeScope');
 const { adminMarkDuesPaid } = require('../../controllers/bookingControllers/paymentDefaultController');
 
 /**
@@ -22,18 +23,18 @@ const { adminMarkDuesPaid } = require('../../controllers/bookingControllers/paym
 // Stats & Read operations: accessible by Support Agents & Supervisors (disputes.view)
 router.get('/stats',         authenticate, isAdmin, requirePermission('disputes.view'), getDisputeStats);
 router.get('/',              authenticate, isAdmin, requirePermission('disputes.view'), getAdminDisputes);
-router.get('/:id',           authenticate, isAdmin, requirePermission('disputes.view'), getAdminDisputeById);
+router.get('/:id',           authenticate, isAdmin, requirePermission('disputes.view'), disputeScopeGuard, getAdminDisputeById);
 
 // Investigation workflow transitions (review & escalate)
-router.patch('/:id/review',   authenticate, isAdmin, requirePermission('disputes.view'), startReview);
-router.patch('/:id/escalate', authenticate, isAdmin, requirePermission('disputes.view'), escalateDispute);
+router.patch('/:id/review',   authenticate, isAdmin, requirePermission('disputes.view'), disputeScopeGuard, startReview);
+router.patch('/:id/escalate', authenticate, isAdmin, requirePermission('disputes.view'), disputeScopeGuard, escalateDispute);
 
 // Financial resolutions & dismissal: RESTRICTED to Support Supervisors (disputes.manage)
-router.patch('/:id/resolve',  authenticate, isAdmin, requirePermission('disputes.manage'), resolveDispute);
-router.patch('/:id/dismiss',  authenticate, isAdmin, requirePermission('disputes.manage'), dismissDispute);
-router.patch('/:id/mark-dues-paid', authenticate, isAdmin, requirePermission('disputes.manage'), adminMarkDuesPaid);
+router.patch('/:id/resolve',  authenticate, isAdmin, requirePermission('disputes.manage'), disputeScopeGuard, resolveDispute);
+router.patch('/:id/dismiss',  authenticate, isAdmin, requirePermission('disputes.manage'), disputeScopeGuard, dismissDispute);
+router.patch('/:id/mark-dues-paid', authenticate, isAdmin, requirePermission('disputes.manage'), disputeScopeGuard, adminMarkDuesPaid);
 // team THEKA: support confirmed by phone that the Team Leader paid the member (closes the payment without the code)
-router.patch('/:id/member-payout-paid', authenticate, isAdmin, requirePermission('disputes.manage'), markMemberPayoutPaid);
+router.patch('/:id/member-payout-paid', authenticate, isAdmin, requirePermission('disputes.manage'), disputeScopeGuard, markMemberPayoutPaid);
 
 module.exports = router;
 

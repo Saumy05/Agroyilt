@@ -272,6 +272,26 @@ function extractAdminScopeFields(admin) {
   };
 }
 
+/**
+ * addressScopeProblem
+ * ───────────────────
+ * For a scoped admin adding a farmer / worker / vendor: checks the typed state, district and sub-district
+ * against the admin's assigned area. Returns an error message, or '' when the address is fine.
+ * Blank fields are fine here (the create code fills them from the admin's own area).
+ */
+function addressScopeProblem(admin, { state, district, subDistrict } = {}) {
+  if (!admin || admin.role === 'super_admin' || admin.scopeType === 'GLOBAL' || admin.scopeType === 'GLOBAL_INDIA') return '';
+  const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const scope = admin.scopeType;
+  const areaName = admin.subDistrictName || admin.districtName || admin.stateName || 'your area';
+  const problem = `This address is outside your assigned area (${areaName}). You can only add people who live in your area.`;
+
+  if (['STATE', 'DISTRICT', 'SUB_DISTRICT'].includes(scope) && state && admin.stateName && !same(state, admin.stateName)) return problem;
+  if (['DISTRICT', 'SUB_DISTRICT'].includes(scope) && district && admin.districtName && !same(district, admin.districtName)) return problem;
+  if (scope === 'SUB_DISTRICT' && subDistrict && admin.subDistrictName && !same(subDistrict, admin.subDistrictName)) return problem;
+  return '';
+}
+
 function escapeRegex(text) {
   return String(text).replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
 }
@@ -308,5 +328,6 @@ module.exports = {
   buildAdminScopeFilter,
   verifyResourceScope,
   extractAdminScopeFields,
+  addressScopeProblem,
   auditAdminAction
 };

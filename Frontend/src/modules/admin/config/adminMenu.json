@@ -332,6 +332,16 @@
   },
   {
     "category": "ADMINISTRATION",
+    "title": "Field Collections",
+    "route": "/admin/field-collections",
+    "allowedRoles": [
+      "super_admin",
+      "admin"
+    ],
+    "children": []
+  },
+  {
+    "category": "ADMINISTRATION",
     "title": "Geographic Management",
     "route": "/admin/geographic-management",
     "allowedRoles": [

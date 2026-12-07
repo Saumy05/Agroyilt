@@ -23,6 +23,7 @@ const STARTER_ROLES = [
   {
     name: 'Site Manager',
     description: 'Onboards and approves vendors, workers and machinery in their area.',
+    requiresArea: true,
     permissionKeys: ['dashboard.view', 'users.view', 'users.create', 'users.edit', 'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.approve', 'workers.view', 'workers.create', 'workers.edit', 'workers.approve', 'bookings.view', 'machinery.approvals.view', 'machinery.approvals.manage', 'machinery.view', 'disputes.view']
   },
   {
@@ -114,6 +115,7 @@ const createRole = async (req, res) => {
     if (!name) return res.status(400).json({ success: false, message: 'Role name is required' });
     const role = await AdminRole.create({
       name, description: req.body.description, permissionKeys: cleanKeys(req.body.permissionKeys),
+      requiresArea: req.body.requiresArea === true,
       createdBy: req.user._id, updatedBy: req.user._id
     });
     await audit(req, 'CREATE_ROLE', role, `Created role "${role.name}" with ${role.permissionKeys.length} permissions`, { permissionKeys: role.permissionKeys });
@@ -136,6 +138,7 @@ const updateRole = async (req, res) => {
     }
     if (req.body.description !== undefined) role.description = req.body.description;
     if (req.body.permissionKeys !== undefined) role.permissionKeys = cleanKeys(req.body.permissionKeys);
+    if (req.body.requiresArea !== undefined) role.requiresArea = req.body.requiresArea === true;
     role.updatedBy = req.user._id;
     await role.save();
 
@@ -172,8 +175,12 @@ const seedStarterRoles = async (req, res) => {
   try {
     const created = [];
     for (const r of STARTER_ROLES) {
-      const exists = await AdminRole.findOne({ name: r.name }).collation({ locale: 'en', strength: 2 });
-      if (exists) continue;
+      const exists = await AdminRole.findOne({ name: r.name }).collation({ locale: 'en', strength: 2 }).lean();
+      if (exists) {
+        // Roles saved before "requires an area" existed: switch it on once for the starter that needs it
+        if (r.requiresArea && exists.requiresArea === undefined) await AdminRole.updateOne({ _id: exists._id }, { $set: { requiresArea: true } });
+        continue;
+      }
       created.push(await AdminRole.create({ ...r, createdBy: req.user._id, updatedBy: req.user._id }));
     }
     if (created.length) await audit(req, 'CREATE_ROLE', created[0], `Created starter roles: ${created.map((c) => c.name).join(', ')}`);
