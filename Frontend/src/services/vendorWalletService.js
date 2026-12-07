@@ -53,13 +53,6 @@ const vendorWalletService = {
   },
 
   /**
-   * Record cash collection (Legacy - redirects to confirm)
-   */
-  recordCashCollection: async (bookingId, amount, notes = '') => {
-    return vendorWalletService.confirmCashCollection(bookingId, amount);
-  },
-
-  /**
    * Request settlement (vendor pays admin)
    */
   requestSettlement: async (data) => {

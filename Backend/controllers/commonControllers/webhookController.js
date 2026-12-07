@@ -1,7 +1,5 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
-const Wallet = require('../../models/Wallet');
-const WalletTransaction = require('../../models/WalletTransaction');
 const PaymentWebhookLog = require('../../models/PaymentWebhookLog');
 const Booking = require('../../models/Booking');
 
@@ -160,8 +158,9 @@ exports.razorpayWebhook = async (req, res) => {
 
     // ── Mark the booking paid through the SAME idempotent path as POST /payments/verify ──
     // (covers the app crashing after paying; whichever of verify/webhook arrives first wins)
+    let bookingApplied = false;
     try {
-      const { applyOnlinePayment } = require('../../services/bookingSettlementService');
+      const { applyClaimedPayment } = require('../../services/bookingSettlementService');
       const Transaction = require('../../models/Transaction');
       if (mongoose.Types.ObjectId.isValid(bookingId)) {
         const claimed = await Booking.findOneAndUpdate(
@@ -170,8 +169,9 @@ exports.razorpayWebhook = async (req, res) => {
           { new: true }
         );
         if (claimed) {
+          bookingApplied = true;
           const amountRupees = Math.round(Number(paymentEntity.amount) || 0) / 100;
-          const { booking: paidBooking } = await applyOnlinePayment(claimed._id, {
+          const { booking: paidBooking } = await applyClaimedPayment(claimed._id, gatewayTransactionId, {
             amount: amountRupees, method: 'razorpay', paymentRef: gatewayTransactionId, io: req.app.get('io')
           });
           await Transaction.create({
@@ -190,85 +190,13 @@ exports.razorpayWebhook = async (req, res) => {
       return res.status(500).send('Internal Server Error'); // let Razorpay retry
     }
 
-    const idempotencyKey = `razorpay_${event}_${gatewayTransactionId}`;
-
-    const existingTx = await WalletTransaction.findOne({ idempotencyKey: idempotencyKey + '_vendor' });
-    if (existingTx) {
-      logEntry.processedStatus = 'ignored_duplicate';
-      await logEntry.save();
-      return res.status(200).send('OK');
-    }
-
-    // 4. Atomic Wallet Updates
-    const session = await mongoose.startSession();
-    session.startTransaction();
-    try {
-      const booking = await Booking.findById(bookingId).session(session);
-      if (!booking || !booking.vendorId) {
-        // Nothing to credit on the vendor ledger (unknown booking / independent-worker job).
-        // The booking payment itself was already applied above, so acknowledge to stop retries.
-        await session.abortTransaction();
-        session.endSession();
-        logEntry.processedStatus = booking ? 'processed' : 'failed';
-        logEntry.errorDetails = booking ? 'No vendor on booking: vendor ledger not credited' : 'Booking not found';
-        await logEntry.save();
-        return res.status(200).send('OK');
-      }
-
-      // Amounts in paise
-      const totalAmountPaise = paymentEntity.amount; 
-      const commissionPercent = parseInt(process.env.PLATFORM_COMMISSION_PERCENT || '10', 10);
-      const commissionAmount = Math.floor((totalAmountPaise * commissionPercent) / 100);
-      const vendorShare = totalAmountPaise - commissionAmount;
-
-      let vendorWallet = await Wallet.findOne({ userId: booking.vendorId, userModel: 'Vendor' }).session(session);
-      if (!vendorWallet) {
-        vendorWallet = new Wallet({ userId: booking.vendorId, userModel: 'Vendor', balance: 0 });
-      }
-
-      const vendorTx = new WalletTransaction({
-        walletId: vendorWallet._id,
-        type: 'credit',
-        amount: vendorShare,
-        reason: 'booking_payment',
-        referenceId: bookingId,
-        gatewayTransactionId,
-        idempotencyKey: idempotencyKey + '_vendor',
-        status: 'completed'
-      });
-      await vendorTx.save({ session });
-      
-      vendorWallet.balance += vendorShare;
-      await vendorWallet.save({ session });
-
-      await session.commitTransaction();
-      session.endSession();
-
-      logEntry.processedStatus = 'processed';
-      await logEntry.save();
-
-      return res.status(200).send('OK');
-
-    } catch (err) {
-      await session.abortTransaction();
-      session.endSession();
-      // A concurrent duplicate delivery of the same event can collide on the ledger write.
-      // If the other delivery already recorded it, this one is a harmless duplicate.
-      const isConflict = err.code === 112 || /write conflict|unable to acquire/i.test(err.message || '');
-      if (isConflict) {
-        // The winning delivery commits within a few ms; poll briefly for its ledger entry.
-        for (let attempt = 0; attempt < 10; attempt++) {
-          await new Promise(r => setTimeout(r, 150));
-          const done = await WalletTransaction.findOne({ idempotencyKey: idempotencyKey + '_vendor' });
-          if (done) {
-            logEntry.processedStatus = 'ignored_duplicate';
-            await logEntry.save();
-            return res.status(200).send('OK');
-          }
-        }
-      }
-      throw err;
-    }
+    // The booking payment (and the vendor's earning, through the bill) is settled by applyClaimedPayment above.
+    // Nothing else is credited here: the vendor's money lives in vendor.wallet and is only ever moved by the booking settlement.
+    const exists = await Booking.exists({ _id: bookingId });
+    logEntry.processedStatus = exists ? (bookingApplied ? 'processed' : 'ignored_duplicate') : 'failed';
+    if (!exists) logEntry.errorDetails = 'Booking not found';
+    await logEntry.save();
+    return res.status(200).send('OK');
   } catch (error) {
     console.error('Webhook error:', error);
     logEntry.processedStatus = 'failed';

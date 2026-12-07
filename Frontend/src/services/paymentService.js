@@ -24,12 +24,6 @@ export const paymentService = {
     return response.data;
   },
 
-  // Process refund
-  processRefund: async (bookingId, amount = null) => {
-    const response = await api.post('/payments/refund', { bookingId, amount });
-    return response.data;
-  },
-
   // Get payment history
   getPaymentHistory: async (params = {}) => {
     const queryParams = new URLSearchParams();

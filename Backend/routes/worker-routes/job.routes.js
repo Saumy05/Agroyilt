@@ -13,11 +13,12 @@ const {
   addWorkerNotes,
   verifyVisit,
   workerReachedLocation,
-  collectCash,
   respondToJob,
   startMachineryWork,
   completeMachineryWork
 } = require('../../controllers/bookingControllers/workerBookingController');
+// Cash collection has one implementation (atomic claim, advance-aware, idempotent): the shared booking cash flow
+const { confirmCashCollection } = require('../../controllers/bookingControllers/cashCollectionController');
 const tc = require('../../controllers/bookingControllers/trackingController');
 
 // Validation rules
@@ -48,7 +49,7 @@ router.post('/jobs/:id/visit/verify', authenticate, isWorker, tc.workerVerifyVis
 router.post('/jobs/:id/complete', authenticate, isWorker, tc.workerCompleteJob);
 router.post('/jobs/:id/machinery/start', authenticate, isWorker, startMachineryWork);
 router.post('/jobs/:id/machinery/complete', authenticate, isWorker, completeMachineryWork);
-router.post('/jobs/:id/payment/collect', authenticate, isWorker, collectCash);
+router.post('/jobs/:id/payment/collect', authenticate, isWorker, confirmCashCollection);
 router.post('/jobs/:id/notes', authenticate, isWorker, addNotesValidation, addWorkerNotes);
 
 module.exports = router;

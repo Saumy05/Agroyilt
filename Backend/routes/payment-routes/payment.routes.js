@@ -7,7 +7,6 @@ const {
   createPaymentOrder,
   verifyPaymentWebhook,
   processWalletPayment,
-  processRefund,
   getPaymentHistory,
   confirmPayAtHome,
   createPlanOrder,
@@ -30,16 +29,10 @@ const walletPaymentValidation = [
   body('bookingId').isMongoId().withMessage('Valid booking ID is required')
 ];
 
-const refundValidation = [
-  body('bookingId').isMongoId().withMessage('Valid booking ID is required'),
-  body('amount').optional().isFloat({ min: 0 }).withMessage('Amount must be a positive number')
-];
-
 // Routes
 router.post('/create-order', authenticate, isUser, createOrderValidation, createPaymentOrder);
 router.post('/verify', authenticate, isUser, verifyPaymentValidation, verifyPaymentWebhook);
 router.post('/wallet', authenticate, isUser, walletPaymentValidation, processWalletPayment);
-router.post('/refund', authenticate, isUser, refundValidation, processRefund);
 router.post('/pay-at-home', authenticate, isUser, walletPaymentValidation, confirmPayAtHome);
 router.get('/history', authenticate, isUser, getPaymentHistory);
 router.post('/plan/create-order', authenticate, isUser, createPlanOrder);

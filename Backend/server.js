@@ -233,7 +233,6 @@ app.use('/api/vendors', require('./routes/vendor-routes/profile.routes'));
 app.use('/api/vendors', require('./routes/vendor-routes/settings.routes'));
 app.use('/api/vendors', require('./routes/vendor-routes/wallet.routes'));
 app.use('/api/vendors', require('./routes/vendor-routes/dashboard.routes'));
-app.use('/api/vendors/ledger', require('./routes/vendor-routes/vendorLedger.routes'));
 app.use('/api/vendors', require('./routes/vendor-routes/service.routes'));
 app.use('/api/vendors/bookings', require('./routes/vendor-routes/booking.routes'));
 app.use('/api/vendors/farmer-reviews', require('./routes/vendor-routes/farmerReview.routes'));
@@ -305,7 +304,6 @@ app.use('/api/admin', require('./routes/admin-routes/languageManagement.routes')
 app.use('/api/admin/coupons', require('./routes/admin-routes/couponManagement.routes'));
 app.use('/api/admin/vendor-offers', require('./routes/admin-routes/vendorOfferManagement.routes'));
 app.use('/api/admin/kisan-suvidha', require('./routes/admin-routes/kisanSuvidhaManagement.routes'));
-app.use('/api/admin', require('./routes/admin-routes/adminPayout.routes'));
 app.use('/api/admin/admins', require('./routes/admin-routes/adminManagement.routes'));
 app.use('/api/admin/roles', require('./routes/admin-routes/adminRole.routes'));
 app.use('/api/admin/payroll', require('./routes/admin-routes/adminPayroll.routes'));

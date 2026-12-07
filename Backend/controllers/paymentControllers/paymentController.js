@@ -4,7 +4,7 @@ const Settings = require('../../models/Settings');
 const Plan = require('../../models/Plan');
 const { validationResult } = require('express-validator');
 const { PAYMENT_STATUS, BOOKING_STATUS } = require('../../utils/constants');
-const { createOrder, verifyPayment, refundPayment } = require('../../services/razorpayService');
+const { createOrder, verifyPayment } = require('../../services/razorpayService');
 const { createNotification } = require('../notificationControllers/notificationController');
 const { recordBookingEarning } = require('../../services/earningTrackerService');
 const { getPlatformEarning, getVendorEarning } = require('../../utils/vendorPayout');
@@ -31,6 +31,7 @@ const recordCompletedBookingEarning = async (booking) => {
 };
 const {
   applyOnlinePayment,
+  applyClaimedPayment,
   getAdvancePaid
 } = require('../../services/bookingSettlementService');
 
@@ -150,7 +151,7 @@ const verifyPaymentWebhook = async (req, res) => {
     }
 
     const paidAmount = Number(claimed.razorpayOrderAmounts?.[razorpay_order_id]) || amountDue(claimed);
-    const { booking, refunded, completed, lateRefund } = await applyOnlinePayment(claimed._id, {
+    const { booking, refunded, completed, lateRefund } = await applyClaimedPayment(claimed._id, razorpay_payment_id, {
       amount: paidAmount, method: 'razorpay', paymentRef: razorpay_payment_id, io: req.app.get('io')
     });
 
@@ -262,16 +263,16 @@ const processWalletPayment = async (req, res) => {
     );
     if (!claim) return res.status(409).json({ success: false, message: 'Payment already in progress or completed' });
 
-    // 2. Atomic debit — fails cleanly when the balance is too low, even under concurrency
-    const user = await User.findOneAndUpdate(
-      { _id: userId, 'wallet.balance': { $gte: due } },
-      { $inc: { 'wallet.balance': -due } },
-      { new: true }
-    );
-    if (!user) {
+    // 2. Debit through the wallet ledger (the Wallet collection is the source of truth; it also keeps User.wallet.balance
+    //    in step). Atomic and refuses when the balance is too low, even under concurrency.
+    const ledger = require('../../services/ledgerService');
+    const payKey = `booking_wallet_${pre._id}_${Date.now()}`;
+    const debit = await ledger.debitIfEnough({ ownerId: userId, ownerModel: 'User', amount: due, key: payKey, reason: 'booking_payment', referenceId: pre._id });
+    if (!debit.applied) {
       await Booking.updateOne({ _id: pre._id }, { $set: { paymentLockAt: null } });
-      return res.status(400).json({ success: false, message: 'Insufficient wallet balance' });
+      return res.status(debit.insufficient ? 400 : 409).json({ success: false, message: debit.insufficient ? 'Insufficient wallet balance' : 'Payment already in progress or completed' });
     }
+    const user = { wallet: { balance: debit.balance } };
 
     const Transaction = require('../../models/Transaction');
     await Transaction.create({
@@ -284,7 +285,7 @@ const processWalletPayment = async (req, res) => {
       applied = await applyOnlinePayment(pre._id, { amount: due, method: 'wallet', paymentRef: `WALLET_${Date.now()}`, io: req.app.get('io') });
     } catch (applyErr) {
       // Money was debited but could not be applied: put it back so the farmer is never charged for nothing
-      await User.updateOne({ _id: userId }, { $inc: { 'wallet.balance': due } });
+      await ledger.applyOnce({ ownerId: userId, ownerModel: 'User', amount: due, key: `${payKey}_reversal`, reason: 'refund', referenceId: pre._id });
       await Transaction.create({
         userId, bookingId: pre._id, amount: due, type: 'refund', paymentMethod: 'wallet', status: 'completed',
         description: `Automatic reversal of failed wallet payment for booking ${pre.bookingNumber}`
@@ -318,98 +319,6 @@ const processWalletPayment = async (req, res) => {
   } catch (error) {
     console.error('Process wallet payment error:', error);
     res.status(500).json({ success: false, message: 'Failed to process payment. Please try again.' });
-  }
-};
-
-/**
- * Process refund
- */
-const processRefund = async (req, res) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Validation failed',
-        errors: errors.array()
-      });
-    }
-
-    const { bookingId } = req.body;
-    const { amount } = req.body; // Optional: partial refund
-
-    // Get booking
-    const booking = await Booking.findById(bookingId);
-
-    if (!booking) {
-      return res.status(404).json({
-        success: false,
-        message: 'Booking not found'
-      });
-    }
-
-    // Check if payment was successful
-    if (booking.paymentStatus !== PAYMENT_STATUS.SUCCESS) {
-      return res.status(400).json({
-        success: false,
-        message: 'Payment not completed for this booking'
-      });
-    }
-
-    // Process refund based on payment method
-    if (booking.paymentMethod === 'razorpay' && booking.razorpayPaymentId) {
-      // Razorpay refund
-      const refundResult = await refundPayment(
-        booking.razorpayPaymentId,
-        amount || booking.finalAmount,
-        {
-          bookingId: booking._id.toString(),
-          reason: 'Booking cancellation'
-        }
-      );
-
-      if (!refundResult.success) {
-        return res.status(500).json({
-          success: false,
-          message: 'Failed to process refund'
-        });
-      }
-
-      // Update booking payment status
-      booking.paymentStatus = PAYMENT_STATUS.REFUNDED;
-    } else if (booking.paymentMethod === 'wallet') {
-      // Wallet refund - add back to user wallet
-      const user = await User.findById(booking.userId);
-      if (user) {
-        user.wallet.balance += (amount || booking.finalAmount);
-        await user.save();
-      }
-
-      // Update booking payment status
-      booking.paymentStatus = PAYMENT_STATUS.REFUNDED;
-    } else {
-      return res.status(400).json({
-        success: false,
-        message: 'Refund not supported for this payment method'
-      });
-    }
-
-    await booking.save();
-
-    res.status(200).json({
-      success: true,
-      message: 'Refund processed successfully',
-      data: {
-        bookingId: booking._id,
-        refundAmount: amount || booking.finalAmount
-      }
-    });
-  } catch (error) {
-    console.error('Process refund error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to process refund. Please try again.'
-    });
   }
 };
 
@@ -630,7 +539,6 @@ module.exports = {
   createPaymentOrder,
   verifyPaymentWebhook,
   processWalletPayment,
-  processRefund,
   getPaymentHistory,
   confirmPayAtHome,
   createPlanOrder,

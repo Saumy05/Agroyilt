@@ -233,18 +233,32 @@ const refundToWallet = async (booking, { amount = null, reason = 'Booking refund
   );
   if (!claimed) return 0; // another request already refunded
 
-  const Wallet = require('../models/Wallet');
-  await Wallet.findOneAndUpdate(
-    { userId: booking.userId, userModel: 'User' },
-    [{ $set: { balance: { $round: [{ $add: [{ $ifNull: ['$balance', 0] }, toRefund] }, 2] } } }],
-    { upsert: true, new: true }
-  );
-
-  const user = await User.findByIdAndUpdate(
-    booking.userId,
-    [{ $set: { 'wallet.balance': { $round: [{ $add: [{ $ifNull: ['$wallet.balance', 0] }, toRefund] }, 2] } } }],
-    { new: true }
-  ).select('wallet');
+  // Credit through the wallet ledger: moves the Wallet and User balances together AND writes the wallet-statement row.
+  // The key is unique per refund step (the compare-and-swap above makes claimed.refundedAmount unique), so it applies once.
+  const ledger = require('./ledgerService');
+  let credited;
+  try {
+    credited = await ledger.applyOnce({
+      ownerId: booking.userId, ownerModel: 'User', amount: toRefund,
+      key: `booking_refund_${booking._id}_${claimed.refundedAmount}`, reason: 'refund', referenceId: booking._id
+    });
+  } catch (err) {
+    // never leave a refund recorded on the booking that the farmer did not receive
+    await Booking.updateOne(
+      { _id: booking._id, refundedAmount: claimed.refundedAmount },
+      { $set: { refundedAmount: already, paymentStatus: booking.paymentStatus } }
+    ).catch(() => {});
+    throw err;
+  }
+  if (!credited.applied) {
+    // a ledger row for this very step already exists (a stale `pending` one): do not record money that may not have moved
+    console.error(`[refundToWallet] ledger key already used for booking ${booking._id} (refund step ${claimed.refundedAmount}); refund not applied`);
+    await Booking.updateOne(
+      { _id: booking._id, refundedAmount: claimed.refundedAmount },
+      { $set: { refundedAmount: already, paymentStatus: booking.paymentStatus } }
+    ).catch(() => {});
+    return 0;
+  }
 
   await Transaction.create({
     userId: booking.userId,
@@ -254,7 +268,7 @@ const refundToWallet = async (booking, { amount = null, reason = 'Booking refund
     status: 'completed',
     paymentMethod: 'wallet',
     description: `${reason} — booking #${booking.bookingNumber}`,
-    balanceAfter: user?.wallet?.balance
+    balanceAfter: credited.balance
   });
 
   booking.refundedAmount = claimed.refundedAmount;
@@ -1162,6 +1176,27 @@ const applyOnlinePayment = async (bookingId, { amount, method, paymentRef, io = 
   return { booking: b, refunded, completed, lateRefund };
 };
 
+/**
+ * Applies a gateway payment whose id was already claimed in `processedPaymentIds` (verify call / webhook).
+ * If applying fails before any money was recorded on the booking, the claim is released so a retry (or the webhook)
+ * can apply it; otherwise the farmer would have paid and the booking stay unpaid, with every retry told "already processed".
+ * If money WAS recorded, the claim stays: a retry would add the amount twice.
+ */
+const applyClaimedPayment = async (bookingId, paymentId, args) => {
+  const before = await Booking.findById(bookingId).select('advancePaidAmount').lean();
+  try {
+    return await applyOnlinePayment(bookingId, args);
+  } catch (err) {
+    const after = await Booking.findById(bookingId).select('advancePaidAmount').lean().catch(() => null);
+    if (after && round2(after.advancePaidAmount || 0) === round2(before?.advancePaidAmount || 0)) {
+      await Booking.updateOne({ _id: bookingId }, { $pull: { processedPaymentIds: paymentId } }).catch(() => {});
+    } else {
+      console.error(`[applyClaimedPayment] payment ${paymentId} partly applied on booking ${bookingId}; claim kept, needs a manual look:`, err.message);
+    }
+    throw err;
+  }
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Slot conflicts & timer
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1299,4 +1334,4 @@ const cancelBookingWithRefund = async (bookingId, { allowedStatuses, by, reason,
   return { booking, refunded };
 };
 
-Object.assign(module.exports, { applyOnlinePayment, buildVendorBookingAlertPayload, dispatchVendorRequest, CONFLICT_STATUSES, findVendorSlotConflict, closeServiceTimer, cancelBookingWithRefund });
+Object.assign(module.exports, { applyOnlinePayment, applyClaimedPayment, buildVendorBookingAlertPayload, dispatchVendorRequest, CONFLICT_STATUSES, findVendorSlotConflict, closeServiceTimer, cancelBookingWithRefund });
