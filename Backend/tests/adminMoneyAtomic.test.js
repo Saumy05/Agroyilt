@@ -170,3 +170,18 @@ test('admin money actions leave an audit trail', async () => {
   await call(adjustWallet, { body: { role: 'vendor', targetId: String(v._id), walletTarget: 'cod_dues', actionType: 'credit', amount: 5, reason: 't' } });
   assert.ok(await AdminAuditLog.findOne({ action: 'ADJUST_VENDOR_WALLET', targetId: v._id }));
 });
+
+test('audit log can be filtered by module, free text and target', async () => {
+  const AdminAuditLog = require('../models/AdminAuditLog');
+  const { getAuditLogs } = require('../controllers/adminControllers/adminManagementController');
+  const target = new mongoose.Types.ObjectId();
+  const base = { adminId: new mongoose.Types.ObjectId(), adminName: 'Asha', adminEmail: 'a@x.com', adminRole: 'admin' };
+  await AdminAuditLog.create({ ...base, action: 'FILTER_TEST_A', module: 'SETTLEMENT', targetId: target, targetModel: 'Vendor', targetName: 'Ramesh Tractors', description: 'Approved ₹900 (special.chars)' });
+  await AdminAuditLog.create({ ...base, action: 'FILTER_TEST_B', module: 'SETTINGS', description: 'Changed a setting' });
+  const run = async (query) => (await call(getAuditLogs, { query })).body.data.map((l) => l.action).filter((a) => a.startsWith('FILTER_TEST'));
+  assert.deepEqual(await run({ module: 'SETTLEMENT' }), ['FILTER_TEST_A']);
+  assert.deepEqual(await run({ search: 'ramesh' }), ['FILTER_TEST_A']);
+  assert.deepEqual(await run({ search: 'special.chars' }), ['FILTER_TEST_A']);
+  assert.deepEqual(await run({ targetId: String(target) }), ['FILTER_TEST_A']);
+  assert.deepEqual(await run({ search: 'nothing(' }), []); // regex characters are taken literally, no crash
+});

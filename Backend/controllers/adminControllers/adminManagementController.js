@@ -665,12 +665,21 @@ const updateAdminRole = async (req, res) => {
 // ────────────────────────────────────────────────────────────────────────────
 const getAuditLogs = async (req, res) => {
   try {
-    const { adminId, module, action, page = 1, limit = 50, startDate, endDate } = req.query;
+    const { adminId, module, action, targetId, targetModel, search, status, page = 1, limit = 50, startDate, endDate } = req.query;
+    const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     const query = {};
-    if (adminId) query.adminId = adminId;
+    if (adminId && mongoose.Types.ObjectId.isValid(adminId)) query.adminId = adminId;
     if (module) query.module = module;
-    if (action) query.action = { $regex: action, $options: 'i' };
+    if (action) query.action = { $regex: escapeRe(action), $options: 'i' };
+    if (targetId && mongoose.Types.ObjectId.isValid(targetId)) query.targetId = targetId;
+    if (targetModel) query.targetModel = targetModel;
+    if (status) query.status = status;
+    // free text: matches what was done, to whom, or by whom
+    if (search && String(search).trim()) {
+      const re = { $regex: escapeRe(String(search).trim()), $options: 'i' };
+      query.$or = [{ description: re }, { action: re }, { targetName: re }, { adminName: re }];
+    }
 
     if (startDate || endDate) {
       query.createdAt = {};

@@ -1395,7 +1395,13 @@ const AuditLogDrawer = ({ onClose }) => {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [moduleFilter, setModuleFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const LIMIT = 20;
+  const MODULE_OPTIONS = ['SETTLEMENT', 'PAYMENT', 'PAYROLL', 'BOOKING_MANAGEMENT', 'DISPUTE_MANAGEMENT', 'USER_MANAGEMENT', 'VENDOR_MANAGEMENT', 'WORKER_MANAGEMENT', 'ADMIN_MANAGEMENT', 'SETTINGS', 'SUPPORT', 'AUTH', 'OTHER'];
 
   const MODULE_COLORS = {
     AUTH: 'bg-slate-100 text-slate-700',
@@ -1403,7 +1409,9 @@ const AuditLogDrawer = ({ onClose }) => {
     USER_MANAGEMENT: 'bg-blue-100 text-blue-700',
     VENDOR_MANAGEMENT: 'bg-orange-100 text-orange-700',
     WORKER_MANAGEMENT: 'bg-green-100 text-green-700',
-    SETTINGS: 'bg-red-100 text-red-700'
+    SETTINGS: 'bg-red-100 text-red-700',
+    SETTLEMENT: 'bg-emerald-100 text-emerald-700',
+    PAYMENT: 'bg-teal-100 text-teal-700'
   };
 
   const STATUS_COLORS = {
@@ -1415,7 +1423,14 @@ const AuditLogDrawer = ({ onClose }) => {
   const fetchLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getAuditLogs({ page, limit: LIMIT });
+      const res = await getAuditLogs({
+        page,
+        limit: LIMIT,
+        ...(moduleFilter ? { module: moduleFilter } : {}),
+        ...(search ? { search } : {}),
+        ...(fromDate ? { startDate: fromDate } : {}),
+        ...(toDate ? { endDate: `${toDate}T23:59:59.999` } : {})
+      });
       if (res.success) {
         setLogs(res.data);
         setTotal(res.pagination?.total || 0);
@@ -1425,9 +1440,15 @@ const AuditLogDrawer = ({ onClose }) => {
     } finally {
       setLoading(false);
     }
-  }, [page]);
+  }, [page, moduleFilter, search, fromDate, toDate]);
 
   useEffect(() => { fetchLogs(); }, [fetchLogs]);
+
+  // typing waits a moment before searching, and any new filter starts again from page 1
+  useEffect(() => {
+    const t = setTimeout(() => { setSearch(searchInput.trim()); setPage(1); }, 400);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
@@ -1443,12 +1464,42 @@ const AuditLogDrawer = ({ onClose }) => {
             <FiActivity className="w-5 h-5 text-white" />
             <div>
               <h2 className="text-base font-bold text-white">Audit Log</h2>
-              <p className="text-xs text-slate-300">{total} entries recorded</p>
+              <p className="text-xs text-slate-300">{total} {(moduleFilter || search || fromDate || toDate) ? 'matching' : 'entries recorded'}</p>
             </div>
           </div>
           <button onClick={onClose} className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center">
             <FiX className="w-4 h-4 text-white" />
           </button>
+        </div>
+
+        <div className="p-3 border-b border-gray-100 bg-gray-50 space-y-2">
+          <input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search action, person, vendor or amount…"
+            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+          />
+          <div className="flex gap-2">
+            <select
+              value={moduleFilter}
+              onChange={(e) => { setModuleFilter(e.target.value); setPage(1); }}
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white"
+            >
+              <option value="">All modules</option>
+              {MODULE_OPTIONS.map((m) => <option key={m} value={m}>{m.replace(/_/g, ' ')}</option>)}
+            </select>
+            <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white" aria-label="From date" />
+            <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white" aria-label="To date" />
+          </div>
+          {(moduleFilter || searchInput || fromDate || toDate) && (
+            <button
+              type="button"
+              onClick={() => { setModuleFilter(''); setSearchInput(''); setSearch(''); setFromDate(''); setToDate(''); setPage(1); }}
+              className="text-xs text-blue-600 font-semibold"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto">
@@ -1459,7 +1510,7 @@ const AuditLogDrawer = ({ onClose }) => {
           ) : logs.length === 0 ? (
             <div className="text-center py-16 text-gray-400">
               <FiActivity className="w-12 h-12 mx-auto mb-3 opacity-20" />
-              <p>No audit entries yet</p>
+              <p>{(moduleFilter || search || fromDate || toDate) ? 'No entries match these filters' : 'No audit entries yet'}</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-50">
