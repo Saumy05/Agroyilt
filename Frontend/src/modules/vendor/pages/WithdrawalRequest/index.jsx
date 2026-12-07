@@ -180,6 +180,19 @@ const WithdrawalRequest = () => {
                   </span>
                 </div>
 
+                {Number(balanceData?.duesHeld) > 0 && (
+                  <div className="mt-3 w-full rounded-xl bg-red-500/20 border border-red-300/30 px-3 py-2 text-center text-[12px] text-white">
+                    ₹{Number(balanceData.duesHeld).toLocaleString('en-IN')} cash you collected is still owed to Agroyilt, so it is taken out of what you can withdraw.
+                    <button
+                      type="button"
+                      onClick={() => navigate('/vendor/wallet/settle')}
+                      className="ml-1 font-bold underline"
+                    >
+                      Pay dues
+                    </button>
+                  </div>
+                )}
+
                 <div className="mt-4 flex flex-wrap justify-center gap-2 text-xs">
                   <div className="px-3 py-1 bg-white/10 text-white rounded-full text-[11px] font-semibold border border-white/20 backdrop-blur-sm flex items-center gap-1">
                     <FiCheckCircle className="w-3.5 h-3.5 text-emerald-300" />

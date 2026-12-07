@@ -92,10 +92,12 @@ const getWithdrawableBalance = async (userId, rawRole) => {
 
   let availableINR = 0;
   let reservedINR = 0;
+  let duesHeldINR = 0;
 
   if (modelName === 'Vendor') {
     // Cash the vendor still holds for the platform (dues) is set against what the platform owes them
-    availableINR = Math.max(0, Math.round((Number(entity.wallet?.earnings || 0) - Number(entity.wallet?.dues || 0)) * 100) / 100);
+    duesHeldINR = Math.max(0, Number(entity.wallet?.dues || 0));
+    availableINR = Math.max(0, Math.round((Number(entity.wallet?.earnings || 0) - duesHeldINR) * 100) / 100);
     reservedINR = Number(entity.wallet?.reservedWithdrawal || 0);
   } else {
     const walletDoc = await Wallet.findOne({ userId, userModel: modelName });
@@ -146,6 +148,7 @@ const getWithdrawableBalance = async (userId, rawRole) => {
       availableBalance: availableINR,
       withdrawableBalance: withdrawableINR,
       heldForMembers: heldForMembersINR,
+      duesHeld: duesHeldINR,
       balance: availableINR,
       availableBalancePaise: availablePaise,
       reservedBalance: reservedINR,
