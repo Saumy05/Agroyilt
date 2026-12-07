@@ -1,7 +1,7 @@
 const Worker = require('../../models/Worker');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
 const { forceWorkerOffline } = require('../../sockets');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const User = require('../../models/User');
@@ -1381,6 +1381,9 @@ const addWorker = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Worker with this phone already exists' });
     }
 
+    const feeProblem = feeInputProblem(req.body);
+    if (feeProblem) return res.status(400).json({ success: false, message: feeProblem });
+
     // The person's phone must be verified with an OTP (super admin may skip with a reason)
     const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'WORKER', body: req.body });
     if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
@@ -1463,10 +1466,18 @@ const addWorker = async (req, res) => {
 
     await phoneCheck.consume();
 
+    // The account exists now: a fee-recording problem must not look like a failed signup (a retry would say "already exists")
     let feeNote = '';
+    let feeWarning = '';
     if (req.body.feeCollected) {
-      const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id });
-      if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+      try {
+        const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference });
+        if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+      } catch (feeErr) {
+        console.error('Add worker: fee record failed:', feeErr);
+        feeNote = ' Registration fee was NOT recorded (error).';
+        feeWarning = ' The registration fee could not be recorded, so the worker will be asked to pay it at first login.';
+      }
     }
 
     await auditAdminAction(
@@ -1481,7 +1492,7 @@ const addWorker = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: 'Worker added successfully',
+      message: `Worker added successfully.${feeWarning}`,
       data: worker
     });
   } catch (error) {

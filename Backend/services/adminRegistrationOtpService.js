@@ -67,23 +67,29 @@ const verifyCode = async ({ admin, phone, role, otp }) => {
   const code = String(otp || '').replace(/\D/g, '');
   if (code.length !== 6) return fail(400, 'Enter the 6-digit code');
 
-  const row = await AdminRegistrationOtp.findOne({ adminId: admin._id, phone: p, role, verifiedAt: null }).sort({ createdAt: -1 });
-  if (!row) return fail(400, 'No code was sent to this number. Tap Send OTP first.');
-  if (row.codeExpiresAt < new Date()) return fail(400, 'The code has expired. Send a new one.');
-  if (row.attempts >= MAX_WRONG) return fail(429, 'Too many wrong tries. Send a new code.');
+  const latest = await AdminRegistrationOtp.findOne({ adminId: admin._id, phone: p, role, verifiedAt: null }).sort({ createdAt: -1 }).lean();
+  if (!latest) return fail(400, 'No code was sent to this number. Tap Send OTP first.');
+  if (latest.codeExpiresAt < new Date()) return fail(400, 'The code has expired. Send a new one.');
+
+  // Every guess is counted BEFORE it is checked, in one atomic step, so parallel requests cannot beat the try limit
+  const row = await AdminRegistrationOtp.findOneAndUpdate(
+    { _id: latest._id, verifiedAt: null, attempts: { $lt: MAX_WRONG } },
+    { $inc: { attempts: 1 } },
+    { new: true }
+  );
+  if (!row) return fail(429, 'Too many wrong tries. Send a new code.');
 
   if (row.otpHash !== hash(code)) {
-    row.attempts += 1;
-    await row.save();
     const left = MAX_WRONG - row.attempts;
     return fail(400, left > 0 ? `Wrong code. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Too many wrong tries. Send a new code.');
   }
 
   const token = crypto.randomBytes(24).toString('hex');
-  row.verifiedAt = new Date();
-  row.tokenHash = hash(token);
-  row.verifiedUntil = new Date(Date.now() + TOKEN_MINUTES * 60 * 1000);
-  await row.save();
+  const done = await AdminRegistrationOtp.updateOne(
+    { _id: row._id, verifiedAt: null },
+    { $set: { verifiedAt: new Date(), tokenHash: hash(token), verifiedUntil: new Date(Date.now() + TOKEN_MINUTES * 60 * 1000) } }
+  );
+  if (!done.modifiedCount) return fail(409, 'This code was already used. Send a new one.');
   return { ok: true, token, validForSeconds: TOKEN_MINUTES * 60 };
 };
 

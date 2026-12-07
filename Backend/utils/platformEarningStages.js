@@ -15,30 +15,32 @@ const platformEarningStages = (settings) => {
   // mirrors splitWithoutBill: platform = total - vendor service share - travel - GST
   const vendorBookingEarning = {
     $let: {
-      vars: { total: { $ifNull: ['$finalAmount', 0] }, tr0: { $ifNull: ['$travelCharge', 0] }, fee0: { $ifNull: ['$platformFee', 0] }, disc: { $max: [0, { $ifNull: ['$discount', 0] }] } },
+      vars: { total: { $ifNull: ['$finalAmount', 0] }, tr0: { $ifNull: ['$travelCharge', 0] }, fee0: { $ifNull: ['$platformFee', 0] }, disc: { $round: [{ $max: [0, { $ifNull: ['$discount', 0] }] }, 2] } },
       in: {
         $let: {
-          vars: { travel: { $min: ['$$total', '$$tr0'] } },
+          vars: { travel: { $round: [{ $min: ['$$total', '$$tr0'] }, 2] } },
           in: {
             $let: {
-              vars: { fee: { $min: [{ $subtract: ['$$total', '$$travel'] }, '$$fee0'] } },
+              vars: { fee: { $round: [{ $min: [{ $subtract: ['$$total', '$$travel'] }, '$$fee0'] }, 2] } },
               in: {
                 $let: {
-                  vars: { taxable: { $subtract: [{ $subtract: ['$$total', '$$travel'] }, '$$fee'] } },
+                  vars: { taxable: { $round: [{ $subtract: [{ $subtract: ['$$total', '$$travel'] }, '$$fee'] }, 2] } },
                   in: {
                     $let: {
-                      vars: { base: { $divide: ['$$taxable', 1 + gstPct / 100] } },
+                      vars: { base: { $round: [{ $divide: ['$$taxable', 1 + gstPct / 100] }, 2] } },
                       in: {
                         $let: {
                           vars: {
                             service: {
-                              $divide: [
-                                { $multiply: [{ $cond: [{ $eq: ['$discountFundedBy', 'vendor'] }, '$$base', { $add: ['$$base', '$$disc'] }] }, payoutPct] },
-                                100
-                              ]
+                              $round: [{
+                                $divide: [
+                                  { $multiply: [{ $cond: [{ $eq: ['$discountFundedBy', 'vendor'] }, '$$base', { $add: ['$$base', '$$disc'] }] }, payoutPct] },
+                                  100
+                                ]
+                              }, 2]
                             }
                           },
-                          in: { $round: [{ $subtract: [{ $subtract: [{ $subtract: ['$$total', '$$service'] }, '$$travel'] }, { $subtract: ['$$taxable', '$$base'] }] }, 2] }
+                          in: { $round: [{ $subtract: [{ $subtract: [{ $subtract: ['$$total', '$$service'] }, '$$travel'] }, { $round: [{ $subtract: ['$$taxable', '$$base'] }, 2] }] }, 2] }
                         }
                       }
                     }

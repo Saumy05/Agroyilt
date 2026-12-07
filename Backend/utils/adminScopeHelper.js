@@ -14,6 +14,9 @@ const AdminAuditLog = require('../models/AdminAuditLog');
  *
  * Returns {} for super_admin or GLOBAL scope (unrestricted).
  */
+// A scoped admin whose area is missing or blank sees nothing (never everything)
+const NO_MATCH = { _id: { $in: [] } };
+
 function buildAdminScopeFilter(admin, entityType = 'general') {
   // Super Admin, GLOBAL scope, and GLOBAL_INDIA scope → unrestricted
   if (!admin || admin.role === 'super_admin' || admin.scopeType === 'GLOBAL' || admin.scopeType === 'GLOBAL_INDIA') {
@@ -43,7 +46,7 @@ function buildAdminScopeFilter(admin, entityType = 'general') {
         );
       }
     }
-    return conditions.length > 0 ? { $or: conditions } : {};
+    return conditions.length > 0 ? { $or: conditions } : NO_MATCH;
   }
 
   // ── LEGACY: CITY scope ────────────────────────────────────────────────────────────
@@ -69,7 +72,7 @@ function buildAdminScopeFilter(admin, entityType = 'general') {
         );
       }
     }
-    return conditions.length > 0 ? { $or: conditions } : {};
+    return conditions.length > 0 ? { $or: conditions } : NO_MATCH;
   }
 
   // ── DISTRICT scope ───────────────────────────────────────────────────────────
@@ -104,7 +107,7 @@ function buildAdminScopeFilter(admin, entityType = 'general') {
       }
     }
 
-    return conditions.length > 0 ? { $or: conditions } : {};
+    return conditions.length > 0 ? { $or: conditions } : NO_MATCH;
   }
 
   // ── SUB_DISTRICT scope ───────────────────────────────────────────────────────
@@ -139,7 +142,7 @@ function buildAdminScopeFilter(admin, entityType = 'general') {
       conditions.push({ 'address.district': distRegex });
     }
 
-    return conditions.length > 0 ? { $or: conditions } : {};
+    return conditions.length > 0 ? { $or: conditions } : NO_MATCH;
   }
 
   return {};

@@ -31,7 +31,16 @@ const uploadAdminProfilePhoto = async (photo, folder) => {
  * person is not asked to pay again at first login. No-op when the fee is currently free (the
  * account is auto-activated on first login anyway). Returns { collected, amount }.
  */
-const recordAdminCollectedFee = async ({ account, role, method, adminId }) => {
+/** Check the fee fields BEFORE the account is created: an online fee needs the payment reference. Returns an error text or ''. */
+const feeInputProblem = (body = {}) => {
+  if (!body.feeCollected) return '';
+  if (body.feeMethod === 'online' && String(body.feeReference || '').trim().length < 4) {
+    return 'Enter the UPI / transaction reference for the online fee';
+  }
+  return '';
+};
+
+const recordAdminCollectedFee = async ({ account, role, method, adminId, reference }) => {
   const cfg = await RegistrationFeeConfig.findOne({ role, isActive: true }).sort({ createdAt: -1 });
   const amount = Number(cfg?.amount) || 0;
   if (amount <= 0) return { collected: false, amount: 0 };
@@ -52,6 +61,7 @@ const recordAdminCollectedFee = async ({ account, role, method, adminId }) => {
     paidAt: new Date(),
     paymentMethod: method === 'online' ? 'admin_online' : 'admin_cash',
     collectedByAdmin: adminId || null,
+    adminPaymentReference: method === 'online' ? String(reference || '').trim().slice(0, 60) : '',
     depositStatus: method === 'online' ? null : 'HELD'
   });
 
@@ -63,4 +73,4 @@ const recordAdminCollectedFee = async ({ account, role, method, adminId }) => {
   return { collected: true, amount };
 };
 
-module.exports = { uploadAdminProfilePhoto, recordAdminCollectedFee };
+module.exports = { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem };

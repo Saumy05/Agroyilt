@@ -1,7 +1,7 @@
 const User = require('../../models/User');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const Admin = require('../../models/Admin');
 const Booking = require('../../models/Booking');
@@ -556,6 +556,9 @@ const addUser = async (req, res) => {
     const userDistrict = req.body.district || req.user?.districtName || '';
     const userSubDistrict = req.body.subDistrict || req.user?.subDistrictName || '';
 
+    const feeProblem = feeInputProblem(req.body);
+    if (feeProblem) return res.status(400).json({ success: false, message: feeProblem });
+
     // The person's phone must be verified with an OTP (super admin may skip with a reason)
     const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'USER', body: req.body });
     if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
@@ -612,10 +615,18 @@ const addUser = async (req, res) => {
     const user = await User.create(userData);
     await phoneCheck.consume();
 
+    // The account exists now: a fee-recording problem must not look like a failed signup (a retry would say "already exists")
     let feeNote = '';
+    let feeWarning = '';
     if (req.body.feeCollected) {
-      const fee = await recordAdminCollectedFee({ account: user, role: 'USER', method: req.body.feeMethod, adminId: req.user?._id });
-      if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+      try {
+        const fee = await recordAdminCollectedFee({ account: user, role: 'USER', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference });
+        if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+      } catch (feeErr) {
+        console.error('Add user: fee record failed:', feeErr);
+        feeNote = ' Registration fee was NOT recorded (error).';
+        feeWarning = ' The registration fee could not be recorded, so the farmer will be asked to pay it at first login.';
+      }
     }
 
     await auditAdminAction(
@@ -630,7 +641,7 @@ const addUser = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: 'Farmer added successfully',
+      message: `Farmer added successfully.${feeWarning}`,
       data: user
     });
   } catch (error) {

@@ -904,13 +904,16 @@ module.exports = {
         });
       }
 
+      const feeProblem = feeInputProblem(req.body);
+      if (feeProblem) return res.status(400).json({ success: false, message: feeProblem });
+
       // The person's phone must be verified with an OTP (super admin may skip with a reason)
       const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'VENDOR', body: req.body });
       if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
 
       // Upload documents to Cloudinary if they are base64 (data:)
       const cloudinaryService = require('../../services/cloudinaryService');
-      const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
+      const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
       if (aadharUrl && aadharUrl.startsWith('data:')) {
         const uploadRes = await cloudinaryService.uploadFile(aadharUrl, { folder: 'vendors/documents' });
         if (uploadRes.success) aadharUrl = uploadRes.url;
@@ -1019,10 +1022,18 @@ module.exports = {
       const vendor = await Vendor.create(vendorData);
       await phoneCheck.consume();
 
+      // The account exists now: a fee-recording problem must not look like a failed signup (a retry would say "already exists")
       let feeNote = '';
+      let feeWarning = '';
       if (req.body.feeCollected) {
-        const fee = await recordAdminCollectedFee({ account: vendor, role: 'VENDOR', method: req.body.feeMethod, adminId: req.user?._id });
-        if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+        try {
+          const fee = await recordAdminCollectedFee({ account: vendor, role: 'VENDOR', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference });
+          if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+        } catch (feeErr) {
+          console.error('Add vendor: fee record failed:', feeErr);
+          feeNote = ' Registration fee was NOT recorded (error).';
+          feeWarning = ' The registration fee could not be recorded, so the owner will be asked to pay it at first login.';
+        }
       }
 
       await auditAdminAction(
@@ -1037,7 +1048,7 @@ module.exports = {
 
       res.status(201).json({
         success: true,
-        message: 'Equipment Owner registered successfully!',
+        message: `Equipment Owner registered successfully!${feeWarning}`,
         data: vendor
       });
     } catch (error) {

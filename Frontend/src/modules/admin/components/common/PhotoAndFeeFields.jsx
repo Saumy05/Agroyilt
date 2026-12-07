@@ -110,6 +110,18 @@ const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
               ))}
             </div>
           )}
+          {value.feeCollected && value.feeMethod === 'online' && (
+            <div className="pl-6">
+              <input
+                value={value.feeReference || ''}
+                onChange={(e) => onChange({ ...value, feeReference: e.target.value })}
+                maxLength={60}
+                placeholder="UPI / transaction reference *"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs"
+              />
+              <p className="text-[11px] text-gray-500 mt-1">Required. Check it on the payment screen so the money can be matched to the bank later.</p>
+            </div>
+          )}
         </div>
       )}
     </>

@@ -88,14 +88,15 @@ const getLedger = async (req, res) => {
       if (to) { const t = new Date(to); t.setHours(23, 59, 59, 999); match.paidAt.$lte = t; }
     }
 
-    const skip = (Math.max(1, parseInt(page, 10)) - 1) * Math.max(1, parseInt(limit, 10));
-    const lim = Math.min(100, Math.max(1, parseInt(limit, 10)));
+    const lim = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+    const pageNo = Math.max(1, parseInt(page, 10) || 1);
+    const skip = (pageNo - 1) * lim;
     const base = { collectedByAdmin: toId(adminId), status: 'PAID' };
 
     const [admin, rows, total, totalsRow, deposits] = await Promise.all([
       Admin.findById(adminId).select('name email role isActive scopeType stateName districtName subDistrictName').lean(),
       RegistrationFeePayment.find(match).sort({ paidAt: -1 }).skip(skip).limit(lim)
-        .select('role payerName payerPhone businessName amount paymentMethod paidAt depositStatus cashDepositId').lean(),
+        .select('role payerName payerPhone businessName amount paymentMethod paidAt depositStatus cashDepositId adminPaymentReference').lean(),
       RegistrationFeePayment.countDocuments(match),
       RegistrationFeePayment.aggregate([
         { $match: base },
@@ -123,7 +124,7 @@ const getLedger = async (req, res) => {
       },
       rows,
       deposits,
-      pagination: { total, page: parseInt(page, 10), limit: lim, pages: Math.ceil(total / lim) }
+      pagination: { total, page: pageNo, limit: lim, pages: Math.ceil(total / lim) }
     });
   } catch (error) {
     console.error('[fieldCollections.ledger]', error);

@@ -87,7 +87,7 @@ const Ledger = ({ adminId, isSuper, onBack }) => {
           <Stat icon={FiDollarSign} label="Total collected" value={inr(t.total)} hint={`${t.count} registrations`} tone="blue" />
           <Stat icon={FiClock} label="Cash held" value={inr(t.cashHeld)} hint="Not yet handed to the company" tone={t.cashHeld > 0 ? 'red' : 'gray'} />
           <Stat icon={FiCheckCircle} label="Cash handed over" value={inr(t.cashDeposited)} tone="green" />
-          <Stat icon={FiCreditCard} label="Paid online" value={inr(t.onlineTotal)} hint="Went straight to the platform" />
+          <Stat icon={FiCreditCard} label="Paid online" value={inr(t.onlineTotal)} hint="Marked online by the admin. Check the refs" />
         </div>
       )}
 
@@ -145,7 +145,7 @@ const Ledger = ({ adminId, isSuper, onBack }) => {
                 <td className="px-4 py-3">{r.paymentMethod === 'admin_cash' ? 'Cash' : 'Online'}</td>
                 <td className="px-4 py-3">
                   {r.paymentMethod === 'admin_online'
-                    ? <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-600">With platform</span>
+                    ? <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-600" title="Reference typed by the admin. Match it to the bank / UPI statement.">Online{r.adminPaymentReference ? ` · ref ${r.adminPaymentReference}` : ' · no ref'}</span>
                     : isHeld(r)
                       ? <span className="px-2 py-0.5 rounded-full text-xs bg-red-50 text-red-700 font-semibold">Cash held</span>
                       : <span className="px-2 py-0.5 rounded-full text-xs bg-green-50 text-green-700 font-semibold">Handed over</span>}

@@ -81,6 +81,8 @@ const registrationFeePaymentSchema = new mongoose.Schema({
     ref: 'Admin',
     default: null
   },
+  // Online fee an admin marked as paid: the UPI / transaction reference they typed (so it can be checked against the bank)
+  adminPaymentReference: { type: String, trim: true, default: '' },
   // Cash an admin collected must be handed to the company. HELD until the super admin confirms receipt.
   // (Older admin_cash rows have no value here and count as HELD.)
   depositStatus: {

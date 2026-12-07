@@ -247,13 +247,15 @@ const approveSettlement = async (req, res) => {
         { new: true }
       );
       if (!vendor) throw new Error('Vendor not found');
-      // _unblock is a scratch field
-      await Vendor.collection.updateOne({ _id: vendor._id }, { $unset: { _unblock: '' } });
     } catch (err) {
       // give the request back so the admin can retry
       await Settlement.updateOne({ _id: settlement._id, status: 'approved' }, { $set: { status: 'pending' }, $unset: { processedBy: '', processedAt: '' } });
       throw err;
     }
+
+    // _unblock is a scratch field. The dues are already lowered here, so a failed cleanup is only logged (never undoes the approval)
+    await Vendor.collection.updateOne({ _id: vendor._id }, { $unset: { _unblock: '' } })
+      .catch((e) => console.warn('[Settlement] Could not remove scratch field _unblock:', e.message));
 
     const unblocked = !!vendorBefore.wallet?.isBlocked && !vendor.wallet.isBlocked;
     await Settlement.updateOne({ _id: settlement._id }, { $set: { balanceAfter: vendor.wallet.dues } });

@@ -702,9 +702,12 @@ const rejectWithdrawal = async (withdrawalId, adminId, rejectionReason) => {
     throw new Error('Rejection reason is mandatory');
   }
 
+  const before = await Withdrawal.findById(withdrawalId).select('status').lean();
+  const previousStatus = before?.status;
+
   // Claim the rejection atomically so a double click or two admins can only restore the balance once
   const withdrawal = await Withdrawal.findOneAndUpdate(
-    { _id: withdrawalId, status: { $in: ['PENDING', 'ADMIN_ACCEPTED', 'PROCESSING', 'pending'] } },
+    { _id: withdrawalId, status: previousStatus && ['PENDING', 'ADMIN_ACCEPTED', 'PROCESSING', 'pending'].includes(previousStatus) ? previousStatus : '__none__' },
     { $set: { status: 'REJECTED', rejectedAt: new Date(), rejectedBy: adminId, rejectionReason: rejectionReason.trim() } },
     { new: true }
   );
@@ -719,21 +722,30 @@ const rejectWithdrawal = async (withdrawalId, adminId, rejectionReason) => {
   // 1. Atomically restore balance
   const { Model } = resolveRoleInfo(withdrawal.requesterRole);
 
-  if (requesterModel === 'Vendor') {
-    await Vendor.findByIdAndUpdate(requesterId, {
-      $inc: {
-        'wallet.earnings': numINR,
-        'wallet.reservedWithdrawal': -numINR
-      }
-    });
-  } else {
-    // User or Worker
-    await Model.findByIdAndUpdate(requesterId, {
-      $inc: {
-        'wallet.balance': numINR,
-        'wallet.reservedWithdrawal': -numINR
-      }
-    });
+  try {
+    if (requesterModel === 'Vendor') {
+      await Vendor.findByIdAndUpdate(requesterId, {
+        $inc: {
+          'wallet.earnings': numINR,
+          'wallet.reservedWithdrawal': -numINR
+        }
+      });
+    } else {
+      // User or Worker
+      await Model.findByIdAndUpdate(requesterId, {
+        $inc: {
+          'wallet.balance': numINR,
+          'wallet.reservedWithdrawal': -numINR
+        }
+      });
+    }
+  } catch (restoreErr) {
+    // The money did not go back, so the request must not stay "rejected": put it back so the admin can try again
+    await Withdrawal.updateOne(
+      { _id: withdrawal._id, status: 'REJECTED' },
+      { $set: { status: previousStatus }, $unset: { rejectedAt: '', rejectedBy: '', rejectionReason: '' } }
+    ).catch((e) => console.error('[Withdrawal] Could not undo rejection after a failed balance restore:', e.message));
+    throw restoreErr;
   }
 
   // Sync Wallet collection atomically (in INR)
