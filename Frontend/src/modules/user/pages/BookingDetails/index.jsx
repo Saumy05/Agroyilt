@@ -2659,7 +2659,9 @@ const BookingDetails = () => {
                   payState.state === 'refunded' ? 'Refunded to your wallet' :
                   booking.paymentStatus === 'partial' ? 'Partially Paid (Balance Due)' :
                   booking.paymentStatus === 'plan_covered' ? 'Processing Bill' :
-                    booking.paymentStatus || 'Pending'}
+                  booking.paymentStatus === 'payment_default'
+                    ? `Unpaid${Number(booking.paymentDefault?.amount) > 0 ? ` - ₹${Number(booking.paymentDefault.amount).toLocaleString('en-IN')}` : ''} added to your dues`
+                    : booking.paymentStatus || 'Pending'}
               </span>
             </div>
           </section>

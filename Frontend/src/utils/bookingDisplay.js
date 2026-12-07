@@ -3,6 +3,14 @@ import { getAppLocale } from './languageUtils.js';
 const ONLINE_METHODS = ['online', 'razorpay', 'qr_online', 'wallet', 'upi'];
 const PAID_STATUSES = ['success', 'paid', 'collected_by_vendor', 'collected_by_worker', 'plan_covered'];
 
+const normStatus = (v) => String(v || '').toLowerCase();
+/** Money received online / from the wallet. paymentStatus comes from the server in lowercase; never compare it case-sensitively. */
+export const isOnlinePaidStatus = (v) => ['success', 'paid'].includes(normStatus(v));
+/** Cash the vendor (or their operator) collected. */
+export const isCashPaidStatus = (v) => normStatus(v) === 'collected_by_vendor';
+/** Any received payment, online or cash. */
+export const isPaymentReceivedStatus = (v) => isOnlinePaidStatus(v) || isCashPaidStatus(v);
+
 /**
  * Payment state of a booking for list cards, from what the booking really holds:
  * 'paid' (online or cash), 'refunded', 'cancelled' or 'pending'.
@@ -17,6 +25,15 @@ export const getPaymentState = (b) => {
 
   if (['cancelled', 'rejected'].includes(bookingStatus)) return { state: 'cancelled', label: 'Cancelled', isPaid: false };
   if (status === 'refunded') return { state: 'refunded', label: 'Refunded', isPaid: false };
+
+  // The farmer would not pay and support resolved it against them: the vendor was paid by the platform and the bill is now
+  // the farmer's due. It is not a payment still pending with the vendor.
+  if (status === 'payment_default') {
+    const cleared = String(b.paymentDefault?.status || '').toUpperCase() === 'PAID';
+    return cleared
+      ? { state: 'paid', label: 'Dues Cleared', vendorLabel: 'Paid by Platform', isPaid: true, isCash: false }
+      : { state: 'pending', label: 'Unpaid (Added to Dues)', vendorLabel: 'Paid by Platform', isPaid: false, isCash: false };
+  }
 
   const paidFromData =
     PAID_STATUSES.includes(status) ||

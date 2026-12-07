@@ -27,7 +27,7 @@ import RentalTimer from '../../../../components/common/RentalTimer';
 import { WorkCompletionModal } from '../../../worker/components/common';
 import vendorWalletService from '../../../../services/vendorWalletService';
 import { toastManager } from '../../../../utils/toastManager';
-import { isRentalBooking, isTimerServiceBooking } from '../../../../utils/bookingDisplay';
+import { isRentalBooking, isTimerServiceBooking, isOnlinePaidStatus, isPaymentReceivedStatus, isCashPaidStatus } from '../../../../utils/bookingDisplay';
 
 // Kill orphaned GSAP ScrollTriggers before a page reload to prevent removeChild crash
 const safeReload = () => {
@@ -228,13 +228,6 @@ const BookingTimeline = () => {
     window.addEventListener('vendorJobsUpdated', handleUpdate);
     return () => window.removeEventListener('vendorJobsUpdated', handleUpdate);
   }, [id, isWorkApproved]);
-
-  // Handle modal closing if payment is detected
-  useEffect(() => {
-    if (booking?.paymentStatus === 'SUCCESS') {
-      // payment was successful
-    }
-  }, [booking?.paymentStatus]);
 
   // Lock scroll when modals are open
   useEffect(() => {
@@ -494,7 +487,7 @@ const BookingTimeline = () => {
         (booking?.paymentStatus || '').toLowerCase() === 'refunded'
       ),
       action: (() => {
-        if (booking?.status === 'completed' || booking?.status === 'COMPLETED' || booking?.paymentStatus === 'SUCCESS' || booking?.paymentStatus === 'paid' || booking?.paymentStatus === 'collected_by_vendor') return null;
+        if (booking?.status === 'completed' || booking?.status === 'COMPLETED' || isPaymentReceivedStatus(booking?.paymentStatus)) return null;
         if (booking?.vendorBillId && booking?.paymentMethod !== 'cash' && booking?.paymentMethod !== 'pay_at_home' && booking?.paymentMethod !== 'plan_benefit') {
           return () => navigate(`/vendor/booking/${id}/billing`);
         }
@@ -673,7 +666,7 @@ const BookingTimeline = () => {
         (booking?.paymentStatus || '').toLowerCase() === 'refunded'
       ),
       action: (() => {
-        if (booking?.status === 'completed' || booking?.status === 'COMPLETED' || booking?.paymentStatus === 'SUCCESS' || booking?.paymentStatus === 'paid' || booking?.paymentStatus === 'collected_by_vendor') return null;
+        if (booking?.status === 'completed' || booking?.status === 'COMPLETED' || isPaymentReceivedStatus(booking?.paymentStatus)) return null;
 
         // If online payment and bill is already generated, let them click to view the bill on the billing page
         if (booking?.vendorBillId && booking?.paymentMethod !== 'cash' && booking?.paymentMethod !== 'pay_at_home' && booking?.paymentMethod !== 'plan_benefit') {
@@ -924,7 +917,7 @@ const BookingTimeline = () => {
                                 stage.id === 6 ? (isAgriBooking ? 'Start Field Service' : 'Mark Workdone') :
                                   stage.id === 6.5 ? (isAgriBooking ? 'Complete Service & Bill' : 'Mark Workdone') :
                                     stage.id === 7 ? (
-                                      (booking?.paymentStatus === 'SUCCESS' || booking?.paymentStatus === 'paid' || booking?.paymentStatus === 'collected_by_vendor')
+                                      isPaymentReceivedStatus(booking?.paymentStatus)
                                         ? 'Payment Done'
                                         : (booking?.vendorBillId ? 'Collect Cash / View Bill' : 'Collect Payment')
                                     ) :
@@ -933,10 +926,10 @@ const BookingTimeline = () => {
                       )}
 
                       {/* Payment Status Badge for Stage 7 */}
-                      {stage.id === 7 && (booking?.paymentStatus === 'SUCCESS' || booking?.paymentStatus === 'paid' || booking?.paymentStatus === 'collected_by_vendor') && (
+                      {stage.id === 7 && isPaymentReceivedStatus(booking?.paymentStatus) && (
                         <div className="mt-2 flex items-center gap-1.5 text-green-600 font-bold text-xs bg-green-50 px-3 py-1.5 rounded-lg border border-green-100">
                           <FiCheckCircle className="w-4 h-4" />
-                          {booking?.paymentStatus === 'collected_by_vendor' ? 'CASH PAYMENT COLLECTED' : 'ONLINE PAYMENT RECEIVED'}
+                          {isCashPaidStatus(booking?.paymentStatus) ? 'CASH PAYMENT COLLECTED' : 'ONLINE PAYMENT RECEIVED'}
                         </div>
                       )}
 

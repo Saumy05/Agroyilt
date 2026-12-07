@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { FiMapPin, FiClock, FiDollarSign, FiUser, FiPhone, FiNavigation, FiArrowRight, FiChevronRight, FiEdit, FiCheckCircle, FiCreditCard, FiX, FiCheck, FiTool, FiXCircle, FiAward, FiPackage, FiAlertCircle, FiDownload, FiAlertTriangle, FiLoader, FiKey, FiCalendar, FiCompass, FiTruck, FiInfo } from 'react-icons/fi';
 import { FaSeedling } from 'react-icons/fa';
@@ -50,7 +50,7 @@ import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../../../utils/fo
 import authStorage from '../../../../utils/authStorage';
 import { isDayRental, formatRentalReturn } from '../../../../utils/rentalReturn';
 import { configService } from '../../../../services/configService'; // For commission %
-import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking, to12HourText } from '../../../../utils/bookingDisplay';
+import { getPaymentState, getActualTimeRange, isRentalBooking, isTimerServiceBooking, to12HourText, isOnlinePaidStatus, isPaymentReceivedStatus } from '../../../../utils/bookingDisplay';
 
 
 const getScheduledDateTime = (b) => {
@@ -334,6 +334,10 @@ export default function BookingDetails() {
     enableHighAccuracy: true
   });
 
+  // The last payment status shown, so a live update only counts as "payment received" when it actually changes unpaid -> paid
+  const paymentStatusRef = useRef(null);
+  paymentStatusRef.current = booking?.paymentStatus;
+
   // Listen for Real-Time Booking Updates (e.g. Online Payment)
   useEffect(() => {
     if (socket && id) {
@@ -357,8 +361,7 @@ export default function BookingDetails() {
 
           // Check if this update is a payment success, if so, trigger reload for fresh state
           const isPaymentSuccess =
-            data.paymentStatus === 'SUCCESS' ||
-            data.paymentStatus === 'paid' ||
+            (isOnlinePaidStatus(data.paymentStatus) && !isOnlinePaidStatus(paymentStatusRef.current)) ||
             data.type === 'payment_success';
 
           if (isPaymentSuccess) {
@@ -522,7 +525,7 @@ export default function BookingDetails() {
 
   const canCollectCash = (booking) => {
     // Hide if already collected or fully settled
-    if (booking?.cashCollected || booking?.paymentStatus === 'collected_by_vendor' || booking?.paymentStatus === 'SUCCESS' || booking?.paymentStatus === 'success' || booking?.paymentStatus === 'paid') {
+    if (booking?.cashCollected || isPaymentReceivedStatus(booking?.paymentStatus)) {
       return false;
     }
 
@@ -1647,7 +1650,7 @@ export default function BookingDetails() {
         )}
 
         {/* Online Payment Done State (Only when final settlement is not yet active) */}
-        {(booking?.paymentStatus === 'SUCCESS' || booking?.paymentStatus === 'paid') && booking?.status !== 'completed' && !canDoFinalSettlement(booking) && (
+        {isOnlinePaidStatus(booking?.paymentStatus) && booking?.status !== 'completed' && !canDoFinalSettlement(booking) && (
           <div className="bg-white rounded-xl mb-2.5 overflow-hidden shadow-xs border border-emerald-100">
             <div className="h-1 bg-gradient-to-r from-green-400 to-green-600" />
             <div className="p-3.5 flex items-center gap-3">
