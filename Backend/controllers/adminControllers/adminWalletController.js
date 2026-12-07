@@ -1,8 +1,11 @@
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const Vendor = require('../../models/Vendor');
 const Worker = require('../../models/Worker');
 const User = require('../../models/User');
 const Transaction = require('../../models/Transaction');
+const Wallet = require('../../models/Wallet');
+const ledger = require('../../services/ledgerService');
 const IncentiveRecord = require('../../models/IncentiveRecord');
 const AdminAuditLog = require('../../models/AdminAuditLog');
 const Booking = require('../../models/Booking');
@@ -53,6 +56,72 @@ const getEntityFinancials = (doc, role) => {
     dues,
     totalIncentivesEarned
   };
+};
+
+
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+/**
+ * Applies one admin money change ATOMICALLY (never read-modify-save, which overwrites whatever landed in between).
+ *  - Vendor wallet balance = wallet.earnings, dues = wallet.dues: single $inc / floored pipeline update.
+ *  - Farmer / worker wallet balance: through the wallet ledger, so the Wallet document (what the wallet screen and every
+ *    payment read) and the embedded balance move together and the change appears in the wallet statement.
+ *  - Farmer / worker dues = outstandingDues.
+ * @returns {{ok: true, before: number, after: number, entity: object} | {ok: false, status: number, message: string}}
+ */
+const applyAdminWalletChange = async ({ role, entity, target, action, amount, allowNegative = false, incentive = false }) => {
+  const { Model } = resolveEntityModel(role);
+  const isVendor = (role || 'vendor').toLowerCase() === 'vendor';
+  const credit = action === 'credit';
+  const id = entity._id;
+  const insufficient = (bal) => ({ ok: false, status: 400, message: `Insufficient wallet balance (Current: ₹${round2(bal).toFixed(2)}). Cannot deduct ₹${round2(amount).toFixed(2)} without override.` });
+  const fresh = () => Model.findById(id);
+
+  if (target === 'wallet_balance' && !isVendor) {
+    // farmer / worker: the wallet ledger
+    const legacy = Number(entity.wallet?.balance) || 0;
+    await Wallet.updateOne(
+      { userId: id, userModel: Model.modelName },
+      { $setOnInsert: { userId: id, userModel: Model.modelName, balance: legacy } },
+      { upsert: true }
+    ).catch((e) => { if (!e || e.code !== 11000) throw e; });
+    const key = `admin_adjust_${crypto.randomBytes(10).toString('hex')}`;
+    const reason = incentive ? 'earnings_credit' : 'admin_adjustment';
+    let r;
+    if (credit) r = await ledger.applyOnce({ ownerId: id, ownerModel: Model.modelName, amount, key, reason, referenceId: String(id) });
+    else if (allowNegative) r = await ledger.applyOnce({ ownerId: id, ownerModel: Model.modelName, amount: -amount, key, reason, referenceId: String(id) });
+    else r = await ledger.debitIfEnough({ ownerId: id, ownerModel: Model.modelName, amount, key, reason, referenceId: String(id) });
+    if (r.insufficient) return insufficient(r.balance);
+    if (!r.applied) return { ok: false, status: 409, message: 'This adjustment was already applied.' };
+    if (incentive) await Model.updateOne({ _id: id }, { $inc: { 'wallet.totalIncentivesEarned': amount } });
+    const after = round2(r.balance);
+    return { ok: true, before: round2(credit ? after - amount : after + amount), after, entity: await fresh() };
+  }
+
+  if (target === 'wallet_balance') {
+    // vendor: wallet.earnings
+    const filter = { _id: id };
+    if (!credit && !allowNegative) filter['wallet.earnings'] = { $gte: amount };
+    const inc = { 'wallet.earnings': credit ? amount : -amount };
+    if (incentive) inc['wallet.totalIncentivesEarned'] = amount;
+    const pre = await Vendor.findOneAndUpdate(filter, { $inc: inc }, { new: false });
+    if (!pre) {
+      const cur = await Vendor.findById(id).select('wallet.earnings').lean();
+      return cur ? insufficient(cur.wallet?.earnings || 0) : { ok: false, status: 404, message: 'Vendor not found' };
+    }
+    const before = round2(pre.wallet?.earnings ?? 0);
+    return { ok: true, before, after: round2(credit ? before + amount : before - amount), entity: await fresh() };
+  }
+
+  // dues: vendor wallet.dues, farmer / worker outstandingDues. Reducing dues never goes below zero.
+  const field = isVendor ? 'wallet.dues' : 'outstandingDues';
+  const update = credit
+    ? { $inc: { [field]: amount } }
+    : [{ $set: { [field]: { $round: [{ $max: [0, { $subtract: [{ $ifNull: ['$' + field, 0] }, amount] }] }, 2] } } }];
+  const pre = await Model.findOneAndUpdate({ _id: id }, update, { new: false });
+  if (!pre) return { ok: false, status: 404, message: 'Account not found' };
+  const before = round2((isVendor ? pre.wallet?.dues : pre.outstandingDues) || 0);
+  return { ok: true, before, after: round2(credit ? before + amount : Math.max(0, before - amount)), entity: await fresh() };
 };
 
 /**
@@ -189,72 +258,26 @@ const adjustWallet = async (req, res) => {
     }
 
     const { Model, roleName, keyId } = resolveEntityModel(role);
-    const entity = await Model.findById(targetId);
+    let entity = await Model.findById(targetId);
 
     if (!entity) {
       return res.status(404).json({ success: false, message: `${roleName} not found` });
     }
 
-    const finBefore = getEntityFinancials(entity, role);
-    let balanceBefore = 0;
-    let balanceAfter = 0;
-    let transactionType = '';
-    let description = '';
+    const change = await applyAdminWalletChange({ role, entity, target: walletTarget, action: actionType, amount: numAmount, allowNegative });
+    if (!change.ok) return res.status(change.status).json({ success: false, message: change.message });
+    const { before: balanceBefore, after: balanceAfter } = change;
+    entity = change.entity;
 
-    if (walletTarget === 'wallet_balance') {
-      balanceBefore = finBefore.walletBalance;
-
-      if (actionType === 'credit') {
-        balanceAfter = balanceBefore + numAmount;
-        transactionType = 'admin_adjustment_credit';
-        description = `Admin Credit to Wallet Balance: ₹${numAmount.toLocaleString()}. Reason: ${reason || 'Manual Adjustment'}`;
-      } else {
-        // Debit
-        if (balanceBefore < numAmount && !allowNegative) {
-          return res.status(400).json({
-            success: false,
-            message: `Insufficient wallet balance (Current: ₹${balanceBefore.toFixed(2)}). Cannot deduct ₹${numAmount.toFixed(2)} without override.`
-          });
-        }
-        balanceAfter = balanceBefore - numAmount;
-        transactionType = 'admin_adjustment_debit';
-        description = `Admin Debit from Wallet Balance: ₹${numAmount.toLocaleString()}. Reason: ${reason || 'Manual Adjustment'}`;
-      }
-
-      // Apply to entity
-      if (!entity.wallet) entity.wallet = {};
-      if (role.toLowerCase() === 'vendor') {
-        entity.wallet.earnings = balanceAfter;
-      } else {
-        entity.wallet.balance = balanceAfter;
-      }
-    } else {
-      // COD / Outstanding Dues
-      balanceBefore = finBefore.dues;
-
-      if (actionType === 'credit') {
-        // Credit to dues means increasing the debt/dues owed
-        balanceAfter = balanceBefore + numAmount;
-        transactionType = 'admin_dues_credit';
-        description = `Admin recorded added liability to COD Dues: ₹${numAmount.toLocaleString()}. Reason: ${reason || 'Manual Adjustment'}`;
-      } else {
-        // Debit from dues means clearing/reducing the debt
-        balanceAfter = Math.max(0, balanceBefore - numAmount);
-        transactionType = 'admin_dues_debit';
-        description = `Admin cleared/reduced COD Dues by ₹${numAmount.toLocaleString()}. Reason: ${reason || 'Manual Adjustment'}`;
-      }
-
-      // Apply to entity
-      if (role.toLowerCase() === 'vendor') {
-        if (!entity.wallet) entity.wallet = {};
-        entity.wallet.dues = balanceAfter;
-      } else {
-        entity.outstandingDues = balanceAfter;
-      }
-    }
-
-    // Save entity update
-    await entity.save();
+    const credit = actionType === 'credit';
+    const amountText = numAmount.toLocaleString();
+    const why = reason || 'Manual Adjustment';
+    const transactionType = walletTarget === 'wallet_balance'
+      ? (credit ? 'admin_adjustment_credit' : 'admin_adjustment_debit')
+      : (credit ? 'admin_dues_credit' : 'admin_dues_debit');
+    const description = walletTarget === 'wallet_balance'
+      ? (credit ? `Admin Credit to Wallet Balance: ₹${amountText}. Reason: ${why}` : `Admin Debit from Wallet Balance: ₹${amountText}. Reason: ${why}`)
+      : (credit ? `Admin recorded added liability to COD Dues: ₹${amountText}. Reason: ${why}` : `Admin cleared/reduced COD Dues by ₹${amountText}. Reason: ${why}`);
 
     // Create Transaction record
     const transactionPayload = {
@@ -459,26 +482,17 @@ const awardIncentive = async (req, res) => {
     }
 
     const { Model, roleName, keyId } = resolveEntityModel(role);
-    const entity = await Model.findById(targetId);
+    let entity = await Model.findById(targetId);
 
     if (!entity) {
       return res.status(404).json({ success: false, message: `${roleName} not found` });
     }
 
     const finBefore = getEntityFinancials(entity, role);
-    const balanceBefore = finBefore.walletBalance;
-    const balanceAfter = balanceBefore + numAmount;
-
-    // Apply credit to entity wallet balance
-    if (!entity.wallet) entity.wallet = {};
-    if (role.toLowerCase() === 'vendor') {
-      entity.wallet.earnings = balanceAfter;
-    } else {
-      entity.wallet.balance = balanceAfter;
-    }
-    entity.wallet.totalIncentivesEarned = (entity.wallet.totalIncentivesEarned || 0) + numAmount;
-
-    await entity.save();
+    const change = await applyAdminWalletChange({ role, entity, target: 'wallet_balance', action: 'credit', amount: numAmount, incentive: true });
+    if (!change.ok) return res.status(change.status).json({ success: false, message: change.message });
+    const { before: balanceBefore, after: balanceAfter } = change;
+    entity = change.entity;
 
     // Create Transaction record
     const transactionType = role.toLowerCase() === 'worker' ? 'worker_incentive' : (role.toLowerCase() === 'user' ? 'user_incentive' : 'vendor_incentive');

@@ -97,19 +97,23 @@ const getWithdrawableBalance = async (userId, rawRole) => {
     availableINR = Number(entity.wallet?.earnings || 0);
     reservedINR = Number(entity.wallet?.reservedWithdrawal || 0);
   } else {
-    // User or Worker: Check both Wallet collection and entity.wallet.balance
     const walletDoc = await Wallet.findOne({ userId, userModel: modelName });
     const walletBal = Number(walletDoc?.balance || 0);
     const entityBal = Number(entity.wallet?.balance || 0);
-    availableINR = Math.max(walletBal, entityBal);
-    reservedINR = Number(walletDoc?.reservedBalance || entity.wallet?.reservedWithdrawal || 0);
-
-    // Keep both in sync if there's any discrepancy
-    if (entity.wallet?.balance !== availableINR) {
-      await Model.findByIdAndUpdate(userId, { 'wallet.balance': availableINR });
-    }
-    if (walletDoc && walletDoc.balance !== availableINR) {
-      await Wallet.findByIdAndUpdate(walletDoc._id, { balance: availableINR });
+    if (modelName === 'User') {
+      // Farmer: Wallet collection is the truth; the embedded balance is only the fallback before a Wallet document exists
+      availableINR = walletDoc ? walletBal : entityBal;
+      reservedINR = Number(walletDoc?.reservedBalance || entity.wallet?.reservedWithdrawal || 0);
+    } else {
+      // Worker: several worker flows still credit only the embedded balance, so the higher of the two stays withdrawable
+      availableINR = Math.max(walletBal, entityBal);
+      reservedINR = Number(walletDoc?.reservedBalance || entity.wallet?.reservedWithdrawal || 0);
+      if (entity.wallet?.balance !== availableINR) {
+        await Model.findByIdAndUpdate(userId, { 'wallet.balance': availableINR });
+      }
+      if (walletDoc && walletDoc.balance !== availableINR) {
+        await Wallet.findByIdAndUpdate(walletDoc._id, { balance: availableINR });
+      }
     }
   }
 
@@ -324,6 +328,7 @@ const createWithdrawalRequest = async (userIdOrObj, rawRole, amountINR, clientNo
 
   // 3. Atomically Reserve Balance
   // We use findOneAndUpdate with balance check condition to prevent concurrent race conditions
+  let walletDocAlreadyMoved = false;
   let updatedEntity = null;
 
   if (modelName === 'Vendor') {
@@ -338,22 +343,26 @@ const createWithdrawalRequest = async (userIdOrObj, rawRole, amountINR, clientNo
       { new: true }
     );
   } else if (modelName === 'User') {
-    const walletDoc = await Wallet.findOne({ userId, userModel: 'User' });
-    const currentBal = Math.max(Number(walletDoc?.balance || 0), Number(entity.wallet?.balance || 0));
-    if (currentBal >= numINR && entity.wallet?.balance !== currentBal) {
-      await User.findByIdAndUpdate(userId, { 'wallet.balance': currentBal });
-    }
-
-    updatedEntity = await User.findOneAndUpdate(
-      { _id: userId, isActive: true, 'wallet.balance': { $gte: numINR } },
-      {
-        $inc: {
-          'wallet.balance': -numINR,
-          'wallet.reservedWithdrawal': numINR
-        }
-      },
+    // Farmer: the Wallet collection is the one source of truth (the wallet screen and every payment use it).
+    // Seed it from the embedded balance only when the farmer has no Wallet document yet; never copy a higher number over a lower one.
+    await Wallet.updateOne(
+      { userId, userModel: 'User' },
+      { $setOnInsert: { userId, userModel: 'User', balance: Number(entity.wallet?.balance || 0) } },
+      { upsert: true }
+    ).catch((e) => { if (!e || e.code !== 11000) throw e; });
+    const claimed = entity.isActive === false ? null : await Wallet.findOneAndUpdate(
+      { userId, userModel: 'User', balance: { $gte: numINR } },
+      { $inc: { balance: -numINR, reservedBalance: numINR } },
       { new: true }
     );
+    if (claimed) {
+      walletDocAlreadyMoved = true;
+      updatedEntity = await User.findOneAndUpdate(
+        { _id: userId },
+        { $inc: { 'wallet.balance': -numINR, 'wallet.reservedWithdrawal': numINR } },
+        { new: true }
+      );
+    }
   } else if (modelName === 'Worker') {
     const walletDoc = await Wallet.findOne({ userId, userModel: 'Worker' });
     const currentBal = Math.max(Number(walletDoc?.balance || 0), Number(entity.wallet?.balance || 0));
@@ -382,8 +391,8 @@ const createWithdrawalRequest = async (userIdOrObj, rawRole, amountINR, clientNo
     throw new Error('Insufficient withdrawable balance or another withdrawal request is currently in progress.');
   }
 
-  // Sync Wallet collection atomically (in INR)
-  try {
+  // Sync Wallet collection atomically (in INR); a farmer's Wallet document was already moved above
+  if (!walletDocAlreadyMoved) try {
     await Wallet.findOneAndUpdate(
       { userId, userModel: modelName },
       {
@@ -689,10 +698,12 @@ const rejectWithdrawal = async (withdrawalId, adminId, rejectionReason) => {
     throw new Error('Rejection reason is mandatory');
   }
 
-  const withdrawal = await Withdrawal.findOne({
-    _id: withdrawalId,
-    status: { $in: ['PENDING', 'ADMIN_ACCEPTED', 'PROCESSING', 'pending'] }
-  });
+  // Claim the rejection atomically so a double click or two admins can only restore the balance once
+  const withdrawal = await Withdrawal.findOneAndUpdate(
+    { _id: withdrawalId, status: { $in: ['PENDING', 'ADMIN_ACCEPTED', 'PROCESSING', 'pending'] } },
+    { $set: { status: 'REJECTED', rejectedAt: new Date(), rejectedBy: adminId, rejectionReason: rejectionReason.trim() } },
+    { new: true }
+  );
 
   if (!withdrawal) {
     throw new Error('Withdrawal request not found or cannot be rejected');
@@ -735,14 +746,6 @@ const rejectWithdrawal = async (withdrawalId, adminId, rejectionReason) => {
   } catch (wErr) {
     console.warn('[Withdrawal] Wallet release sync warning:', wErr.message);
   }
-
-  // 2. Update Withdrawal record
-  withdrawal.status = 'REJECTED';
-  withdrawal.rejectedAt = new Date();
-  withdrawal.rejectedBy = adminId;
-  withdrawal.rejectionReason = rejectionReason.trim();
-
-  await withdrawal.save();
 
   // 3. Update Transaction / WalletTransaction status to rejected / reversed
   try {

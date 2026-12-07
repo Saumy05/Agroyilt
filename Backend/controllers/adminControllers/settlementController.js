@@ -199,57 +199,77 @@ const approveSettlement = async (req, res) => {
     const { adminNotes } = req.body;
     const adminId = req.user.id;
 
-    const settlement = await Settlement.findById(settlementId);
+    const existing = await Settlement.findById(settlementId);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Settlement not found' });
+    }
+    if (existing.status !== 'pending') {
+      return res.status(400).json({ success: false, message: 'Settlement is not in pending status' });
+    }
+    const vendorBefore = await Vendor.findById(existing.vendorId).select('wallet.isBlocked').lean();
+    if (!vendorBefore) {
+      return res.status(404).json({ success: false, message: 'Vendor not found' });
+    }
+
+    // Claim the request first: only one approval can ever win, so a double click or two admins cannot take the dues down twice
+    const settlement = await Settlement.findOneAndUpdate(
+      { _id: settlementId, status: 'pending' },
+      { $set: { status: 'approved', processedBy: adminId, processedAt: new Date(), adminNotes } },
+      { new: true }
+    );
     if (!settlement) {
-      return res.status(404).json({
-        success: false,
-        message: 'Settlement not found'
-      });
+      return res.status(400).json({ success: false, message: 'Settlement is not in pending status' });
     }
 
-    if (settlement.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: 'Settlement is not in pending status'
-      });
+    let vendor;
+    try {
+      // One atomic update: lower dues (never below 0), add to totalSettled, unblock when dues minus earnings is within the limit
+      vendor = await Vendor.findOneAndUpdate(
+        { _id: settlement.vendorId },
+        [
+          { $set: { 'wallet.dues': { $round: [{ $max: [0, { $subtract: [{ $ifNull: ['$wallet.dues', 0] }, settlement.amount] }] }, 2] } } },
+          { $set: { 'wallet.totalSettled': { $round: [{ $add: [{ $ifNull: ['$wallet.totalSettled', 0] }, settlement.amount] }, 2] } } },
+          { $set: {
+            _unblock: {
+              $and: [
+                { $eq: ['$wallet.isBlocked', true] },
+                { $lte: [{ $subtract: ['$wallet.dues', { $ifNull: ['$wallet.earnings', 0] }] }, { $ifNull: ['$wallet.cashLimit', 10000] }] }
+              ]
+            }
+          } },
+          { $set: {
+            'wallet.isBlocked': { $cond: ['$_unblock', false, '$wallet.isBlocked'] },
+            'wallet.blockedAt': { $cond: ['$_unblock', null, '$wallet.blockedAt'] },
+            'wallet.blockReason': { $cond: ['$_unblock', null, '$wallet.blockReason'] }
+          } }
+        ],
+        { new: true }
+      );
+      if (!vendor) throw new Error('Vendor not found');
+      // _unblock is a scratch field
+      await Vendor.collection.updateOne({ _id: vendor._id }, { $unset: { _unblock: '' } });
+    } catch (err) {
+      // give the request back so the admin can retry
+      await Settlement.updateOne({ _id: settlement._id, status: 'approved' }, { $set: { status: 'pending' }, $unset: { processedBy: '', processedAt: '' } });
+      throw err;
     }
 
-    const vendor = await Vendor.findById(settlement.vendorId);
-    if (!vendor) {
-      return res.status(404).json({
-        success: false,
-        message: 'Vendor not found'
-      });
-    }
-
-    const currentDues = vendor.wallet?.dues || 0;
-
-    // Settlement reduces DUES
-    // Ensure we don't go below zero (though validation handles request)
-    vendor.wallet.dues = Math.max(0, currentDues - settlement.amount);
-
-    // Auto-unblock if dues drop below limit
-    let unblocked = false;
-    if (vendor.wallet.isBlocked && vendor.wallet.dues <= (vendor.wallet.cashLimit || 10000)) {
-      unblocked = true;
-      vendor.wallet.isBlocked = false;
-      vendor.wallet.blockedAt = null;
-      vendor.wallet.blockReason = null;
-    }
-
-    await vendor.save();
-
-    // Update settlement
-    settlement.status = 'approved';
-    settlement.processedBy = adminId;
-    settlement.processedAt = new Date();
-    settlement.adminNotes = adminNotes;
+    const unblocked = !!vendorBefore.wallet?.isBlocked && !vendor.wallet.isBlocked;
+    await Settlement.updateOne({ _id: settlement._id }, { $set: { balanceAfter: vendor.wallet.dues } });
     settlement.balanceAfter = vendor.wallet.dues;
-    // Send Dues Payment (Settlement) Email
+
+    await Transaction.create({
+      vendorId: vendor._id,
+      type: 'settlement',
+      amount: settlement.amount,
+      status: 'completed',
+      paymentMethod: 'system',
+      description: `Dues settlement approved by admin: ₹${settlement.amount}`,
+      metadata: { settlementId: settlement._id, approvedBy: adminId }
+    }).catch((e) => console.error('Settlement transaction log failed:', e.message));
+
     const { sendDuesPaymentApprovedEmail } = require('../../services/emailService');
     sendDuesPaymentApprovedEmail(vendor, settlement.amount, vendor.wallet.dues).catch(e => console.error(e));
-
-    await settlement.save();
 
     // Record this settlement in the earning tracker
     recordSettlement(new Date(), settlement.amount);
