@@ -1050,6 +1050,23 @@ const getAdminWithdrawals = async (query = {}) => {
   };
 };
 
+// Every admin step on a withdrawal is written to the admin audit log, whichever route or screen triggered it
+const { auditAdmin } = require('../utils/adminAudit');
+const auditedWithdrawalStep = (fn, action, verb) => async (withdrawalId, adminId, ...rest) => {
+  const result = await fn(withdrawalId, adminId, ...rest);
+  const w = await Withdrawal.findById(withdrawalId).select('requesterId requesterModel requesterRole amount status').lean().catch(() => null);
+  await auditAdmin({
+    adminId,
+    action,
+    module: 'PAYMENT',
+    targetId: w?.requesterId || null,
+    targetModel: w?.requesterModel || null,
+    description: `${verb} withdrawal of ₹${w?.amount ?? '?'} (${w?.requesterRole || w?.requesterModel || 'user'})`,
+    metadata: { withdrawalId: String(withdrawalId), amount: w?.amount, status: w?.status, note: typeof rest[0] === 'string' ? rest[0] : (rest[0] && (rest[0].paymentReference || rest[0].adminNotes)) || null }
+  });
+  return result;
+};
+
 module.exports = {
   maskAccountNumber,
   getGlobalMinimumWithdrawal,
@@ -1060,9 +1077,9 @@ module.exports = {
   createWithdrawalRequest,
   getWithdrawalHistory,
   getWithdrawalDetail,
-  acceptWithdrawal,
-  markProcessing,
-  rejectWithdrawal,
-  completeWithdrawal,
+  acceptWithdrawal: auditedWithdrawalStep(acceptWithdrawal, 'ACCEPT_WITHDRAWAL', 'Accepted'),
+  markProcessing: auditedWithdrawalStep(markProcessing, 'PROCESS_WITHDRAWAL', 'Marked as processing'),
+  rejectWithdrawal: auditedWithdrawalStep(rejectWithdrawal, 'REJECT_WITHDRAWAL', 'Rejected'),
+  completeWithdrawal: auditedWithdrawalStep(completeWithdrawal, 'COMPLETE_WITHDRAWAL', 'Paid out'),
   getAdminWithdrawals
 };

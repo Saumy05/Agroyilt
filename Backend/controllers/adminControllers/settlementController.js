@@ -1,3 +1,4 @@
+const { auditAdmin } = require('../../utils/adminAudit');
 const Vendor = require('../../models/Vendor');
 const Transaction = require('../../models/Transaction');
 const Settlement = require('../../models/Settlement');
@@ -258,6 +259,8 @@ const approveSettlement = async (req, res) => {
     await Settlement.updateOne({ _id: settlement._id }, { $set: { balanceAfter: vendor.wallet.dues } });
     settlement.balanceAfter = vendor.wallet.dues;
 
+    await auditAdmin({ req, action: 'APPROVE_SETTLEMENT', targetId: vendor._id, targetModel: 'Vendor', targetName: vendor.name, description: `Approved dues settlement of ₹${settlement.amount} for vendor ${vendor.name}. Dues now ₹${vendor.wallet.dues}${unblocked ? ' (account unblocked)' : ''}`, metadata: { settlementId: String(settlement._id), amount: settlement.amount, duesAfter: vendor.wallet.dues, unblocked, adminNotes: adminNotes || null } });
+
     await Transaction.create({
       vendorId: vendor._id,
       type: 'settlement',
@@ -333,6 +336,8 @@ const rejectSettlement = async (req, res) => {
     settlement.processedAt = new Date();
     settlement.rejectionReason = rejectionReason;
     await settlement.save();
+
+    await auditAdmin({ req, action: 'REJECT_SETTLEMENT', targetId: settlement.vendorId, targetModel: 'Vendor', description: `Rejected dues settlement of ₹${settlement.amount}. Reason: ${rejectionReason}`, metadata: { settlementId: String(settlement._id), amount: settlement.amount, reason: rejectionReason } });
 
     await notifySafe({
       vendorId: settlement.vendorId, type: 'settlement_rejected', relatedId: settlement._id, relatedType: 'settlement',
@@ -507,6 +512,7 @@ const blockVendor = async (req, res) => {
       message: `${String(vendor.wallet.blockReason).replace(/[.\s]+$/, '')}. Clear your dues or contact support to get back to work.`
     });
 
+    await auditAdmin({ req, action: 'BLOCK_VENDOR_CASH', targetId: vendor._id, targetModel: 'Vendor', targetName: vendor.name, description: `Blocked vendor ${vendor.name} from taking bookings. Reason: ${reason || 'none given'}`, metadata: { reason: reason || null } });
     res.status(200).json({ success: true, message: 'Vendor blocked successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -530,6 +536,7 @@ const unblockVendor = async (req, res) => {
 
     await notifySafe({ vendorId: vendor._id, type: 'vendor_unblocked', title: 'You can take bookings again', message: 'Your account has been unblocked by the admin. You can accept new bookings now.' });
 
+    await auditAdmin({ req, action: 'UNBLOCK_VENDOR_CASH', targetId: vendor._id, targetModel: 'Vendor', targetName: vendor.name, description: `Unblocked vendor ${vendor.name}` });
     res.status(200).json({ success: true, message: 'Vendor unblocked successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -568,6 +575,7 @@ const updateCashLimit = async (req, res) => {
       await notifySafe({ vendorId: vendor._id, type: 'vendor_unblocked', title: 'You can take bookings again', message: `Your cash limit was raised to ₹${limit}, which covers your dues. You can accept new bookings now.` });
     }
 
+    await auditAdmin({ req, action: 'UPDATE_VENDOR_CASH_LIMIT', targetId: vendor._id, targetModel: 'Vendor', targetName: vendor.name, description: `Set cash limit of vendor ${vendor.name} to ₹${limit}`, metadata: { limit } });
     res.status(200).json({ success: true, message: 'Cash limit updated successfully', limit });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

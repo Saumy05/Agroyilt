@@ -149,3 +149,24 @@ test('farmer wallet statement shows readable text for admin adjustments and ince
   assert.ok(r.body.data.some((t) => t.type === 'admin_adjustment_credit' && /Reason: t/.test(t.description)), texts);
   assert.ok(r.body.data.some((t) => t.type === 'user_incentive'), texts);
 });
+
+test('admin money actions leave an audit trail', async () => {
+  const AdminAuditLog = require('../models/AdminAuditLog');
+  const { rejectWithdrawal } = require('../services/withdrawalService');
+  const v = await makeVendor({ dues: 400, cashLimit: 10000 });
+  const s = await pendingSettlement(v, 100);
+  await call(approveSettlement, { params: { settlementId: String(s._id) }, body: { adminNotes: 'ok' } });
+  assert.equal(await AdminAuditLog.countDocuments({ action: 'APPROVE_SETTLEMENT', targetId: v._id }), 1);
+
+  const f = await farmer(500, 500);
+  await createWithdrawalRequest(f._id, 'user', 400);
+  const Withdrawal = require('../models/Withdrawal');
+  const w = await Withdrawal.findOne({ requesterId: f._id });
+  await rejectWithdrawal(w._id, new mongoose.Types.ObjectId(), 'bad bank');
+  const log = await AdminAuditLog.findOne({ action: 'REJECT_WITHDRAWAL', targetId: f._id });
+  assert.ok(log, 'withdrawal rejection is logged');
+  assert.equal(log.metadata.amount, 400);
+
+  await call(adjustWallet, { body: { role: 'vendor', targetId: String(v._id), walletTarget: 'cod_dues', actionType: 'credit', amount: 5, reason: 't' } });
+  assert.ok(await AdminAuditLog.findOne({ action: 'ADJUST_VENDOR_WALLET', targetId: v._id }));
+});
