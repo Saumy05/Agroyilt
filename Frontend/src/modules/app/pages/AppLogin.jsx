@@ -10,6 +10,7 @@ import { useBrand } from '../../../context/BrandContext';
 import authStorage from '../../../utils/authStorage';
 import { findVerifiedRole } from '../../../utils/verifySession';
 import { isFlutterWebView } from '../../../utils/platformUtils';
+import { submitMpinResetAndLogin } from '../utils/mpinResetFlow';
 import SupportContact from '../../../components/common/SupportContact';
 import LanguageSelector from '../../../components/common/LanguageSelector';
 
@@ -209,10 +210,14 @@ const AppLogin = () => {
 
       if (response.success && response.accessToken) {
         try { localStorage.setItem(lastRoleKey(cleanPhone), role); } catch { /* storage may be unavailable; it only orders the list */ }
+        setIsLoading(false);
         toastManager.success('Welcome back! 👋');
         if (role === 'user') navigate('/user', { replace: true });
         else if (role === 'vendor') navigate('/vendor', { replace: true });
         else if (role === 'worker') navigate('/worker', { replace: true });
+      } else {
+        setIsLoading(false);
+        setFormError(response?.message || 'Login failed. Please try again.');
       }
     } catch (err) {
       setIsLoading(false);
@@ -352,7 +357,7 @@ const AppLogin = () => {
         await sendOtpForRole(cleanPhone, roles[0]);
       }
     } catch (error) {
-      const msg = 'Unable to send verification OTP. Please check the number and try again.';
+      const msg = error?.response?.data?.message || 'Unable to send verification OTP. Please check the number and try again.';
       setFormError(msg);
       setIsLoading(false);
     }
@@ -366,6 +371,7 @@ const AppLogin = () => {
       else if (role === 'worker') response = await workerAuthService.sendOTP(cleanPhone, null, true, 'reset_mpin');
 
       if (response?.success || response?.token) {
+        setOtp(['', '', '', '', '', '']);
         setOtpToken(response.token || 'sent');
         setDetectedRole(role);
         setStep('forgot_otp');
@@ -376,7 +382,7 @@ const AppLogin = () => {
         throw new Error('Failed to send OTP');
       }
     } catch (err) {
-      const msg = 'Unable to send verification OTP. Please try again in a few moments.';
+      const msg = err.response?.data?.message || 'Unable to send verification OTP. Please try again in a few moments.';
       setFormError(msg);
       setIsLoading(false);
     }
@@ -419,51 +425,37 @@ const AppLogin = () => {
 
   const handleSetMpinSubmit = async (e) => {
     e.preventDefault();
-    setFormError('');
-    
-    if (newMpin.length !== 4) {
-      const msg = 'MPIN must be exactly 4 digits';
-      setFormError(msg);
-      return;
-    }
-    if (newMpin !== confirmMpin) {
-      const msg = 'MPINs do not match. Please re-enter.';
-      setFormError(msg);
-      return;
-    }
-
-    setIsLoading(true);
-    
-    try {
-      const payload = { verificationToken, mpin: newMpin, confirmMpin };
-      let response;
-
-      if (detectedRole === 'user') response = await userAuthService.resetMpin(payload);
-      else if (detectedRole === 'vendor') response = await vendorAuthService.resetMpin(payload);
-      else if (detectedRole === 'worker') response = await workerAuthService.resetMpin(payload);
-
-      if (response?.success) {
+    await submitMpinResetAndLogin({
+      phone,
+      detectedRole,
+      newMpin,
+      confirmMpin,
+      verificationToken,
+      resetMpinByRole: {
+        user: userAuthService.resetMpin,
+        vendor: vendorAuthService.resetMpin,
+        worker: workerAuthService.resetMpin,
+      },
+      executeMpinLogin,
+      onFormError: setFormError,
+      onInvalidContext: () => {
+        setStep('login');
+        setLoginStage('phone');
+      },
+      onLoadingChange: setIsLoading,
+      onResetSuccess: (role) => {
         toastManager.success(setupFlow ? 'MPIN created successfully!' : 'MPIN updated successfully!');
-        setSelectedRole(detectedRole);
-        setMpinNotSetRoles((prev) => prev.filter((r) => r !== detectedRole));
+        setSelectedRole(role);
+        setMpinNotSetRoles((prev) => prev.filter((r) => r !== role));
         setSetupFlow(false);
+        setLoginStage('mpin');
         setStep('login');
         setMpin('');
-        const mpinToLogin = newMpin;
         setNewMpin('');
         setConfirmMpin('');
         setOtp(['', '', '', '', '', '']);
-
-        // Automatically log in and navigate directly to dashboard
-        await executeMpinLogin(cleanPhone, mpinToLogin, detectedRole);
-      } else {
-        throw new Error('Failed to update MPIN');
-      }
-    } catch (err) {
-      const msg = 'Failed to update MPIN. Please try again.';
-      setFormError(msg);
-      setIsLoading(false);
-    }
+      },
+    });
   };
 
   const handleOtpChange = (index, value) => {

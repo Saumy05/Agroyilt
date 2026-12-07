@@ -10,6 +10,7 @@ const { validationResult } = require('express-validator');
 const { VENDOR_STATUS, BOOKING_STATUS, PAYMENT_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
 const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields, addressScopeProblem } = require('../../utils/adminScopeHelper');
 
 /**
@@ -895,8 +896,12 @@ module.exports = {
         });
       }
 
+      const cleanEmail = email && String(email).trim() ? String(email).trim().toLowerCase() : undefined;
+
       // Check if vendor already exists
-      const existingVendor = await Vendor.findOne({ $or: [{ phone: cleanPhone }, { email }] });
+      const existingVendor = await Vendor.findOne({
+        $or: [{ phone: cleanPhone }, ...(cleanEmail ? [{ email: cleanEmail }] : [])]
+      });
       if (existingVendor) {
         return res.status(400).json({
           success: false,
@@ -913,7 +918,6 @@ module.exports = {
 
       // Upload documents to Cloudinary if they are base64 (data:)
       const cloudinaryService = require('../../services/cloudinaryService');
-      const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
       if (aadharUrl && aadharUrl.startsWith('data:')) {
         const uploadRes = await cloudinaryService.uploadFile(aadharUrl, { folder: 'vendors/documents' });
         if (uploadRes.success) aadharUrl = uploadRes.url;
@@ -971,7 +975,7 @@ module.exports = {
       const vendorData = {
         name,
         ...(profilePhotoUrl ? { profilePhoto: profilePhotoUrl } : {}),
-        email,
+        ...(cleanEmail ? { email: cleanEmail } : {}),
         phone: cleanPhone,
         businessName,
         service: resolvedServices.service,
