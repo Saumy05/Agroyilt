@@ -9,6 +9,7 @@ const VendorBill = require('../../models/VendorBill');
 const { validationResult } = require('express-validator');
 const { VENDOR_STATUS, BOOKING_STATUS, PAYMENT_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
+const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields, addressScopeProblem } = require('../../utils/adminScopeHelper');
 
 /**
@@ -903,6 +904,10 @@ module.exports = {
         });
       }
 
+      // The person's phone must be verified with an OTP (super admin may skip with a reason)
+      const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'VENDOR', body: req.body });
+      if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
+
       // Upload documents to Cloudinary if they are base64 (data:)
       const cloudinaryService = require('../../services/cloudinaryService');
       const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
@@ -1012,6 +1017,7 @@ module.exports = {
       }
 
       const vendor = await Vendor.create(vendorData);
+      await phoneCheck.consume();
 
       let feeNote = '';
       if (req.body.feeCollected) {
@@ -1023,7 +1029,7 @@ module.exports = {
         req,
         'CREATE_VENDOR',
         'VENDOR_MANAGEMENT',
-        `Registered equipment owner "${vendor.name}" (${vendor.phone}).${feeNote}`,
+        `Registered equipment owner "${vendor.name}" (${vendor.phone}).${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
         vendor._id,
         'Vendor',
         vendor.name

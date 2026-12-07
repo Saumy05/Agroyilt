@@ -37,7 +37,9 @@ import { calculateAge, getDobError } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady } from '../../utils/photoFee';
+import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
+import authStorage from '../../../../utils/authStorage';
 import { getLocationInfo } from '../../utils/locationInfo';
 import { useSocket } from '../../../../context/SocketContext';
 
@@ -186,6 +188,7 @@ const AllWorkers = () => {
     return () => { document.body.style.overflow = prev; };
   }, [isAddModalOpen]);
   const [newWorker, setNewWorker] = useState(EMPTY_NEW_WORKER);
+  const isSuperAdmin = (authStorage.getUserData('admin') || {}).role === 'super_admin';
   const [isAdding, setIsAdding] = useState(false);
 
   // Worker Details & Document Modal State
@@ -410,6 +413,8 @@ const AllWorkers = () => {
     if (cleanAadhar && cleanAadhar.length !== 12) {
       return toast.error('Aadhaar number must be exactly 12 digits');
     }
+
+    if (!isPhoneOtpReady(newWorker, isSuperAdmin)) return toast.error('Verify the phone number with the OTP first');
 
     try {
       setIsAdding(true);
@@ -1816,6 +1821,8 @@ const AllWorkers = () => {
                   )}
                 </div>
 
+                <PhoneOtpVerify role="WORKER" value={newWorker} onChange={setNewWorker} />
+
                 <PhotoAndFeeFields role="WORKER" value={newWorker} onChange={setNewWorker} onError={toast.error} />
 
                 <p className="text-[11px] text-gray-500 bg-blue-50 border border-blue-100 rounded-lg p-2.5">
@@ -1832,7 +1839,7 @@ const AllWorkers = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isAdding || !canAddWorker}
+                    disabled={isAdding || !canAddWorker || !isPhoneOtpReady(newWorker, isSuperAdmin)}
                     className="flex-1 px-4 py-2.5 rounded-lg text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:hover:bg-gray-300 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {isAdding ? 'Adding...' : 'Add Worker'}

@@ -12,7 +12,9 @@ import { calculateAge } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady } from '../../utils/photoFee';
+import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
+import authStorage from '../../../../utils/authStorage';
 import { useSocket } from '../../../../context/SocketContext';
 import { compressImage } from '../../../../utils/imageCompression';
 
@@ -102,6 +104,7 @@ const AllOwners = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [categories, setCategories] = useState([]);
   const [isAdding, setIsAdding] = useState(false);
+  const isSuperAdmin = (authStorage.getUserData('admin') || {}).role === 'super_admin';
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -495,6 +498,7 @@ const AllOwners = () => {
 
     if (!formData.aadharDocument) return toastManager.error('Please upload Aadhar card front');
     if (!formData.aadharBackDocument) return toastManager.error('Please upload Aadhar card back');
+    if (!isPhoneOtpReady(formData, isSuperAdmin)) return toastManager.error('Verify the phone number with the OTP first');
 
     try {
       setIsAdding(true);
@@ -1285,6 +1289,8 @@ const AllOwners = () => {
 
               </div>
 
+              <PhoneOtpVerify role="VENDOR" value={formData} onChange={setFormData} />
+
               <PhotoAndFeeFields role="VENDOR" value={formData} onChange={setFormData} onError={toastManager.error} />
 
               <div className="p-3 bg-teal-50 border border-teal-100 rounded-xl mt-4">
@@ -1328,7 +1334,7 @@ const AllOwners = () => {
             </button>
             <button
               type="submit"
-              disabled={isAdding || uploadingDocs.aadhar || uploadingDocs.aadharBack || uploadingDocs.pan}
+              disabled={isAdding || uploadingDocs.aadhar || uploadingDocs.aadharBack || uploadingDocs.pan || !isPhoneOtpReady(formData, isSuperAdmin)}
               className="px-5 py-2 bg-[#347989] text-white rounded-xl text-xs font-bold hover:bg-[#28606c] disabled:opacity-50 transition-all flex items-center gap-1.5 shadow-sm shadow-[#347989]/10"
             >
               {isAdding ? (

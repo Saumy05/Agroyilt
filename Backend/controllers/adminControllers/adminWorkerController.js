@@ -1,4 +1,5 @@
 const Worker = require('../../models/Worker');
+const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
 const { uploadAdminProfilePhoto, recordAdminCollectedFee } = require('../../services/adminCreateExtrasService');
 const { forceWorkerOffline } = require('../../sockets');
@@ -1380,6 +1381,10 @@ const addWorker = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Worker with this phone already exists' });
     }
 
+    // The person's phone must be verified with an OTP (super admin may skip with a reason)
+    const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'WORKER', body: req.body });
+    if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
+
     // A scoped admin can only add people who live inside their assigned area
     const outOfArea = addressScopeProblem(req.user, { state, district, subDistrict });
     if (outOfArea) return res.status(403).json({ success: false, message: outOfArea });
@@ -1456,6 +1461,8 @@ const addWorker = async (req, res) => {
       }
     });
 
+    await phoneCheck.consume();
+
     let feeNote = '';
     if (req.body.feeCollected) {
       const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id });
@@ -1466,7 +1473,7 @@ const addWorker = async (req, res) => {
       req,
       'CREATE_WORKER',
       'WORKER_MANAGEMENT',
-      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${worker.workerType}].${feeNote}`,
+      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${worker.workerType}].${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
       worker._id,
       'Worker',
       worker.name

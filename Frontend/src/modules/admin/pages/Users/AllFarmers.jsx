@@ -6,7 +6,9 @@ import { adminUserService } from '../../../../services/adminUserService';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady } from '../../utils/photoFee';
+import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
+import authStorage from '../../../../utils/authStorage';
 
 const AllFarmers = () => {
   const [users, setUsers] = useState([]);
@@ -27,6 +29,7 @@ const AllFarmers = () => {
   const [newFarmer, setNewFarmer] = useState({ name: '', phone: '', email: '', gender: '', ...EMPTY_PHOTO_FEE });
   const [modalError, setModalError] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const isSuperAdmin = (authStorage.getUserData('admin') || {}).role === 'super_admin';
 
   // View Farmer State
   const [viewUser, setViewUser] = useState(null);
@@ -63,6 +66,12 @@ const AllFarmers = () => {
       return toastManager.error(err);
     }
     
+    if (!isPhoneOtpReady(newFarmer, isSuperAdmin)) {
+      const err = 'Verify the phone number with the OTP first';
+      setModalError(err);
+      return toastManager.error(err);
+    }
+
     try {
       setIsAdding(true);
       const response = await adminUserService.addUser({
@@ -676,6 +685,8 @@ const AllFarmers = () => {
                   </select>
                 </div>
 
+                <PhoneOtpVerify role="USER" value={newFarmer} onChange={setNewFarmer} />
+
                 <PhotoAndFeeFields role="USER" value={newFarmer} onChange={setNewFarmer} onError={setModalError} />
 
                 <div className="pt-2 flex justify-end gap-2">
@@ -692,7 +703,7 @@ const AllFarmers = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isAdding}
+                    disabled={isAdding || !isPhoneOtpReady(newFarmer, isSuperAdmin)}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isAdding ? (

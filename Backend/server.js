@@ -307,6 +307,7 @@ app.use('/api/admin/kisan-suvidha', require('./routes/admin-routes/kisanSuvidhaM
 app.use('/api/admin/admins', require('./routes/admin-routes/adminManagement.routes'));
 app.use('/api/admin/roles', require('./routes/admin-routes/adminRole.routes'));
 app.use('/api/admin/field-collections', require('./routes/admin-routes/fieldCollection.routes'));
+app.use('/api/admin/registration-otp', require('./routes/admin-routes/registrationOtp.routes'));
 app.use('/api/admin/payroll', require('./routes/admin-routes/adminPayroll.routes'));
 app.use('/api/image', require('./routes/admin-routes/image.routes'));
 app.use('/api', require('./routes/admin-routes/upload.routes')); // Generic upload access
