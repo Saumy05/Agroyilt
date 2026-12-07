@@ -7,7 +7,6 @@ const Settlement = require('../../models/Settlement');
 const SoilTestRequest = require('../../models/SoilTestRequest');
 const Admin = require('../../models/Admin');
 const AdminPayroll = require('../../models/AdminPayroll');
-const VendorBill = require('../../models/VendorBill');
 const Settings = require('../../models/Settings');
 const VendorEquipment = require('../../models/VendorEquipment');
 const Dispute = require('../../models/Dispute');
@@ -18,41 +17,7 @@ const supportClaims = require('../../services/supportClaimService');
 const { BOOKING_STATUS, PAYMENT_STATUS, VENDOR_STATUS } = require('../../utils/constants');
 const { buildAdminScopeFilter } = require('../../utils/adminScopeHelper');
 const { calculateAdminCombinedIncentives } = require('../../utils/adminIncentiveHelper');
-const { getVendorPayoutPercentage } = require('../../utils/vendorPayout');
-
-/**
- * Pipeline stages that attach each booking's bill and compute `platformEarning`:
- * bill.companyRevenue − bill.totalGST (GST is collected for the government, not earned).
- * Legacy bookings without a bill fall back to the current Vendor Commission on finalAmount.
- * Mirrors utils/vendorPayout.getPlatformEarning.
- */
-const platformEarningStages = (settings) => {
-  const fallbackRate = (100 - getVendorPayoutPercentage(settings)) / 100;
-  return [
-    { $lookup: { from: VendorBill.collection.name, localField: '_id', foreignField: 'bookingId', as: 'bill' } },
-    {
-      $addFields: {
-        platformEarning: {
-          $cond: [
-            { $gt: [{ $size: '$bill' }, 0] },
-            {
-              $subtract: [
-                { $ifNull: [{ $arrayElemAt: ['$bill.companyRevenue', 0] }, 0] },
-                { $ifNull: [{ $arrayElemAt: ['$bill.totalGST', 0] }, 0] }
-              ]
-            },
-            {
-              $add: [
-                { $multiply: [{ $subtract: [{ $ifNull: ['$finalAmount', 0] }, { $ifNull: ['$platformFee', 0] }] }, fallbackRate] },
-                { $ifNull: ['$platformFee', 0] }
-              ]
-            }
-          ]
-        }
-      }
-    }
-  ];
-};
+const { platformEarningStages } = require('../../utils/platformEarningStages');
 
 /**
  * Get overall dashboard stats

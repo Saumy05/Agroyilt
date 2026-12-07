@@ -152,7 +152,7 @@ const getUserDetails = async (req, res) => {
           totalSpent: {
             $sum: {
               $cond: [
-                { $eq: ['$paymentStatus', 'success'] },
+                { $in: ['$paymentStatus', ['success', 'collected_by_vendor']] },
                 '$finalAmount',
                 0
               ]

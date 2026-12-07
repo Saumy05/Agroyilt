@@ -65,6 +65,10 @@ const PAYMENT_STATUS = {
   PAYMENT_DEFAULT: 'payment_default' // Farmer would not pay; admin resolved it against the farmer (they now owe dues)
 };
 
+// A booking whose money has been received: online/wallet (success) or cash the vendor collected.
+// Admin revenue figures count both; counting only 'success' silently drops every cash booking.
+const PAID_PAYMENT_STATUSES = [PAYMENT_STATUS.SUCCESS, PAYMENT_STATUS.COLLECTED_BY_VENDOR];
+
 // Service Status
 const SERVICE_STATUS = {
   ACTIVE: 'active',
@@ -87,6 +91,7 @@ module.exports = {
   WORKER_STATUS,
   BOOKING_STATUS,
   PAYMENT_STATUS,
+  PAID_PAYMENT_STATUSES,
   SERVICE_STATUS,
   BILL_STATUS
 };

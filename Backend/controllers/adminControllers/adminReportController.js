@@ -3,7 +3,9 @@ const Vendor = require('../../models/Vendor');
 const Worker = require('../../models/Worker');
 const User = require('../../models/User');
 const Service = require('../../models/Service');
-const { BOOKING_STATUS, PAYMENT_STATUS, VENDOR_STATUS } = require('../../utils/constants');
+const Settings = require('../../models/Settings');
+const { BOOKING_STATUS, PAYMENT_STATUS, VENDOR_STATUS, PAID_PAYMENT_STATUSES } = require('../../utils/constants');
+const { platformEarningStages } = require('../../utils/platformEarningStages');
 
 /**
  * Get Booking Report Data
@@ -336,13 +338,16 @@ exports.getRevenueReport = async (req, res) => {
     let groupFormat = '%Y-%m';
     if (period === 'daily') groupFormat = '%Y-%m-%d';
 
+    // Money received (online AND cash), with the platform's real earning from each booking's bill, not a flat rate
+    const settings = await Settings.findOne({ type: 'global' }).lean();
     const revenueTrends = await Booking.aggregate([
-      { $match: { status: BOOKING_STATUS.COMPLETED, paymentStatus: PAYMENT_STATUS.SUCCESS } },
+      { $match: { status: BOOKING_STATUS.COMPLETED, paymentStatus: { $in: PAID_PAYMENT_STATUSES } } },
+      ...platformEarningStages(settings),
       {
         $group: {
           _id: { $dateToString: { format: groupFormat, date: '$completedAt' } },
           revenue: { $sum: '$finalAmount' },
-          commission: { $sum: { $multiply: ['$finalAmount', 0.2] } } // 20% commission
+          commission: { $sum: '$platformEarning' }
         }
       },
       { $sort: { _id: 1 } }
@@ -350,7 +355,7 @@ exports.getRevenueReport = async (req, res) => {
 
     // Revenue by service
     const revenueByService = await Booking.aggregate([
-      { $match: { status: BOOKING_STATUS.COMPLETED } },
+      { $match: { status: BOOKING_STATUS.COMPLETED, paymentStatus: { $in: PAID_PAYMENT_STATUSES } } },
       {
         $lookup: {
           from: 'services',

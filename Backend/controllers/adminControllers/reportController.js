@@ -42,7 +42,7 @@ const getFinanceOverview = async (req, res) => {
       }).lean(),
       Settlement.find({}).lean(),
       Withdrawal.find({}).lean(),
-      Vendor.find({}, 'walletBalance').lean()
+      Vendor.find({}, 'wallet').lean()
     ]);
 
     let totalBookingGMV = 0;
@@ -51,12 +51,29 @@ const getFinanceOverview = async (req, res) => {
     let totalGST = 0;
     let totalTDS = 0;
 
+    // Money split comes from each booking's bill (the single source of truth); a booking with no bill falls back to the
+    // current Vendor Commission, exactly like the dashboard. GST is collected for the government, not platform revenue.
+    const bills = await VendorBill.find({ bookingId: { $in: completedBookings.map((b) => b._id) } }).lean();
+    const billByBooking = new Map(bills.map((bl) => [String(bl.bookingId), bl]));
+    const settings = await Settings.findOne({ type: 'global' }).lean();
+
     completedBookings.forEach(b => {
       const amount = Number(b.finalAmount || b.totalAmount || 0);
       totalBookingGMV += amount;
-      totalPlatformCommission += Number(b.commissionAmount || b.platformFee || 0);
-      totalVendorEarnings += Number(b.vendorEarnings || (amount - (b.platformFee || 0)));
+      const bill = billByBooking.get(String(b._id));
+      if (bill || b.vendorId) {
+        totalPlatformCommission += getPlatformEarning(bill, b, settings);
+        totalVendorEarnings += getVendorEarning(bill, b, settings);
+        totalGST += Number(bill?.totalGST) || 0;
+      } else {
+        // independent-worker booking: no vendor bill
+        totalPlatformCommission += Number(b.commissionAmount || b.platformFee || 0);
+        totalVendorEarnings += Number(b.vendorEarnings || (amount - (b.platformFee || 0)));
+      }
     });
+    totalPlatformCommission = Math.round(totalPlatformCommission * 100) / 100;
+    totalVendorEarnings = Math.round(totalVendorEarnings * 100) / 100;
+    totalGST = Math.round(totalGST * 100) / 100;
 
     // Discounts on completed bookings, by who paid for them (never both on one booking — no stacking):
     //  platform: coupons (couponCode) and plan benefits — the platform's promo cost; vendor: vendors' own offers
@@ -76,10 +93,11 @@ const getFinanceOverview = async (req, res) => {
     const regFeeGST = paidRegFees.reduce((sum, r) => sum + (r.gstAmount || 0), 0);
     totalGST += regFeeGST;
 
+    // Net position per vendor: earnings (the platform owes them) minus dues (cash they hold for the platform)
     let vendorNegativeBalances = 0;
     let vendorPositiveBalances = 0;
     vendors.forEach(v => {
-      const bal = Number(v.walletBalance || 0);
+      const bal = (Number(v.wallet?.earnings) || 0) - (Number(v.wallet?.dues) || 0);
       if (bal < 0) vendorNegativeBalances += Math.abs(bal);
       else if (bal > 0) vendorPositiveBalances += bal;
     });
@@ -111,7 +129,7 @@ const getFinanceOverview = async (req, res) => {
     const pendingSettlements = await Settlement.aggregate([
       {
         $match: {
-          status: 'PENDING'
+          status: { $in: ['pending', 'PENDING'] }
         }
       },
       {
@@ -151,7 +169,7 @@ const getFinanceOverview = async (req, res) => {
       Booking.find({
         status: { $in: ['completed', 'COMPLETED'] },
         createdAt: { $gte: thirtyDaysAgo }
-      }).select('createdAt finalAmount platformFee commissionAmount').lean()
+      }).select('createdAt finalAmount platformFee commissionAmount vendorId').lean()
     ]);
 
     const dayMap = {};
@@ -162,11 +180,17 @@ const getFinanceOverview = async (req, res) => {
       dayMap[dStr].commission += (f.amount || 0);
     });
 
+    const recentBills = await VendorBill.find({ bookingId: { $in: recentBookings.map((b) => b._id) } }).lean();
+    const recentBillByBooking = new Map(recentBills.map((bl) => [String(bl.bookingId), bl]));
+
     recentBookings.forEach(b => {
       const dStr = b.createdAt.toISOString().split('T')[0];
       if (!dayMap[dStr]) dayMap[dStr] = { revenue: 0, commission: 0 };
       dayMap[dStr].revenue += (b.finalAmount || 0);
-      dayMap[dStr].commission += (b.commissionAmount || b.platformFee || 0);
+      const bill = recentBillByBooking.get(String(b._id));
+      dayMap[dStr].commission += (bill || b.vendorId)
+        ? getPlatformEarning(bill, b, settings)
+        : (b.commissionAmount || b.platformFee || 0);
     });
 
     const formattedDaily = Object.keys(dayMap).sort().map(d => ({
@@ -488,7 +512,7 @@ const getCODReport = async (req, res) => {
 
     // Get all vendors (even if blocked/unapproved, as they might owe money)
     const vendors = await Vendor.find({})
-      .select('businessName phone walletBalance')
+      .select('businessName phone wallet')
       .lean();
 
     // For each vendor, calculate their cash-related bookings
@@ -534,7 +558,9 @@ const getCODReport = async (req, res) => {
       const billData = vendorBillStats[0] || { platformCommission: 0 };
 
       // Outstanding dues = Commission they owe platform (if negative wallet, they owe)
-      const outstandingDues = v.walletBalance < 0 ? Math.abs(v.walletBalance) : 0;
+      // net position: earnings the platform owes the vendor minus the cash they hold; negative = they owe the platform
+      const walletBalance = Math.round(((Number(v.wallet?.earnings) || 0) - (Number(v.wallet?.dues) || 0)) * 100) / 100;
+      const outstandingDues = walletBalance < 0 ? Math.abs(walletBalance) : 0;
       const riskLevel = outstandingDues > 5000 ? 'HIGH' : (outstandingDues > 1000 ? 'MEDIUM' : 'LOW');
 
       return {
@@ -543,7 +569,7 @@ const getCODReport = async (req, res) => {
         totalCashCollected: cashData.totalCashCollected,
         platformCommissionDue: billData.platformCommission,
         cashBookingCount: cashData.count,
-        walletBalance: v.walletBalance, // Current live wallet status
+        walletBalance, // Current live wallet status (earnings - dues)
         outstandingDues,
         riskLevel
       };

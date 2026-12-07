@@ -727,7 +727,9 @@ const getBookingAnalytics = async (req, res) => {
       {
         $match: {
           ...finalFilter,
-          paymentStatus: 'success'
+          // revenue = completed jobs whose money was received, online or cash (a cancelled booking that kept a fee is not revenue)
+          status: BOOKING_STATUS.COMPLETED,
+          paymentStatus: { $in: ['success', 'collected_by_vendor'] }
         }
       },
       {

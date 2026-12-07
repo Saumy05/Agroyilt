@@ -14,18 +14,41 @@ const getVendorPayoutPercentage = (settings) => {
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
 /**
+ * The split of a vendor booking that has no bill, built exactly the way ensureBill builds one (so both always agree):
+ * the travel charge is the vendor's in full, the platform fee is the platform's in full, GST is taken out of the rest,
+ * and the commission applies only to the service price before GST (a platform discount does not reduce the vendor's share,
+ * the vendor's own offer does).
+ */
+const splitWithoutBill = (booking, settings) => {
+  const total = Number(booking?.finalAmount) || 0;
+  const gstPct = settings?.rentalGstPercentage ?? 5;
+  const payoutPct = getVendorPayoutPercentage(settings);
+  const travel = round2(Math.min(total, Number(booking?.travelCharge) || 0));
+  const fee = round2(Math.min(total - travel, Number(booking?.platformFee) || 0));
+  const taxable = round2(total - travel - fee);
+  const base = round2(taxable / (1 + gstPct / 100));
+  const gst = round2(taxable - base);
+  const discount = round2(Math.max(0, Number(booking?.discount) || 0));
+  const vendorFunded = booking?.discountFundedBy === 'vendor';
+  const service = round2(((vendorFunded ? base : base + discount) * payoutPct) / 100);
+  return { vendor: round2(service + travel), platform: round2(total - service - travel - gst), gst };
+};
+
+/**
  * Platform's own earning on a booking: what it keeps after paying the vendor, excluding GST collected for the government.
- * Bookings without a bill (legacy) fall back to the current Vendor Commission on the booking amount.
+ * Bookings without a bill (legacy) are split the way a bill would have been; a booking with no vendor at all (an independent
+ * worker) keeps the commission-rate fallback.
  */
 const getPlatformEarning = (bill, booking, settings) => {
   if (bill) return round2((bill.companyRevenue || 0) - (bill.totalGST || 0));
-  // no bill yet: the platform fee inside the total is the platform's in full, the commission applies to the rest
+  if (booking?.vendorId) return splitWithoutBill(booking, settings).platform;
   const fee = Number(booking?.platformFee) || 0;
   return round2((((booking?.finalAmount || 0) - fee) * (100 - getVendorPayoutPercentage(settings))) / 100 + fee);
 };
 
 const getVendorEarning = (bill, booking, settings) => {
   if (bill) return bill.vendorTotalEarning || 0;
+  if (booking?.vendorId) return splitWithoutBill(booking, settings).vendor;
   return round2((((booking?.finalAmount || 0) - (Number(booking?.platformFee) || 0)) * getVendorPayoutPercentage(settings)) / 100);
 };
 
@@ -62,6 +85,6 @@ const estimateVendorEarning = (booking, payoutPct) => {
 };
 
 module.exports = {
-  getVendorPayoutPercentage, getPlatformEarning, getVendorEarning, estimateVendorEarning,
+  getVendorPayoutPercentage, getPlatformEarning, getVendorEarning, splitWithoutBill, estimateVendorEarning,
   getPlatformFeePercentage, computePlatformFee, getBookingPlatformFeePercentage
 };
