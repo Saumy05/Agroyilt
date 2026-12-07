@@ -4,6 +4,7 @@ const IndWorkerAssignment = require('../../models/IndWorkerAssignment');
 const Dispute = require('../../models/Dispute');
 const SupportTicket = require('../../models/SupportTicket');
 const AdminAuditLog = require('../../models/AdminAuditLog');
+const { auditAdmin } = require('../../utils/adminAudit');
 const User = require('../../models/User');
 const Vendor = require('../../models/Vendor');
 const Worker = require('../../models/Worker');
@@ -661,6 +662,12 @@ const cancelBooking = async (req, res) => {
         }
       } catch (e) { /* live updates are best-effort */ }
     }
+
+    await auditAdmin({
+      req, action: 'ADMIN_CANCEL_BOOKING', module: 'BOOKING_MANAGEMENT', targetId: booking._id, targetModel: 'Booking', targetName: booking.bookingNumber,
+      description: `Cancelled booking #${booking.bookingNumber}${refundAmount > 0 ? ` and refunded ₹${refundAmount} to the farmer's wallet` : ''}. Reason: ${reason}`,
+      metadata: { bookingId: String(booking._id), refundAmount, reason, previousStatus: booking.status }
+    });
 
     res.status(200).json({
       success: true,

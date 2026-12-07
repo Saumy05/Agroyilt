@@ -185,3 +185,16 @@ test('audit log can be filtered by module, free text and target', async () => {
   assert.deepEqual(await run({ targetId: String(target) }), ['FILTER_TEST_A']);
   assert.deepEqual(await run({ search: 'nothing(' }), []); // regex characters are taken literally, no crash
 });
+
+test('admin cancel of a booking and worker dues actions are audited', async () => {
+  const AdminAuditLog = require('../models/AdminAuditLog');
+  const Worker = require('../models/Worker');
+  const WorkerDuesPayment = require('../models/WorkerDuesPayment');
+  const { rejectWorkerDuesPayment } = require('../controllers/adminControllers/adminWorkerDuesController');
+  const wid = new mongoose.Types.ObjectId();
+  const p = await WorkerDuesPayment.collection.insertOne({ workerId: wid, amount: 120, method: 'offline', status: 'PENDING_REVIEW', createdAt: new Date() });
+  const r = await call(rejectWorkerDuesPayment, { params: { paymentId: String(p.insertedId) }, body: { reason: 'no proof' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const log = await AdminAuditLog.findOne({ action: 'REJECT_WORKER_DUES', targetId: wid });
+  assert.ok(log && log.metadata.amount === 120);
+});

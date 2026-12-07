@@ -6,6 +6,7 @@
  * Dues only change through workerDuesService.applyDuesPayment (exactly once per payment).
  */
 
+const { auditAdmin } = require('../../utils/adminAudit');
 const mongoose = require('mongoose');
 const Worker = require('../../models/Worker');
 const WorkerDuesPayment = require('../../models/WorkerDuesPayment');
@@ -45,6 +46,7 @@ exports.approveWorkerDuesPayment = async (req, res) => {
       set: { reviewedBy: req.user?._id || null, reviewedAt: new Date(), adminNote: String(req.body?.adminNote || '').trim() || null }
     });
     if (!r.applied) return res.status(409).json({ success: false, message: `This payment is already ${String(r.payment?.status || 'missing').toLowerCase()}.` });
+    await auditAdmin({ req, action: 'APPROVE_WORKER_DUES', targetId: r.payment?.workerId || null, targetModel: 'Worker', description: `Approved worker dues payment of ₹${r.payment?.amount}`, metadata: { paymentId: String(paymentId), amount: r.payment?.amount, adminNote: req.body?.adminNote || null } });
     return res.json({ success: true, message: 'Payment approved and dues updated', data: r.payment });
   } catch (error) {
     console.error('[approveWorkerDuesPayment]', error);
@@ -70,6 +72,7 @@ exports.rejectWorkerDuesPayment = async (req, res) => {
       workerId: rejected.workerId, type: 'dues_payment_rejected', relatedId: rejected._id, relatedType: 'dues_payment',
       title: 'Dues payment not accepted', message: `Your payment of ₹${rejected.amount} was not accepted. Reason: ${reason}`
     });
+    await auditAdmin({ req, action: 'REJECT_WORKER_DUES', targetId: rejected.workerId, targetModel: 'Worker', description: `Rejected worker dues payment of ₹${rejected.amount}. Reason: ${reason}`, metadata: { paymentId: String(rejected._id), amount: rejected.amount, reason } });
     return res.json({ success: true, message: 'Payment rejected', data: rejected });
   } catch (error) {
     console.error('[rejectWorkerDuesPayment]', error);
@@ -99,6 +102,7 @@ exports.recordWorkerDuesPayment = async (req, res) => {
       fromStatus: 'PENDING_REVIEW',
       set: { reviewedBy: req.user?._id || null, reviewedAt: new Date(), adminNote: String(adminNote || '').trim() || null }
     });
+    await auditAdmin({ req, action: 'RECORD_WORKER_DUES', targetId: worker._id, targetModel: 'Worker', description: `Recorded ₹${value} ${mode} dues payment from worker (dues were ₹${dues})`, metadata: { paymentId: String(payment._id), amount: value, mode, reference: reference || null, duesBefore: dues } });
     return res.status(201).json({ success: true, message: 'Payment recorded and dues updated', data: r.payment });
   } catch (error) {
     console.error('[recordWorkerDuesPayment]', error);
