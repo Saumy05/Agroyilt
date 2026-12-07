@@ -50,6 +50,9 @@ const KisanSuvidha = lazy(() => import('../pages/KisanSuvidha'));
 
 
 const AdminManagement = lazy(() => import('../pages/AdminManagement'));
+const AuditLogPage = lazy(() => import('../pages/AdminManagement/AdminSubPages').then((m) => ({ default: m.AuditLogPage })));
+const AdminPeoplePage = lazy(() => import('../pages/AdminManagement/AdminSubPages').then((m) => ({ default: m.AdminPeoplePage })));
+const AdminFormPage = lazy(() => import('../pages/AdminManagement/AdminFormPage'));
 const Roles = lazy(() => import('../pages/Roles'));
 const FieldCollections = lazy(() => import('../pages/FieldCollections'));
 const MySalary = lazy(() => import('../pages/MySalary'));
@@ -121,6 +124,10 @@ const AdminRoutes = () => {
             <Route path="vendor-offers" element={<VendorOffers />} />
             <Route path="settings/*" element={<Settings />} />
             <Route path="admin-management" element={<AdminManagement />} />
+            <Route path="admin-management/audit-log" element={<AuditLogPage />} />
+            <Route path="admin-management/:id/people" element={<AdminPeoplePage />} />
+            <Route path="admin-management/new" element={<AdminFormPage />} />
+            <Route path="admin-management/:id/edit" element={<AdminFormPage />} />
             <Route path="roles" element={<Roles />} />
             <Route path="field-collections" element={<FieldCollections />} />
             <Route path="admin-salaries" element={<Navigate to="/admin/admin-management" replace />} />

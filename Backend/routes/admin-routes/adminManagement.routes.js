@@ -8,6 +8,7 @@ const {
   updateAdminRole,
   updatePermissions,
   toggleAdminStatus,
+  getAdminCashHeld,
   deleteAdmin,
   getAuditLogs,
   getPermissionKeys,
@@ -81,6 +82,7 @@ router.delete('/geo/sub-districts/:id', isSuperAdmin, deleteSubDistrict);
 // People registered by this admin: Super admin can view any, admin can view their own (enforced in controller)
 router.get('/:id/registrations', getAdminOnboardedPeoples);
 
+router.get('/:id/cash-held', isSuperAdmin, getAdminCashHeld);
 router.get('/:id', isSuperAdmin, getAdminById);
 router.put('/:id/salary', isSuperAdmin, updateAdminSalary);
 router.put('/:id', isSuperAdmin, updateAdmin);

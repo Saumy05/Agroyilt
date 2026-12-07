@@ -88,6 +88,15 @@ export const PERMISSION_GROUPS = [
     ]
   },
   {
+    group: 'Coupons & Vendor Offers',
+    icon: '🏷️',
+    color: 'amber',
+    keys: [
+      { key: 'offers.view', label: 'View Coupons & Vendor Offers' },
+      { key: 'offers.manage', label: 'Create Coupons, Approve / Stop Vendor Offers' }
+    ]
+  },
+  {
     group: 'Settlements & Payments',
     icon: '💰',
     color: 'emerald',

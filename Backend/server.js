@@ -268,6 +268,8 @@ app.use('/api/fcm-tokens', require('./routes/common-routes/fcmToken.routes'));
 
 // Admin routes
 app.use('/api/admin/auth', require('./routes/admin-routes/adminAuth.routes'));
+// Permission gate for the admin modules whose route files carry no check of their own (see middleware/adminModuleGate.js)
+app.use('/api/admin', require('./middleware/adminModuleGate').adminModuleGate);
 // Geographic management routes (State → District → SubDistrict)
 app.use('/api/admin', require('./routes/admin-routes/geoManagement.routes.js'));
 app.use('/api/admin', require('./routes/admin-routes/dashboard.routes'));

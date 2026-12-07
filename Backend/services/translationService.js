@@ -72,7 +72,8 @@ const cleanupCache = () => {
 };
 
 // Interval cleanup every hour
-setInterval(cleanupCache, 60 * 60 * 1000);
+// unref: this timer alone must not keep a process alive (tests and scripts exit normally; the server stays up on its own socket)
+setInterval(cleanupCache, 60 * 60 * 1000).unref();
 
 /**
  * Core Translation Function

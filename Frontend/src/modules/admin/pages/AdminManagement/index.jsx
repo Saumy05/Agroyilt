@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FiUsers, FiPlus, FiEdit2, FiTrash2, FiLock, FiUnlock, FiShield, FiMapPin,
@@ -9,7 +9,7 @@ import {
   FiChevronRight, FiPieChart, FiFileText
 } from 'react-icons/fi';
 import {
-  getAllAdmins, createAdmin, updateAdmin, deleteAdmin,
+  getAllAdmins, createAdmin, updateAdmin, deleteAdmin, getAdminCashHeld,
   toggleAdminStatus, updatePermissions, getAuditLogs, getAdminRegistrations,
   getAttributionSummary, exportAttributionData,
   getDistricts, getSubDistricts
@@ -290,7 +290,7 @@ const AdminAccessSummary = ({ form }) => {
 
 // ── Admin Form Modal ───────────────────────────────────────────────────────
 
-const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = 'basic' }) => {
+export const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = 'basic', page = false }) => {
   const stateList = states || cities || [];
   const isEdit = !!(admin?.id || admin?._id);
   const [form, setForm] = useState({
@@ -506,6 +506,13 @@ const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = '
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.name || !form.email) return toastManager.error('Name and email are required');
+    if (form.role !== 'super_admin' && form.scopeType !== 'GLOBAL_INDIA') {
+      const hasState = form.stateId || form.cityId || form.stateName;
+      if (!hasState) { setActiveTab('basic'); return toastManager.error('Pick the State this admin works in'); }
+      if (['DISTRICT', 'SUB_DISTRICT'].includes(form.scopeType) && !form.districtId && !form.districtName) { setActiveTab('basic'); return toastManager.error('Pick the District this admin works in'); }
+      if (form.scopeType === 'SUB_DISTRICT' && !form.subDistrictId && !form.subDistrictName) { setActiveTab('basic'); return toastManager.error('Pick the Sub-District this admin works in'); }
+    }
+    if (roleNeedsArea && form.scopeType === 'GLOBAL_INDIA') { setActiveTab('basic'); return toastManager.error('This role must be limited to an area'); }
     if (!isEdit && !form.password) return toastManager.error('Password is required');
     if (!isEdit && form.password.length < 6) return toastManager.error('Password must be at least 6 characters');
 
@@ -547,12 +554,14 @@ const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = '
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+    <div className={page ? 'w-full' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4'}>
       <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
+        initial={page ? false : { opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+        className={page
+          ? 'bg-white rounded-2xl shadow-sm border border-gray-100 w-full max-w-5xl mx-auto flex flex-col overflow-hidden'
+          : 'bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden'}
       >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-100 bg-gradient-to-r from-slate-800 to-slate-700">
@@ -601,8 +610,15 @@ const AdminFormModal = ({ admin, states, cities, onClose, onSave, defaultTab = '
           ))}
         </div>
 
+        {form.role !== 'super_admin' && countEnabledPermissions(form.permissions) === 0 && (
+          <div className="px-6 py-2.5 bg-amber-50 border-b border-amber-100 text-xs text-amber-800 flex items-center gap-2">
+            <FiAlertCircle className="w-4 h-4 shrink-0" />
+            No permission is ticked yet. This admin can log in but will not be able to open or do anything. Pick a role or tick permissions in the Permissions tab.
+          </div>
+        )}
+
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className={page ? 'flex-1 p-6' : 'flex-1 overflow-y-auto p-6'}>
           <form id="admin-form" onSubmit={handleSubmit}>
             {activeTab === 'basic' && (
               <div className="space-y-5">
@@ -1400,12 +1416,13 @@ const PermissionsPanel = ({ admin, onClose, onSave }) => {
 
 // ── Audit Log Drawer ───────────────────────────────────────────────────────
 
-const AuditLogDrawer = ({ onClose }) => {
+export const AuditLogDrawer = ({ onClose, page: asPage = false, adminId = '', adminName = '' }) => {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [moduleFilter, setModuleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -1437,6 +1454,8 @@ const AuditLogDrawer = ({ onClose }) => {
         page,
         limit: LIMIT,
         ...(moduleFilter ? { module: moduleFilter } : {}),
+        ...(adminId ? { adminId } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
         ...(search ? { search } : {}),
         ...(fromDate ? { startDate: fromDate } : {}),
         ...(toDate ? { endDate: `${toDate}T23:59:59.999` } : {})
@@ -1450,7 +1469,7 @@ const AuditLogDrawer = ({ onClose }) => {
     } finally {
       setLoading(false);
     }
-  }, [page, moduleFilter, search, fromDate, toDate]);
+  }, [page, moduleFilter, statusFilter, adminId, search, fromDate, toDate]);
 
   useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
@@ -1461,20 +1480,20 @@ const AuditLogDrawer = ({ onClose }) => {
   }, [searchInput]);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
+    <div className={asPage ? 'w-full' : 'fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm'}>
       <motion.div
-        initial={{ x: '100%' }}
+        initial={asPage ? false : { x: '100%' }}
         animate={{ x: 0 }}
         exit={{ x: '100%' }}
         transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-        className="w-full max-w-lg bg-white h-full flex flex-col shadow-2xl"
+        className={asPage ? 'w-full max-w-5xl mx-auto bg-white rounded-2xl border border-gray-100 shadow-sm flex flex-col overflow-hidden' : 'w-full max-w-lg bg-white h-full flex flex-col shadow-2xl'}
       >
         <div className="flex items-center justify-between p-5 border-b border-gray-100 bg-gradient-to-r from-slate-800 to-slate-700">
           <div className="flex items-center gap-3">
             <FiActivity className="w-5 h-5 text-white" />
             <div>
-              <h2 className="text-base font-bold text-white">Audit Log</h2>
-              <p className="text-xs text-slate-300">{total} {(moduleFilter || search || fromDate || toDate) ? 'matching' : 'entries recorded'}</p>
+              <h2 className="text-base font-bold text-white">Audit Log{adminName ? ` — ${adminName}` : ''}</h2>
+              <p className="text-xs text-slate-300">{total} {(moduleFilter || statusFilter || search || fromDate || toDate) ? 'matching' : 'entries recorded'}</p>
             </div>
           </div>
           <button onClick={onClose} className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center">
@@ -1498,13 +1517,19 @@ const AuditLogDrawer = ({ onClose }) => {
               <option value="">All modules</option>
               {MODULE_OPTIONS.map((m) => <option key={m} value={m}>{m.replace(/_/g, ' ')}</option>)}
             </select>
+            <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white" aria-label="Status">
+              <option value="">Any status</option>
+              <option value="SUCCESS">Success</option>
+              <option value="FAILURE">Failure</option>
+              <option value="WARNING">Warning</option>
+            </select>
             <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white" aria-label="From date" />
             <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white" aria-label="To date" />
           </div>
-          {(moduleFilter || searchInput || fromDate || toDate) && (
+          {(moduleFilter || statusFilter || searchInput || fromDate || toDate) && (
             <button
               type="button"
-              onClick={() => { setModuleFilter(''); setSearchInput(''); setSearch(''); setFromDate(''); setToDate(''); setPage(1); }}
+              onClick={() => { setModuleFilter(''); setStatusFilter(''); setSearchInput(''); setSearch(''); setFromDate(''); setToDate(''); setPage(1); }}
               className="text-xs text-blue-600 font-semibold"
             >
               Clear filters
@@ -1520,7 +1545,7 @@ const AuditLogDrawer = ({ onClose }) => {
           ) : logs.length === 0 ? (
             <div className="text-center py-16 text-gray-400">
               <FiActivity className="w-12 h-12 mx-auto mb-3 opacity-20" />
-              <p>{(moduleFilter || search || fromDate || toDate) ? 'No entries match these filters' : 'No audit entries yet'}</p>
+              <p>{(moduleFilter || statusFilter || search || fromDate || toDate) ? 'No entries match these filters' : 'No audit entries yet'}</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-50">
@@ -1575,7 +1600,7 @@ const AuditLogDrawer = ({ onClose }) => {
 };
 
 // ── Admin People Detail Modal (Full Attribution & Traceability) ────────────
-const AdminPeopleDetailModal = ({ admin, onClose }) => {
+export const AdminPeopleDetailModal = ({ admin, onClose, page: asPage = false }) => {
   const [people, setPeople] = useState([]);
   const [summary, setSummary] = useState({ totalFarmers: 0, totalVendors: 0, totalWorkers: 0, totalAll: 0 });
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, pages: 1 });
@@ -1691,12 +1716,12 @@ const AdminPeopleDetailModal = ({ admin, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div className={asPage ? 'w-full' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4'}>
       <motion.div
-        initial={{ opacity: 0, scale: 0.96 }}
+        initial={asPage ? false : { opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.96 }}
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden"
+        className={asPage ? 'bg-white rounded-2xl border border-gray-100 shadow-sm w-full max-w-6xl mx-auto flex flex-col overflow-hidden' : 'bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden'}
       >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-gray-100 bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-900 text-white">
@@ -2338,6 +2363,77 @@ const PeopleAttributionView = ({ onViewAdminPeople }) => {
 
 // ── Main Component ─────────────────────────────────────────────────────────
 
+// ── Confirm block / unblock / delete (name, consequence, reason, cash still held) ──
+const AdminActionConfirm = ({ admin, action, onClose, onDone }) => {
+  const [reason, setReason] = useState('');
+  const [held, setHeld] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const needsReason = action !== 'unblock';
+
+  useEffect(() => {
+    let alive = true;
+    getAdminCashHeld(admin._id).then((r) => alive && setHeld(r.data)).catch(() => alive && setHeld({ amount: 0, count: 0, unknown: true }));
+    return () => { alive = false; };
+  }, [admin._id]);
+
+  const blockedByCash = action === 'delete' && held && held.count > 0;
+  const copy = {
+    block: { title: 'Block this admin?', body: 'They are logged out and cannot sign in until you unblock them. Their records and cash ledger stay.', btn: 'Block admin', color: 'bg-amber-600 hover:bg-amber-700' },
+    unblock: { title: 'Unblock this admin?', body: 'They can sign in again with their existing permissions.', btn: 'Unblock admin', color: 'bg-green-600 hover:bg-green-700' },
+    delete: { title: 'Delete this admin permanently?', body: 'The account is removed and cannot be restored. People they added stay, but are no longer linked to a live account.', btn: 'Delete permanently', color: 'bg-red-600 hover:bg-red-700' }
+  }[action];
+
+  const submit = async () => {
+    if (needsReason && reason.trim().length < 3) return toastManager.error('Write a short reason');
+    setBusy(true);
+    try {
+      if (action === 'delete') await deleteAdmin(admin._id, reason.trim());
+      else await toggleAdminStatus(admin._id, reason.trim());
+      toastManager.success(action === 'delete' ? 'Admin deleted' : action === 'block' ? 'Admin blocked' : 'Admin unblocked');
+      onDone();
+      onClose();
+    } catch (err) {
+      toastManager.error(err.response?.data?.message || 'Action failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+        <h3 className="text-lg font-bold text-gray-900">{copy.title}</h3>
+        <p className="text-sm text-gray-600 mt-1"><span className="font-semibold">{admin.name}</span> · {admin.email} · {admin.role === 'super_admin' ? 'Super Admin' : 'Admin'}</p>
+        <p className="text-xs text-gray-500 mt-3">{copy.body}</p>
+
+        {held && held.count > 0 && (
+          <div className={`mt-3 p-3 rounded-xl text-xs ${blockedByCash ? 'bg-red-50 text-red-700 border border-red-100' : 'bg-amber-50 text-amber-800 border border-amber-100'}`}>
+            Holds <b>₹{held.amount}</b> of registration-fee cash not yet handed over ({held.count} payment{held.count === 1 ? '' : 's'}).
+            {blockedByCash ? ' Mark it as deposited in Field Collections before deleting. You can block the account meanwhile.' : ' Blocking does not clear it; collect it in Field Collections.'}
+          </div>
+        )}
+
+        {needsReason && (
+          <div className="mt-4">
+            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Reason *</label>
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300}
+              className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="Kept in the audit log" />
+          </div>
+        )}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button onClick={onClose} className="px-4 py-2 border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+          <button onClick={submit} disabled={busy || blockedByCash || !held}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold text-white disabled:opacity-50 ${copy.color}`}>
+            {busy ? 'Working…' : copy.btn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const AdminManagement = ({ defaultTab }) => {
   const [admins, setAdmins] = useState([]);
   const [states, setStates] = useState([]);
@@ -2348,6 +2444,7 @@ const AdminManagement = ({ defaultTab }) => {
   const [filterStatus, setFilterStatus] = useState('');
 
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const urlTab = searchParams.get('tab');
   const [mainTab, setMainTab] = useState(defaultTab || urlTab || 'admins');
 
@@ -2368,12 +2465,7 @@ const AdminManagement = ({ defaultTab }) => {
     }, { replace: true });
   };
 
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [editAdmin, setEditAdmin] = useState(null);
-  const [adminModalTab, setAdminModalTab] = useState('basic');
   const [permAdmin, setPermAdmin] = useState(null);
-  const [showAuditLog, setShowAuditLog] = useState(false);
-  const [viewingRegistrationsAdmin, setViewingRegistrationsAdmin] = useState(null);
 
   const currentAdmin = (() => {
     try { return authStorage.getUserData('admin') || {}; } catch { return {}; }
@@ -2409,28 +2501,9 @@ const AdminManagement = ({ defaultTab }) => {
   useEffect(() => { fetchAdmins(); }, [fetchAdmins]);
   useEffect(() => { fetchStates(); }, [fetchStates]);
 
-  const handleToggleStatus = async (admin) => {
-    const action = admin.isActive !== false ? 'block' : 'unblock';
-    if (!window.confirm(`Are you sure you want to ${action} "${admin.name}"?`)) return;
-    try {
-      await toggleAdminStatus(admin._id);
-      toastManager.success(`Admin ${action}ed`);
-      fetchAdmins();
-    } catch (err) {
-      toastManager.error(err.response?.data?.message || 'Failed to update status');
-    }
-  };
-
-  const handleDelete = async (admin) => {
-    if (!window.confirm(`Permanently delete admin "${admin.name}"? This cannot be undone.`)) return;
-    try {
-      await deleteAdmin(admin._id);
-      toastManager.success('Admin deleted');
-      fetchAdmins();
-    } catch (err) {
-      toastManager.error(err.response?.data?.message || 'Failed to delete');
-    }
-  };
+  const [confirmAction, setConfirmAction] = useState(null); // { admin, action }
+  const handleToggleStatus = (admin) => setConfirmAction({ admin, action: admin.isActive !== false ? 'block' : 'unblock' });
+  const handleDelete = (admin) => setConfirmAction({ admin, action: 'delete' });
 
   // Counts for stat cards
   const totalAdmins = admins.length;
@@ -2453,14 +2526,14 @@ const AdminManagement = ({ defaultTab }) => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setShowAuditLog(true)}
+            onClick={() => navigate('/admin/admin-management/audit-log')}
             className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 border border-gray-200 rounded-xl text-xs sm:text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 transition shadow-xs"
           >
             <FiActivity className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-500" />
             <span>Audit Log</span>
           </button>
           <button
-            onClick={() => { setEditAdmin(null); setShowCreateModal(true); }}
+            onClick={() => navigate('/admin/admin-management/new')}
             className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-2 sm:py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md shadow-amber-200/50 hover:from-amber-600 hover:to-orange-600 transition"
           >
             <FiPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -2523,7 +2596,7 @@ const AdminManagement = ({ defaultTab }) => {
       {mainTab === 'payroll' ? (
         <SalaryPayrollView />
       ) : mainTab === 'attribution' ? (
-        <PeopleAttributionView onViewAdminPeople={(admin) => setViewingRegistrationsAdmin(admin)} />
+        <PeopleAttributionView onViewAdminPeople={(admin) => navigate(`/admin/admin-management/${admin._id}/people`)} />
       ) : (
         <>
           {/* Stat Cards */}
@@ -2654,7 +2727,7 @@ const AdminManagement = ({ defaultTab }) => {
                         <div className="flex flex-col gap-1">
                           <button
                             type="button"
-                            onClick={() => setViewingRegistrationsAdmin(admin)}
+                            onClick={() => navigate(`/admin/admin-management/${admin._id}/people`)}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition cursor-pointer"
                             title="Click to view detailed list of onboarded people"
                           >
@@ -2710,10 +2783,7 @@ const AdminManagement = ({ defaultTab }) => {
                       <td className="px-5 py-4">
                         <button
                           type="button"
-                          onClick={() => {
-                            setAdminModalTab('compensation');
-                            setEditAdmin(admin);
-                          }}
+                          onClick={() => navigate(`/admin/admin-management/${admin._id}/edit?tab=compensation`)}
                           className="text-left group/sal p-1.5 -m-1.5 rounded-lg hover:bg-blue-50/60 transition cursor-pointer"
                           title="Click to view or edit compensation & payout information"
                         >
@@ -2770,7 +2840,7 @@ const AdminManagement = ({ defaultTab }) => {
                           <div className="flex items-center justify-end gap-1">
                             {/* Edit */}
                             <button
-                              onClick={() => setEditAdmin(admin)}
+                              onClick={() => navigate(`/admin/admin-management/${admin._id}/edit`)}
                               className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
                               title="Edit Admin"
                             >
@@ -2798,6 +2868,15 @@ const AdminManagement = ({ defaultTab }) => {
                               title={admin.isActive !== false ? 'Block Admin' : 'Unblock Admin'}
                             >
                               {admin.isActive !== false ? <FiLock className="w-4 h-4" /> : <FiUnlock className="w-4 h-4" />}
+                            </button>
+
+                            {/* What this admin did */}
+                            <button
+                              onClick={() => navigate(`/admin/admin-management/audit-log?adminId=${admin._id}&name=${encodeURIComponent(admin.name || '')}`)}
+                              className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
+                              title="View audit log"
+                            >
+                              <FiActivity className="w-4 h-4" />
                             </button>
 
                             {/* Delete */}
@@ -2828,16 +2907,9 @@ const AdminManagement = ({ defaultTab }) => {
 
       {/* ── Modals ── */}
       <AnimatePresence>
-        {(showCreateModal || editAdmin) && (
-          <AdminFormModal
-            key="admin-form"
-            admin={editAdmin ? { ...editAdmin, id: editAdmin._id } : null}
-            states={states}
-            cities={cities}
-            defaultTab={adminModalTab}
-            onClose={() => { setShowCreateModal(false); setEditAdmin(null); setAdminModalTab('basic'); }}
-            onSave={fetchAdmins}
-          />
+        {confirmAction && (
+          <AdminActionConfirm key="confirm-action" admin={confirmAction.admin} action={confirmAction.action}
+            onClose={() => setConfirmAction(null)} onDone={fetchAdmins} />
         )}
         {permAdmin && (
           <PermissionsPanel
@@ -2845,16 +2917,6 @@ const AdminManagement = ({ defaultTab }) => {
             admin={permAdmin}
             onClose={() => setPermAdmin(null)}
             onSave={fetchAdmins}
-          />
-        )}
-        {showAuditLog && (
-          <AuditLogDrawer key="audit-drawer" onClose={() => setShowAuditLog(false)} />
-        )}
-        {viewingRegistrationsAdmin && (
-          <AdminPeopleDetailModal
-            key="onboarded-peoples"
-            admin={viewingRegistrationsAdmin}
-            onClose={() => setViewingRegistrationsAdmin(null)}
           />
         )}
       </AnimatePresence>

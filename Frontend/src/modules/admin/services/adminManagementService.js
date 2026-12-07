@@ -22,13 +22,18 @@ export const updateAdmin = async (id, data) => {
   return response.data;
 };
 
-export const deleteAdmin = async (id) => {
-  const response = await api.delete(`/admin/admins/${id}`);
+export const deleteAdmin = async (id, reason = '') => {
+  const response = await api.delete(`/admin/admins/${id}`, { data: { reason } });
   return response.data;
 };
 
-export const toggleAdminStatus = async (id) => {
-  const response = await api.patch(`/admin/admins/${id}/status`);
+export const getAdminCashHeld = async (id) => {
+  const response = await api.get(`/admin/admins/${id}/cash-held`);
+  return response.data;
+};
+
+export const toggleAdminStatus = async (id, reason = '') => {
+  const response = await api.patch(`/admin/admins/${id}/status`, { reason });
   return response.data;
 };
 

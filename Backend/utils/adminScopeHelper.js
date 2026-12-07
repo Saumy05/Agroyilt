@@ -299,6 +299,16 @@ function escapeRegex(text) {
   return String(text).replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
 }
 
+/** Who did it, in the shape the audit log wants. */
+function getActorInfo(admin) {
+  return { adminId: admin?._id, adminName: admin?.name, adminEmail: admin?.email, adminRole: admin?.role };
+}
+
+/** Where the request came from, for the audit log. */
+function getAuditContext(req) {
+  return { ipAddress: req?.ip || req?.connection?.remoteAddress, userAgent: req?.headers?.['user-agent'] };
+}
+
 /**
  * Audit helper for recording admin operations
  */
@@ -332,5 +342,7 @@ module.exports = {
   verifyResourceScope,
   extractAdminScopeFields,
   addressScopeProblem,
+  getActorInfo,
+  getAuditContext,
   auditAdminAction
 };

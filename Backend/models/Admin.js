@@ -41,6 +41,8 @@ const PERMISSION_KEYS = [
   'reviews.view', 'reviews.moderate', 'support.view', 'support.reply',
   // Soil Testing
   'soiltest.view', 'soiltest.edit',
+  // Offers: coupons and vendor offers
+  'offers.view', 'offers.manage',
   // Settings (Super Admin only - kept here for schema completeness)
   'settings.view', 'settings.edit',
 ];

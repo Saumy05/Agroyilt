@@ -11,6 +11,27 @@ const Worker = require('../../models/Worker');
 const { validationResult } = require('express-validator');
 const { PERMISSION_KEYS } = require('../../models/Admin');
 const AdminRole = require('../../models/AdminRole');
+const RegistrationFeePayment = require('../../models/RegistrationFeePayment');
+
+// Registration-fee cash this admin collected and has not handed over yet
+const heldCashFor = async (adminId) => {
+  const [row] = await RegistrationFeePayment.aggregate([
+    { $match: { collectedByAdmin: new mongoose.Types.ObjectId(String(adminId)), status: 'PAID', paymentMethod: 'admin_cash', depositStatus: { $ne: 'DEPOSITED' } } },
+    { $group: { _id: null, amount: { $sum: '$amount' }, count: { $sum: 1 } } }
+  ]);
+  return { amount: Math.round((row?.amount || 0) * 100) / 100, count: row?.count || 0 };
+};
+const cleanReason = (v) => String(v || '').trim().slice(0, 300);
+
+// GET /admins/:id/cash-held  (the confirm dialog shows this before block / delete)
+const getAdminCashHeld = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid admin id' });
+    res.json({ success: true, data: await heldCashFor(req.params.id) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to check cash held' });
+  }
+};
 
 /** Resolve an optional roleId from the request. Returns { role } | { error } ; role is null when none/cleared. */
 const resolveRoleInput = async (roleId) => {
@@ -560,6 +581,12 @@ const toggleAdminStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot block primary super admin' });
     }
 
+    // Blocking someone needs a reason on record (unblocking does not)
+    const reason = cleanReason(req.body?.reason);
+    if (admin.isActive !== false && reason.length < 3) {
+      return res.status(400).json({ success: false, message: 'Give a reason for blocking this admin' });
+    }
+
     const prevStatus = admin.isActive;
     admin.isActive = !admin.isActive;
     await admin.save();
@@ -573,7 +600,7 @@ const toggleAdminStatus = async (req, res) => {
       targetModel: 'Admin',
       targetName: admin.name,
       description: `${admin.isActive ? 'Unblocked' : 'Blocked'} admin account "${admin.name}" (${admin.email})`,
-      metadata: { prevStatus, newStatus: admin.isActive }
+      metadata: { prevStatus, newStatus: admin.isActive, reason }
     });
 
     res.status(200).json({
@@ -607,6 +634,19 @@ const deleteAdmin = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot delete the primary super admin account' });
     }
 
+    const reason = cleanReason(req.body?.reason);
+    if (reason.length < 3) {
+      return res.status(400).json({ success: false, message: 'Give a reason for deleting this admin' });
+    }
+    // Cash this admin collected must be handed in first, or the ledger loses its owner
+    const held = await heldCashFor(id);
+    if (held.count > 0) {
+      return res.status(409).json({
+        success: false,
+        message: `This admin still holds ₹${held.amount} of unsettled registration-fee cash (${held.count} payment${held.count === 1 ? '' : 's'}). Mark it as deposited in Field Collections before deleting. You can block the account meanwhile.`
+      });
+    }
+
     const adminName = admin.name;
     const adminEmail = admin.email;
     await Admin.findByIdAndDelete(id);
@@ -619,7 +659,7 @@ const deleteAdmin = async (req, res) => {
       targetId: id,
       targetModel: 'Admin',
       targetName: adminName,
-      description: `Permanently deleted admin account "${adminName}" (${adminEmail})`
+      description: `Permanently deleted admin account "${adminName}" (${adminEmail}). Reason: ${reason}`
     });
 
     res.status(200).json({
@@ -1671,6 +1711,7 @@ const deleteSubDistrict = async (req, res) => {
 };
 
 module.exports = {
+  getAdminCashHeld,
   getAllAdmins,
   createAdmin,
   updateAdmin,
