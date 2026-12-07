@@ -131,6 +131,8 @@ const SettlementManagement = () => {
       }
     } catch (error) {
       toastManager.error(error.response?.data?.message || 'Failed to approve settlement');
+      // someone else may already have handled it: show the current state
+      if (error.response?.status === 400) { loadData(); closeModals(); }
     } finally {
       setActionLoading(false);
     }
@@ -148,6 +150,7 @@ const SettlementManagement = () => {
       }
     } catch (error) {
       toastManager.error(error.response?.data?.message || 'Failed to reject settlement');
+      if (error.response?.status === 400) { loadData(); closeModals(); }
     } finally {
       setActionLoading(false);
     }

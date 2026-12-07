@@ -265,6 +265,8 @@ const WithdrawalsPage = () => {
       }
     } catch (error) {
       toastManager.error(error.response?.data?.message || error.message || 'Failed to reject withdrawal');
+      // someone else may already have handled it: show the current state
+      if (error.response?.status === 400) { refreshAdminCounts(); loadWithdrawals(); closeModals(); }
     } finally {
       setActionLoading(false);
     }
