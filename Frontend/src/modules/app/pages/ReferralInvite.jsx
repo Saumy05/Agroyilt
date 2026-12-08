@@ -49,7 +49,7 @@ const ReferralInvite = () => {
   const cleanCode = useMemo(() => extractReferralCode(code), [code]);
   const [links, setLinks] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [countdown, setCountdown] = useState(2);
+  const [countdown, setCountdown] = useState(1);
 
   const isAndroidBrowser = useMemo(() => {
     return /Android/i.test(navigator.userAgent) && !flutterBridge.isFlutter;
@@ -369,7 +369,8 @@ const ReferralInvite = () => {
               <span>{isAndroidBrowser ? 'Open in Google Play Store' : 'View on Google Play Store'}</span>
             </a>
 
-            {/* Web Registration Secondary Button */}
+            {/* Web registration is desktop only: on Android the app or Play Store is the only path */}
+            {!isAndroidBrowser && (
             <a
               href={webUrl}
               onClick={() => {
@@ -398,6 +399,7 @@ const ReferralInvite = () => {
               <span>Continue in Web Browser</span>
               <FiArrowRight size={14} />
             </a>
+            )}
           </div>
 
           {/* Helpful Device Context Note */}

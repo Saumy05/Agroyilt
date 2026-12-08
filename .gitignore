@@ -57,6 +57,7 @@ build_error_output.txt
 *.json
 !package.json
 !package-lock.json
+!Frontend/public/.well-known/assetlinks.json
 debug_*.json
 inspect_*.json
 impact_report.json

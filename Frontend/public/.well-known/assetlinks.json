@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.agroyilt.app",
+      "sha256_cert_fingerprints": [
+        "3F:B8:63:D5:21:D2:B0:FD:26:1C:1F:13:08:85:F5:CF:EF:BD:6E:6A:FB:45:4A:D4:D6:20:84:C7:49:28:25:E1"
+      ]
+    }
+  }
+]
