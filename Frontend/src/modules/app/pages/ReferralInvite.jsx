@@ -27,6 +27,17 @@ const buildMarketUrl = (playUrl, code) => {
   return `market://details?id=${encodeURIComponent(appId)}${referrer}`;
 };
 
+/**
+ * Chrome on Android: open the app if it is installed and claims this link, otherwise Chrome itself goes to the
+ * fallback URL (the Play Store). The Play Store page is always the safe end of the road, never the web app.
+ */
+const buildIntentUrl = (playUrl, code) => {
+  const appId = getAppId(playUrl);
+  const path = code ? `/r/${encodeURIComponent(code)}` : '/';
+  const fallback = encodeURIComponent(buildHttpsPlayStoreUrl(playUrl, code));
+  return `intent://agroyilt.com${path}#Intent;scheme=https;package=${appId};S.browser_fallback_url=${fallback};end`;
+};
+
 const buildHttpsPlayStoreUrl = (playUrl, code) => {
   const base = playUrl || DEFAULT_PLAY_STORE;
   if (!code) return base;
@@ -78,6 +89,7 @@ const ReferralInvite = () => {
 
   const httpsPlayUrl = useMemo(() => buildHttpsPlayStoreUrl(playStoreUrl, cleanCode), [playStoreUrl, cleanCode]);
   const marketUrl = useMemo(() => buildMarketUrl(playStoreUrl, cleanCode), [playStoreUrl, cleanCode]);
+  const intentUrl = useMemo(() => buildIntentUrl(playStoreUrl, cleanCode), [playStoreUrl, cleanCode]);
   const webUrl = useMemo(() => {
     return cleanCode ? withParam(registrationUrl, `ref=${encodeURIComponent(cleanCode)}`) : registrationUrl;
   }, [registrationUrl, cleanCode]);
@@ -98,6 +110,19 @@ const ReferralInvite = () => {
     }
   };
 
+  // App if installed, else Play Store. Chrome handles the intent link itself; other browsers get the store directly.
+  const launchAppOrStore = () => {
+    const isChrome = /Chrome\//i.test(navigator.userAgent) && !/(SamsungBrowser|OPR|EdgA|Firefox)/i.test(navigator.userAgent);
+    if (isChrome) {
+      window.location.href = intentUrl;
+      return;
+    }
+    window.location.href = marketUrl;
+    setTimeout(() => {
+      if (!document.hidden) window.location.href = httpsPlayUrl;
+    }, 1200);
+  };
+
   // On Android devices, attempt auto-redirect after countdown while copying code
   useEffect(() => {
     if (!links || !isAndroidBrowser) return undefined;
@@ -109,14 +134,7 @@ const ReferralInvite = () => {
         if (prev <= 1) {
           clearInterval(timer);
           // Try market URI first (native Play Store handler), falling back to https Play Store
-          try {
-            window.location.href = marketUrl;
-            setTimeout(() => {
-              window.location.href = httpsPlayUrl;
-            }, 1200);
-          } catch {
-            window.location.href = httpsPlayUrl;
-          }
+          launchAppOrStore();
           return 0;
         }
         return prev - 1;
@@ -124,20 +142,13 @@ const ReferralInvite = () => {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [links, isAndroidBrowser, marketUrl, httpsPlayUrl]);
+  }, [links, isAndroidBrowser, marketUrl, httpsPlayUrl, intentUrl]);
 
   const handleOpenPlayStore = (e) => {
     copyCode();
     if (isAndroidBrowser) {
       e.preventDefault();
-      try {
-        window.location.href = marketUrl;
-        setTimeout(() => {
-          window.location.href = httpsPlayUrl;
-        }, 1200);
-      } catch {
-        window.location.href = httpsPlayUrl;
-      }
+      launchAppOrStore();
     }
   };
 
