@@ -21,7 +21,8 @@ const {
   toggleWorkerAvailability,
   deleteWorker,
   restoreWorker,
-  addWorker
+  addWorker,
+  transferOfflineWorker
 } = require('../../controllers/adminControllers/adminWorkerController');
 
 // Validation rules
@@ -38,6 +39,7 @@ const payWorkerValidation = [
 // Routes
 // the Payments page also lists approved workers (to pick who to pay)
 router.get('/workers', authenticate, isAdmin, requireAnyPermission('workers.view', 'payments.view'), getAllWorkers);
+router.post('/workers/:id/transfer-leader', authenticate, isAdmin, requireAnyPermission('workers.edit'), transferOfflineWorker);
 router.post('/workers', authenticate, isAdmin, requireAnyPermission('workers.create'), addWorker);
 router.get('/workers/analytics', authenticate, isAdmin, requireAnyPermission('workers.view'), getWorkerAnalytics);
 router.get('/workers/jobs', authenticate, isAdmin, requireAnyPermission('workers.view'), getAllWorkerJobs);

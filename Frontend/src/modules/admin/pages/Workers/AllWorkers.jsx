@@ -155,6 +155,8 @@ const AllWorkers = () => {
     hourlyRate: '',
     dailyRate: '',
     skills: [],
+    isOfflineMember: false, // no smartphone: works only inside a Team Leader's team
+    leaderId: '',
     hasBike: false,
     drivingLicenseNumber: '',
     aadharNumber: '',
@@ -190,6 +192,41 @@ const AllWorkers = () => {
   const [newWorker, setNewWorker] = useState(EMPTY_NEW_WORKER);
   const isSuperAdmin = (authStorage.getUserData('admin') || {}).role === 'super_admin';
   const [isAdding, setIsAdding] = useState(false);
+
+  // Team Leaders to pick from (offline workers must belong to one); loaded once when needed
+  const [leaderOptions, setLeaderOptions] = useState([]);
+  const [leadersLoaded, setLeadersLoaded] = useState(false);
+  const loadLeaders = async () => {
+    if (leadersLoaded) return;
+    try {
+      const res = await workerService.getAllWorkers({ workerType: 'TEAM_LEADER', approvalStatus: 'approved', limit: 500 });
+      setLeaderOptions((res?.data || []).filter((l) => l.isActive !== false));
+      setLeadersLoaded(true);
+    } catch (e) {
+      toast.error('Could not load team leaders');
+    }
+  };
+
+  // Move an offline worker to another leader (details modal)
+  const [transferLeaderId, setTransferLeaderId] = useState('');
+  const [isTransferring, setIsTransferring] = useState(false);
+  const handleTransfer = async () => {
+    if (!selectedWorker || !transferLeaderId) return toast.error('Choose the new Team Leader');
+    try {
+      setIsTransferring(true);
+      const res = await workerService.transferOfflineWorker(selectedWorker._id, transferLeaderId);
+      if (res.success) {
+        toast.success(res.message || 'Worker moved');
+        setTransferLeaderId('');
+        setIsDetailsModalOpen(false);
+        fetchWorkers();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to move worker');
+    } finally {
+      setIsTransferring(false);
+    }
+  };
 
   // Worker Details & Document Modal State
   const [selectedWorker, setSelectedWorker] = useState(null);
@@ -393,18 +430,25 @@ const AllWorkers = () => {
   };
 
   // Add button stays greyed out until the required fields (name + valid mobile) are filled
+  const phoneDigits = newWorker.phone.replace(/\D/g, '').slice(-10);
   const canAddWorker =
     newWorker.name.trim().length > 0 &&
-    /^[6-9]\d{9}$/.test(newWorker.phone.replace(/\D/g, '').slice(-10)) &&
+    (newWorker.isOfflineMember
+      ? !!newWorker.leaderId && (phoneDigits.length === 0 || /^[6-9]\d{9}$/.test(phoneDigits))
+      : /^[6-9]\d{9}$/.test(phoneDigits)) &&
     !getDobError(newWorker.dateOfBirth);
+  const phoneReady = newWorker.isOfflineMember || isPhoneOtpReady(newWorker, isSuperAdmin);
 
   const handleAddWorker = async (e) => {
     e.preventDefault();
     if (!newWorker.name.trim()) return toast.error('Worker full name is required');
 
     const cleanPhone = newWorker.phone.replace(/\D/g, '').slice(-10);
-    if (cleanPhone.length !== 10) return toast.error('Please enter a complete 10-digit mobile number');
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) return toast.error('Mobile number must start with 6, 7, 8, or 9');
+    if (newWorker.isOfflineMember && !newWorker.leaderId) return toast.error('Choose the Team Leader for this offline worker');
+    if (!(newWorker.isOfflineMember && cleanPhone.length === 0)) {
+      if (cleanPhone.length !== 10) return toast.error('Please enter a complete 10-digit mobile number');
+      if (!/^[6-9]\d{9}$/.test(cleanPhone)) return toast.error('Mobile number must start with 6, 7, 8, or 9');
+    }
 
     const dobError = getDobError(newWorker.dateOfBirth);
     if (dobError) return toast.error(dobError);
@@ -414,17 +458,19 @@ const AllWorkers = () => {
       return toast.error('Aadhaar number must be exactly 12 digits');
     }
 
-    if (!isPhoneOtpReady(newWorker, isSuperAdmin)) return toast.error('Verify the phone number with the OTP first');
+    if (!phoneReady) return toast.error('Verify the phone number with the OTP first');
 
     try {
       setIsAdding(true);
       const res = await workerService.addWorker({
         name: newWorker.name.trim(),
-        phone: cleanPhone,
-        email: newWorker.email.trim() || undefined,
+        phone: cleanPhone || undefined,
+        email: newWorker.isOfflineMember ? undefined : (newWorker.email.trim() || undefined),
         gender: newWorker.gender,
         dateOfBirth: newWorker.dateOfBirth,
-        workerType: newWorker.workerType,
+        workerType: newWorker.isOfflineMember ? 'WORKER' : newWorker.workerType,
+        isOfflineMember: newWorker.isOfflineMember || undefined,
+        leaderId: newWorker.isOfflineMember ? newWorker.leaderId : undefined,
         hourlyRate: Number(newWorker.hourlyRate) || 0,
         dailyRate: Number(newWorker.dailyRate) || 0,
         skills: newWorker.skills,
@@ -1057,6 +1103,33 @@ const AllWorkers = () => {
                             Active Member
                           </span>
                         </div>
+                        {selectedWorker.isOfflineMember && (
+                          <div className="w-full sm:basis-full mt-2 p-3 bg-white rounded-xl border border-amber-200 space-y-2">
+                            <p className="text-xs font-bold text-amber-800">Offline worker: move to another Team Leader</p>
+                            <div className="flex gap-2">
+                              <select
+                                value={transferLeaderId}
+                                onFocus={loadLeaders}
+                                onChange={(e) => setTransferLeaderId(e.target.value)}
+                                className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-xs bg-white"
+                              >
+                                <option value="">Select new leader</option>
+                                {leaderOptions
+                                  .filter((l) => String(l._id) !== String(selectedWorker.managedByLeaderId?._id || selectedWorker.managedByLeaderId))
+                                  .map((l) => <option key={l._id} value={l._id}>{l.name} ({l.phone})</option>)}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={handleTransfer}
+                                disabled={isTransferring || !transferLeaderId}
+                                className="px-3 py-2 rounded-lg text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300 cursor-pointer"
+                              >
+                                {isTransferring ? 'Moving...' : 'Move'}
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-gray-500">Not allowed while the worker has a job or the current leader still holds their unconfirmed pay.</p>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200/80 flex items-center gap-3 text-xs text-blue-900 font-medium">
@@ -1563,9 +1636,46 @@ const AllWorkers = () => {
                   />
                 </div>
 
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <label className="block text-xs font-bold text-gray-800">📱 Does the worker have a big Android smartphone?</label>
+                  <p className="text-[11px] text-gray-500">Yes: registered as an online worker with their own login. No (or a small phone): registered as an offline worker who works under a Team Leader.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewWorker({ ...newWorker, isOfflineMember: false, leaderId: '' })}
+                      className={`py-2 rounded-lg text-xs font-bold border cursor-pointer ${!newWorker.isOfflineMember ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200'}`}
+                    >
+                      Yes, smartphone (online)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setNewWorker({ ...newWorker, isOfflineMember: true, workerType: 'WORKER' }); loadLeaders(); }}
+                      className={`py-2 rounded-lg text-xs font-bold border cursor-pointer ${newWorker.isOfflineMember ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-gray-600 border-gray-200'}`}
+                    >
+                      No phone / small phone (offline)
+                    </button>
+                  </div>
+                  {newWorker.isOfflineMember && (
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Team Leader *</label>
+                      <select
+                        value={newWorker.leaderId}
+                        onChange={(e) => setNewWorker({ ...newWorker, leaderId: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:border-blue-500"
+                      >
+                        <option value="">{leadersLoaded ? 'Select a Team Leader' : 'Loading leaders...'}</option>
+                        {leaderOptions.map((l) => (
+                          <option key={l._id} value={l._id}>{l.name} ({l.phone})</option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-[11px] text-amber-700">The leader runs this worker's jobs and receives their pay. The worker cannot log in.</p>
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <label className="block text-xs font-medium text-gray-700">Phone Number *</label>
+                    <label className="block text-xs font-medium text-gray-700">Phone Number {newWorker.isOfflineMember ? '(Optional)' : '*'}</label>
                     <span className="text-[10px] text-gray-400 font-mono">{newWorker.phone.length}/10 digits</span>
                   </div>
                   <div className="flex rounded-lg shadow-xs">
@@ -1574,7 +1684,7 @@ const AllWorkers = () => {
                     </span>
                     <input
                       type="tel"
-                      required
+                      required={!newWorker.isOfflineMember}
                       maxLength={10}
                       value={newWorker.phone}
                       onChange={(e) => setNewWorker({ ...newWorker, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
@@ -1591,6 +1701,7 @@ const AllWorkers = () => {
                   )}
                 </div>
 
+                {!newWorker.isOfflineMember && (
                 <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">Email Address (Optional)</label>
                   <input
@@ -1601,8 +1712,10 @@ const AllWorkers = () => {
                     placeholder="Enter email address"
                   />
                 </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
+                  {!newWorker.isOfflineMember && (
                   <div>
                     <label className="block text-xs font-medium text-gray-700 mb-1">Worker Type</label>
                     <select
@@ -1614,6 +1727,7 @@ const AllWorkers = () => {
                       <option value="TEAM_LEADER">Team Leader</option>
                     </select>
                   </div>
+                  )}
                   <div>
                     <label className="block text-xs font-medium text-gray-700 mb-1">Gender</label>
                     <select
@@ -1821,12 +1935,14 @@ const AllWorkers = () => {
                   )}
                 </div>
 
-                <PhoneOtpVerify role="WORKER" value={newWorker} onChange={setNewWorker} />
+                {!newWorker.isOfflineMember && <PhoneOtpVerify role="WORKER" value={newWorker} onChange={setNewWorker} />}
 
                 <PhotoAndFeeFields role="WORKER" value={newWorker} onChange={setNewWorker} onError={toast.error} />
 
                 <p className="text-[11px] text-gray-500 bg-blue-50 border border-blue-100 rounded-lg p-2.5">
-                  The worker is approved right away. They log in with their mobile number and an OTP, then set their own MPIN.
+                  {newWorker.isOfflineMember
+                    ? 'The worker is added straight into the chosen leader\'s team. No OTP is needed because they have no app. If the registration fee is not collected now, they stay inactive until the leader pays it.'
+                    : 'The worker is approved right away. They log in with their mobile number and an OTP, then set their own MPIN.'}
                 </p>
 
                 <div className="flex gap-2 pt-1">
@@ -1839,7 +1955,7 @@ const AllWorkers = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isAdding || !canAddWorker || !isPhoneOtpReady(newWorker, isSuperAdmin)}
+                    disabled={isAdding || !canAddWorker || !phoneReady}
                     className="flex-1 px-4 py-2.5 rounded-lg text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:hover:bg-gray-300 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {isAdding ? 'Adding...' : 'Add Worker'}

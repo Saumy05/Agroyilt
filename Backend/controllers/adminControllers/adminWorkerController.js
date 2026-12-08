@@ -1,4 +1,5 @@
 const Worker = require('../../models/Worker');
+const Team = require('../../models/Team');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
 const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
@@ -1359,14 +1360,43 @@ const addWorker = async (req, res) => {
       address, city, state, pincode, district, subDistrict
     } = req.body;
 
-    if (!name || !phone) {
-      return res.status(400).json({ success: false, message: 'Name and phone are required' });
+    // No smartphone: an offline worker has no app or login and works only inside a Team Leader's team
+    const isOffline = req.body.isOfflineMember === true || req.body.isOfflineMember === 'true';
+    let offlineLeader = null;
+    let offlineTeam = null;
+    let offlineFee = null;
+
+    if (!name || (!phone && !isOffline)) {
+      return res.status(400).json({ success: false, message: isOffline ? 'Name is required' : 'Name and phone are required' });
     }
 
-    // Validate 10-digit Indian mobile number
-    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (isOffline) {
+      if (!req.body.leaderId) {
+        return res.status(400).json({ success: false, message: 'Choose the Team Leader this offline worker will work under.' });
+      }
+      offlineLeader = await Worker.findById(req.body.leaderId);
+      if (!offlineLeader || offlineLeader.workerType !== 'TEAM_LEADER' || offlineLeader.isOfflineMember || offlineLeader.approvalStatus !== 'approved' || offlineLeader.isActive === false) {
+        return res.status(400).json({ success: false, message: 'The chosen Team Leader was not found or is not active.' });
+      }
+      if (!verifyResourceScope(req.user, offlineLeader.toObject(), 'worker')) {
+        return res.status(403).json({ success: false, message: 'That Team Leader is outside your assigned area.' });
+      }
+      offlineTeam = offlineLeader.teamId ? await Team.findById(offlineLeader.teamId) : null;
+      if (!offlineTeam) {
+        offlineTeam = await Team.create({ leaderId: offlineLeader._id, name: `${offlineLeader.name}'s Team`, memberCount: 0, status: 'ACTIVE' });
+        offlineLeader.teamId = offlineTeam._id;
+        await offlineLeader.save();
+      }
+      if (offlineTeam.memberCount >= (offlineTeam.maxCapacity || 50)) {
+        return res.status(400).json({ success: false, message: `That team is full (${offlineTeam.maxCapacity || 50} members).` });
+      }
+      offlineFee = await require('../../services/offlineMemberFeeService').getWorkerFee();
+    }
+
+    // Validate 10-digit Indian mobile number (optional for an offline worker, but valid when given)
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10) || null;
     const indianMobileRegex = /^[6-9]\d{9}$/;
-    if (!cleanPhone || cleanPhone.length !== 10 || !indianMobileRegex.test(cleanPhone)) {
+    if (!(isOffline && !cleanPhone) && (!cleanPhone || cleanPhone.length !== 10 || !indianMobileRegex.test(cleanPhone))) {
       return res.status(400).json({
         success: false,
         message: 'Please provide a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
@@ -1376,7 +1406,7 @@ const addWorker = async (req, res) => {
     const dobCheck = validateDob(dateOfBirth, { required: true });
     if (!dobCheck.ok) return res.status(400).json({ success: false, message: dobCheck.message });
 
-    const existing = await Worker.findOne({ phone: cleanPhone });
+    const existing = cleanPhone ? await Worker.findOne({ phone: cleanPhone }) : null;
     if (existing) {
       return res.status(400).json({ success: false, message: 'Worker with this phone already exists' });
     }
@@ -1384,8 +1414,11 @@ const addWorker = async (req, res) => {
     const feeProblem = feeInputProblem(req.body);
     if (feeProblem) return res.status(400).json({ success: false, message: feeProblem });
 
-    // The person's phone must be verified with an OTP (super admin may skip with a reason)
-    const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'WORKER', body: req.body });
+    // The person's phone must be verified with an OTP (super admin may skip with a reason).
+    // An offline worker has no app to log in to, so there is nothing to verify.
+    const phoneCheck = isOffline
+      ? { ok: true, skipped: false, consume: async () => {} }
+      : await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'WORKER', body: req.body });
     if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
 
     // A scoped admin can only add people who live inside their assigned area
@@ -1417,9 +1450,9 @@ const addWorker = async (req, res) => {
     const worker = await Worker.create({
       name: name.trim(),
       ...(photoUrl ? { profilePhoto: photoUrl } : {}),
-      email: email || undefined, // never null: a sparse unique index still counts null, so a second worker without an email would be refused
-      phone: cleanPhone,
-      workerType: ['WORKER', 'TEAM_LEADER'].includes(workerType) ? workerType : 'WORKER',
+      email: isOffline ? undefined : (email || undefined), // never null: a sparse unique index still counts null, so a second worker without an email would be refused
+      phone: cleanPhone || undefined,
+      workerType: isOffline ? 'WORKER' : (['WORKER', 'TEAM_LEADER'].includes(workerType) ? workerType : 'WORKER'),
       gender: ['male', 'female', 'other'].includes(String(gender || '').toLowerCase()) ? String(gender).toLowerCase() : 'male',
       dateOfBirth: dobCheck.dob,
       // The model stores a list (serviceCategories); the old single `serviceCategory` field was silently dropped
@@ -1440,12 +1473,24 @@ const addWorker = async (req, res) => {
       experienceYears: exp,
       approvalStatus: 'approved',
       approvalDate: new Date(),
-      isActive: true,
-      isPhoneVerified: true,
+      // An offline worker stays inactive until the registration fee is paid (admin collects it now, or the leader pays later)
+      isActive: isOffline ? !(offlineFee.amount > 0 && !req.body.feeCollected) : true,
+      isPhoneVerified: !isOffline,
+      ...(isOffline ? {
+        isOfflineMember: true,
+        managedByLeaderId: offlineLeader._id,
+        teamId: offlineTeam._id,
+        role: 'worker',
+        status: 'active',
+        isAvailable: true,
+        verified: true,
+        registrationFeeStatus: offlineFee.amount > 0 ? 'UNPAID' : 'PAID',
+        registrationFeeVersion: offlineFee.version
+      } : {}),
       ...scopeFields,
       createdByAdmin: req.user?._id || null,
       createdByType: req.user?.role === 'super_admin' ? 'SUPER_ADMIN' : 'ADMIN',
-      creationSource: req.user?.role === 'super_admin' ? 'SUPER_ADMIN_CREATED' : 'ADMIN_CREATED',
+      creationSource: isOffline ? 'OFFLINE_MEMBER_CREATED' : (req.user?.role === 'super_admin' ? 'SUPER_ADMIN_CREATED' : 'ADMIN_CREATED'),
       createdByAdminSnapshot: req.user ? {
         adminId: req.user._id,
         name: req.user.name,
@@ -1466,12 +1511,17 @@ const addWorker = async (req, res) => {
 
     await phoneCheck.consume();
 
+    if (isOffline) {
+      await Team.updateOne({ _id: offlineTeam._id }, { $inc: { memberCount: 1 } });
+    }
+
     // The account exists now: a fee-recording problem must not look like a failed signup (a retry would say "already exists")
     let feeNote = '';
     let feeWarning = '';
     if (req.body.feeCollected) {
       try {
         const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference });
+        if (fee.collected && isOffline && !worker.isActive) { worker.isActive = true; await worker.save(); }
         if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
       } catch (feeErr) {
         console.error('Add worker: fee record failed:', feeErr);
@@ -1484,7 +1534,7 @@ const addWorker = async (req, res) => {
       req,
       'CREATE_WORKER',
       'WORKER_MANAGEMENT',
-      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${worker.workerType}].${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
+      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${isOffline ? `OFFLINE member of ${offlineLeader.name}` : worker.workerType}].${feeNote}${isOffline ? ' No phone OTP (offline worker).' : phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
       worker._id,
       'Worker',
       worker.name
@@ -1492,7 +1542,9 @@ const addWorker = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: `Worker added successfully.${feeWarning}`,
+      message: isOffline
+        ? `Offline worker added to ${offlineLeader.name}'s team.${worker.isActive ? '' : ` The ₹${offlineFee.amount} registration fee is still unpaid, so they stay inactive until the leader pays it.`}${feeWarning}`
+        : `Worker added successfully.${feeWarning}`,
       data: worker
     });
   } catch (error) {
@@ -1501,7 +1553,104 @@ const addWorker = async (req, res) => {
   }
 };
 
+/**
+ * Move an offline worker to another Team Leader (admin only).
+ * Offline workers have no login, so only an admin can re-home them.
+ */
+const transferOfflineWorker = async (req, res) => {
+  try {
+    const { leaderId } = req.body;
+    if (!leaderId) return res.status(400).json({ success: false, message: 'Choose the new Team Leader.' });
+
+    const member = await Worker.findById(req.params.id);
+    if (!member || !member.isOfflineMember) {
+      return res.status(404).json({ success: false, message: 'Offline worker not found.' });
+    }
+    if (!verifyResourceScope(req.user, member.toObject(), 'worker')) {
+      return res.status(403).json({ success: false, message: 'This worker is outside your assigned area.' });
+    }
+    if (String(member.managedByLeaderId) === String(leaderId)) {
+      return res.status(400).json({ success: false, message: 'The worker is already in that leader\'s team.' });
+    }
+
+    const newLeader = await Worker.findById(leaderId);
+    if (!newLeader || newLeader.workerType !== 'TEAM_LEADER' || newLeader.isOfflineMember || newLeader.approvalStatus !== 'approved' || newLeader.isActive === false) {
+      return res.status(400).json({ success: false, message: 'The new Team Leader was not found or is not active.' });
+    }
+    if (!verifyResourceScope(req.user, newLeader.toObject(), 'worker')) {
+      return res.status(403).json({ success: false, message: 'That Team Leader is outside your assigned area.' });
+    }
+
+    // Not while the worker is on a job
+    const activeJob = await Booking.findOne({
+      $or: [{ workerId: member._id }, { assignedWorkers: member._id }, { selectedWorkers: member._id }],
+      status: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.ASSIGNED, BOOKING_STATUS.JOURNEY_STARTED, BOOKING_STATUS.VISITED, BOOKING_STATUS.IN_PROGRESS] }
+    }).select('_id');
+    const IndWorkerAssignment = require('../../models/IndWorkerAssignment');
+    const openAssignment = await IndWorkerAssignment.findOne({
+      workerId: member._id,
+      assignmentStatus: 'CONFIRMED'
+    }).select('_id');
+    if (activeJob || openAssignment) {
+      return res.status(400).json({ success: false, message: 'This worker has a job in progress. Transfer them after it finishes.' });
+    }
+
+    // Pay the old leader still holds for this worker must be handed over first
+    const MemberPayout = require('../../models/MemberPayout');
+    const heldPayout = await MemberPayout.findOne({ memberId: member._id, status: 'HELD' }).select('_id amount');
+    if (heldPayout) {
+      return res.status(400).json({ success: false, message: 'The current leader still holds unconfirmed pay for this worker. Settle it first, then transfer.' });
+    }
+
+    let newTeam = newLeader.teamId ? await Team.findById(newLeader.teamId) : null;
+    if (!newTeam) {
+      newTeam = await Team.create({ leaderId: newLeader._id, name: `${newLeader.name}'s Team`, memberCount: 0, status: 'ACTIVE' });
+      newLeader.teamId = newTeam._id;
+      await newLeader.save();
+    }
+    if (newTeam.memberCount >= (newTeam.maxCapacity || 50)) {
+      return res.status(400).json({ success: false, message: `That team is full (${newTeam.maxCapacity || 50} members).` });
+    }
+
+    const oldLeaderId = member.managedByLeaderId;
+    const oldTeamId = member.teamId;
+    member.managedByLeaderId = newLeader._id;
+    member.teamId = newTeam._id;
+    await member.save();
+    await Team.updateOne({ _id: newTeam._id }, { $inc: { memberCount: 1 } });
+    if (oldTeamId) {
+      await Team.updateOne({ _id: oldTeamId, memberCount: { $gt: 0 } }, { $inc: { memberCount: -1 } });
+    }
+
+    const oldLeader = oldLeaderId ? await Worker.findById(oldLeaderId).select('name') : null;
+    for (const [to, msg] of [
+      [oldLeaderId, `${member.name} was moved to another team by admin.`],
+      [newLeader._id, `${member.name} was added to your team by admin.`]
+    ]) {
+      if (!to) continue;
+      try {
+        await createNotification({
+          workerId: to, type: 'team_member_removed', title: 'Team update', message: msg,
+          relatedId: member._id, relatedType: 'worker', data: { memberId: member._id }
+        });
+      } catch (e) { console.warn('transferOfflineWorker notify failed:', e.message); }
+    }
+
+    await auditAdminAction(
+      req, 'TRANSFER_OFFLINE_WORKER', 'WORKER_MANAGEMENT',
+      `Moved offline worker "${member.name}" from ${oldLeader?.name || 'no leader'} to ${newLeader.name}.`,
+      member._id, 'Worker', member.name
+    );
+
+    res.json({ success: true, message: `${member.name} now works under ${newLeader.name}.`, data: { memberId: member._id, leaderId: newLeader._id } });
+  } catch (error) {
+    console.error('Admin transfer offline worker error:', error);
+    res.status(500).json({ success: false, message: 'Failed to transfer worker: ' + error.message });
+  }
+};
+
 module.exports = {
+  transferOfflineWorker,
   getAllWorkers,
   getWorkerDetails,
   getOpenWorkerRequests,

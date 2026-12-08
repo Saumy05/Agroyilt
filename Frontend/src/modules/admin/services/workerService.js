@@ -75,6 +75,12 @@ export const workerService = {
   /**
    * Restore soft-deleted worker
    */
+  // Move an offline worker to another Team Leader
+  transferOfflineWorker: async (id, leaderId) => {
+    const response = await api.post(`/admin/workers/${id}/transfer-leader`, { leaderId });
+    return response.data;
+  },
+
   restoreWorker: async (id) => {
     const response = await api.patch(`/admin/workers/${id}/restore`);
     return response.data;
