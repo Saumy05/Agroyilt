@@ -28,14 +28,14 @@ const buildMarketUrl = (playUrl, code) => {
 };
 
 /**
- * Chrome on Android: open the app if it is installed and claims this link, otherwise Chrome itself goes to the
- * fallback URL (the Play Store). The Play Store page is always the safe end of the road, never the web app.
+ * Chrome on Android: launch the installed app (works without the app claiming this link), otherwise Chrome itself goes
+ * to the fallback URL (the Play Store). The Play Store page is always the safe end of the road, never the web app.
+ * Once the app claims agroyilt.com/r/ as a verified App Link, Android opens it before this page even loads.
  */
 const buildIntentUrl = (playUrl, code) => {
   const appId = getAppId(playUrl);
-  const path = code ? `/r/${encodeURIComponent(code)}` : '/';
   const fallback = encodeURIComponent(buildHttpsPlayStoreUrl(playUrl, code));
-  return `intent://agroyilt.com${path}#Intent;scheme=https;package=${appId};S.browser_fallback_url=${fallback};end`;
+  return `intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${appId};S.browser_fallback_url=${fallback};end`;
 };
 
 const buildHttpsPlayStoreUrl = (playUrl, code) => {
