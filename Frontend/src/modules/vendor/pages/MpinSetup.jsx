@@ -5,6 +5,7 @@ import { toastManager } from '../../../utils/toastManager';
 // authService exports vendorAuthService, let's import it
 import { vendorAuthService } from '../../../services/authService';
 import authStorage from '../../../utils/authStorage';
+import { redirectToFeeIfDue } from '../../../utils/registrationFeeRedirect';
 import LogoLoader from '../../../components/common/LogoLoader';
 
 const VendorMpinSetup = () => {
@@ -135,6 +136,7 @@ const VendorMpinSetup = () => {
           authStorage.clearAuthSession('vendor');
           navigate('/vendor/login', { replace: true });
         } else {
+          if (isFirstTime && await redirectToFeeIfDue('vendor', navigate)) return;
           if (isFirstTime) {
             toastManager.success('Welcome! Your Vendor account is ready.');
           }
@@ -208,7 +210,7 @@ const VendorMpinSetup = () => {
             {isFirstTime && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const vendorData = authStorage.getUserData('vendor') || {};
                   const approvalStatus = location.state?.approvalStatus || vendorData.approvalStatus;
                   if (approvalStatus !== 'approved') {
@@ -216,6 +218,7 @@ const VendorMpinSetup = () => {
                     authStorage.clearAuthSession('vendor');
                     navigate('/vendor/login', { replace: true });
                   } else {
+                    if (await redirectToFeeIfDue('vendor', navigate)) return;
                     navigate('/vendor', { replace: true });
                   }
                 }}

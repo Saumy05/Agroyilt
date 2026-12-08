@@ -5,6 +5,7 @@ import { toastManager } from '../../../utils/toastManager';
 import { userAuthService } from '../../../services/authService';
 import LogoLoader from '../../../components/common/LogoLoader';
 import authStorage from '../../../utils/authStorage';
+import { redirectToFeeIfDue } from '../../../utils/registrationFeeRedirect';
 
 const MpinSetup = () => {
   const navigate = useNavigate();
@@ -108,6 +109,7 @@ const MpinSetup = () => {
 
         if (isFirstTime) {
           if (approvalStatus === 'approved') {
+            if (await redirectToFeeIfDue('user', navigate)) return;
             toastManager.success('Account ready! Welcome to Agroyilt.');
             navigate('/user', { replace: true });
           } else {
@@ -180,7 +182,10 @@ const MpinSetup = () => {
             {isFirstTime && (
               <button
                 type="button"
-                onClick={() => navigate('/user', { replace: true })}
+                onClick={async () => {
+                  if (await redirectToFeeIfDue('user', navigate)) return;
+                  navigate('/user', { replace: true });
+                }}
                 className="w-full py-3 text-sm font-semibold text-gray-500 hover:text-gray-800 transition-colors"
               >
                 Skip for now

@@ -5,6 +5,7 @@ import { toastManager } from '../../../utils/toastManager';
 // authService exports workerAuthService, let's import it
 import { workerAuthService } from '../../../services/authService';
 import authStorage from '../../../utils/authStorage';
+import { redirectToFeeIfDue } from '../../../utils/registrationFeeRedirect';
 import { goToLoginAfterRegistration } from '../../../utils/navigation';
 import LogoLoader from '../../../components/common/LogoLoader';
 import { themeColors } from '../../../theme';
@@ -112,6 +113,7 @@ const WorkerMpinSetup = () => {
           authStorage.clearAuthSession('worker');
           goToLoginAfterRegistration(navigate);
         } else {
+          if (isFirstTime && await redirectToFeeIfDue('worker', navigate)) return;
           if (isFirstTime) {
             toastManager.success('Welcome! Please complete your profile with your skills, location, and rates.');
             navigate('/worker/profile/edit', { replace: true, state: { isNewRegistration: true } });
@@ -181,7 +183,7 @@ const WorkerMpinSetup = () => {
             {isFirstTime && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const workerData = authStorage.getUserData('worker') || {};
                   const approval = location.state?.approvalStatus || workerData.approvalStatus || 'pending';
                   if (approval !== 'approved') {
@@ -189,6 +191,7 @@ const WorkerMpinSetup = () => {
                     authStorage.clearAuthSession('worker');
                     goToLoginAfterRegistration(navigate);
                   } else {
+                    if (await redirectToFeeIfDue('worker', navigate)) return;
                     navigate('/worker', { replace: true });
                   }
                 }}
