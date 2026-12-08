@@ -43,10 +43,13 @@ const sourceLangOf = (value, target) => {
   return null;
 };
 
+// The admin management portal stays in English, except pages field officers work in daily
+const TRANSLATED_ADMIN_PAGES = ['/admin/field-collections'];
+
 const AutoTranslate = () => {
   const { currentCode } = useLanguage();
-  // The admin management portal stays in English
-  const isAdmin = useLocation().pathname.startsWith('/admin');
+  const pathname = useLocation().pathname;
+  const isAdmin = pathname.startsWith('/admin') && !TRANSLATED_ADMIN_PAGES.some((p) => pathname.startsWith(p));
 
   useLayoutEffect(() => {
     if (!currentCode || currentCode === 'en' || isAdmin || typeof document === 'undefined') return undefined;

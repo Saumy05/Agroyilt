@@ -42,6 +42,17 @@ const resolveRoleInput = async (roleId) => {
   return role ? { role } : { error: 'Role not found' };
 };
 /** A role that requires an area cannot be given to an admin whose scope is the whole country. Returns an error text or ''. */
+
+// Per-admin cash-hold limit from a form value: '' / null / undefined = use the global default (null), else a whole number >= 0.
+// Returns { value } or { error }.
+const parseCashLimit = (raw) => {
+  if (raw === undefined) return { skip: true };
+  if (raw === null || raw === '') return { value: null };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return { error: 'Cash limit must be 0 or more (leave empty to use the default)' };
+  return { value: Math.round(n) };
+};
+
 const areaProblem = (role, scopeType) => {
   if (!role?.requiresArea) return '';
   if (['STATE', 'DISTRICT', 'SUB_DISTRICT'].includes(scopeType)) return '';
@@ -194,6 +205,9 @@ const createAdmin = async (req, res) => {
       });
     }
 
+    const cashLimit = parseCashLimit(req.body.cashHoldLimit);
+    if (cashLimit.error) return res.status(400).json({ success: false, message: cashLimit.error });
+
     const roleInput = await resolveRoleInput(req.body.roleId);
     if (roleInput.error) return res.status(400).json({ success: false, message: roleInput.error });
     if (role !== 'super_admin') {
@@ -254,6 +268,7 @@ const createAdmin = async (req, res) => {
       subDistrictId: subDistrictId || null,
       subDistrictName: subDistrictName || '',
       permissions: resolvedPermissions,
+      cashHoldLimit: cashLimit.skip ? null : cashLimit.value,
       createdBy: req.user._id,
       salary: req.body.salary && typeof req.body.salary === 'object' ? {
         baseSalary: Number(req.body.salary.baseSalary) >= 0 ? Number(req.body.salary.baseSalary) : 0,
@@ -326,6 +341,9 @@ const updateAdmin = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot demote yourself' });
     }
 
+    const cashLimit = parseCashLimit(req.body.cashHoldLimit);
+    if (cashLimit.error) return res.status(400).json({ success: false, message: cashLimit.error });
+
     // Email uniqueness
     if (email && email.toLowerCase().trim() !== admin.email) {
       const existing = await Admin.findOne({ email: email.toLowerCase().trim() });
@@ -370,6 +388,7 @@ const updateAdmin = async (req, res) => {
     }
 
     admin.scopeType = newScopeType;
+    if (!cashLimit.skip) admin.cashHoldLimit = cashLimit.value;
 
     if (stateId !== undefined) admin.stateId = stateId || null;
     if (stateName !== undefined) admin.stateName = stateName || '';

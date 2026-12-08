@@ -78,6 +78,12 @@ const settingsSchema = new mongoose.Schema({
     min: 0,
     max: 100
   },
+  // Most registration-fee cash (Rs) a field admin may hold before handing it over online. 0 = no limit. A per-admin value overrides it.
+  fieldCashHoldLimit: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
   // Highest discount a vendor's own offer may give, as % of the service price (applies to flat ₹ offers too)
   maxVendorOfferPercentage: {
     type: Number,

@@ -133,6 +133,19 @@ exports.razorpayWebhook = async (req, res) => {
       }
     }
 
+    // ── A field admin paying the registration-fee cash they hold ──
+    if (paymentEntity.order_id) {
+      const cashOutcome = await require('../../services/fieldCashDepositService').handleCapturedPayment({
+        orderId: paymentEntity.order_id, paymentId: gatewayTransactionId, amountPaise: Number(paymentEntity.amount) || 0
+      });
+      if (cashOutcome.handled) {
+        logEntry.processedStatus = 'processed';
+        if (cashOutcome.note) logEntry.errorDetails = cashOutcome.note;
+        await logEntry.save();
+        return res.status(200).send('OK');
+      }
+    }
+
     // ── Independent-worker bookings / extensions: same single-shot path as POST .../verify-payment ──
     // (covers the app dying after the farmer paid; whichever of verify / webhook arrives first wins)
     if (paymentEntity.order_id) {

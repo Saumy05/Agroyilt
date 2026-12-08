@@ -3,6 +3,9 @@ const Admin = require('../../models/Admin');
 const AdminAuditLog = require('../../models/AdminAuditLog');
 const AdminCashDeposit = require('../../models/AdminCashDeposit');
 const RegistrationFeePayment = require('../../models/RegistrationFeePayment');
+const Settings = require('../../models/Settings');
+const cashLimit = require('../../utils/fieldCashLimit');
+const depositService = require('../../services/fieldCashDepositService');
 
 /**
  * Field collections: the registration fees admins (Site Managers) collected while adding farmers, workers and vendors.
@@ -36,13 +39,17 @@ const getSummary = async (req, res) => {
       }
     ]);
     const admins = await Admin.find({ _id: { $in: rows.map((r) => r._id) } })
-      .select('name email role isActive scopeType stateName districtName subDistrictName').lean();
+      .select('name email role isActive scopeType stateName districtName subDistrictName cashHoldLimit').lean();
+    const globalLimit = Math.max(0, Number((await Settings.findOne({ type: 'global' }).select('fieldCashHoldLimit').lean())?.fieldCashHoldLimit) || 0);
     const byId = Object.fromEntries(admins.map((a) => [String(a._id), a]));
 
     const data = rows.map((r) => {
       const a = byId[String(r._id)] || {};
+      const own = a.cashHoldLimit !== null && a.cashHoldLimit !== undefined;
+      const limit = own ? Math.max(0, Number(a.cashHoldLimit) || 0) : globalLimit;
       return {
         adminId: r._id,
+        cashLimit: limit, cashLimitIsOwn: own, overLimit: limit > 0 && num(r.cashHeld) >= limit,
         name: a.name || 'Removed admin', email: a.email || '', isActive: a.isActive !== false,
         scopeType: a.scopeType, area: a.subDistrictName || a.districtName || a.stateName || '',
         count: r.count, total: num(r.total), cashTotal: num(r.cashTotal), onlineTotal: num(r.onlineTotal),
@@ -114,6 +121,7 @@ const getLedger = async (req, res) => {
     ]);
     if (!admin) return res.status(404).json({ success: false, message: 'Admin not found' });
     const t = totalsRow[0] || {};
+    const cash = await cashLimit.getCashState(await Admin.findById(adminId).select('role cashHoldLimit').lean().then((a) => ({ ...a, _id: adminId })));
 
     res.json({
       success: true,
@@ -122,6 +130,7 @@ const getLedger = async (req, res) => {
         count: t.count || 0, total: num(t.total), cashTotal: num(t.cashTotal), onlineTotal: num(t.onlineTotal),
         cashHeld: num(t.cashHeld), cashDeposited: num((t.cashTotal || 0) - (t.cashHeld || 0))
       },
+      cash,
       rows,
       deposits,
       pagination: { total, page: pageNo, limit: lim, pages: Math.ceil(total / lim) }
@@ -181,4 +190,26 @@ const markDeposited = async (req, res) => {
   }
 };
 
-module.exports = { getSummary, getLedger, markDeposited };
+// POST /api/admin/field-collections/me/pay/initiate   (the admin pays the cash they hold, online)
+const payInitiate = async (req, res) => {
+  try {
+    const data = await depositService.initiate(req.user);
+    res.status(201).json({ success: true, data });
+  } catch (e) {
+    if (!e.status) console.error('[fieldCollections.payInitiate]', e);
+    res.status(e.status || 500).json({ success: false, message: e.status ? e.message : 'Could not start the payment.' });
+  }
+};
+
+// POST /api/admin/field-collections/me/pay/verify   body: Razorpay's order id, payment id, signature
+const payVerify = async (req, res) => {
+  try {
+    const out = await depositService.verify(req.user, req.body || {});
+    res.json({ success: true, message: 'Payment received. Your cash is now cleared.', data: { already: !!out.already } });
+  } catch (e) {
+    if (!e.status) console.error('[fieldCollections.payVerify]', e);
+    res.status(e.status || 500).json({ success: false, message: e.status ? e.message : 'Could not confirm the payment.' });
+  }
+};
+
+module.exports = { getSummary, getLedger, markDeposited, payInitiate, payVerify };

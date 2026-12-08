@@ -4,6 +4,7 @@ export const ADMIN_SETTINGS_INDEX = [
   { label: 'Vendor Commission', view: 'financial', field: 'bookingCommissionPercentage', keywords: 'platform cut fee percentage vendor booking' },
   { label: 'Worker Commission', view: 'financial', field: 'workerCommissionPercentage', keywords: 'platform cut fee percentage worker earnings' },
   { label: 'Land Lease Commission', view: 'financial', field: 'landLeaseCommissionPercentage', keywords: 'landowner rent crop share percentage' },
+  { label: 'Field Admin Cash Limit', view: 'financial', field: 'fieldCashHoldLimit', keywords: 'site manager field officer cash hold limit registration fee collect deposit' },
   { label: 'Vendor Booking Platform Fee', view: 'financial', field: 'machineryPlatformFeePercentage', keywords: 'charge percentage machinery vendor rental tractor farmer fee platform' },
   { label: 'Maximum Vendor Offer', view: 'financial', field: 'maxVendorOfferPercentage', keywords: 'vendor offer discount maximum cap percentage promotion' },
   { label: 'Worker Booking Platform Fee', view: 'financial', field: 'workerPlatformChargePercentage', keywords: 'charge percentage worker booking' },

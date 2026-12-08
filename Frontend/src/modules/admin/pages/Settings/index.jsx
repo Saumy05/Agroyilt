@@ -32,6 +32,7 @@ const AdminSettings = () => {
     workerCommissionPercentage: 10,
     workerPlatformChargePercentage: 1,
     machineryPlatformFeePercentage: 0,
+    fieldCashHoldLimit: 0,
     maxVendorOfferPercentage: 50,
     landLeaseCommissionPercentage: 2,
     landLeaseFixedRentEnabled: 1,
@@ -388,6 +389,7 @@ const AdminSettings = () => {
             workerCommissionPercentage: res.settings.workerCommissionPercentage ?? 10,
             workerPlatformChargePercentage: res.settings.workerPlatformChargePercentage ?? 1,
             machineryPlatformFeePercentage: res.settings.machineryPlatformFeePercentage ?? 0,
+            fieldCashHoldLimit: res.settings.fieldCashHoldLimit ?? 0,
             maxVendorOfferPercentage: res.settings.maxVendorOfferPercentage ?? 50,
             landLeaseCommissionPercentage: res.settings.landLeaseCommissionPercentage ?? 2,
             landLeaseFixedRentEnabled: res.settings.landLeaseFixedRentEnabled === false ? 0 : 1,
@@ -1457,6 +1459,21 @@ const AdminSettings = () => {
                       />
                       <p className="text-[10px] text-gray-400 mt-1">
                         Charged to the farmer on top of a vendor's machinery booking (before GST) and kept entirely by the platform. The vendor's earnings don't change. 0 = no fee. Applies to new bookings; bookings already made keep their rate.
+                      </p>
+                    </div>
+
+                    {/* Cash a field admin may hold */}
+                    <div className="md:col-span-1">
+                      <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Field Admin Cash Limit (₹)</label>
+                      <input
+                        type="number" name="fieldCashHoldLimit"
+                        value={financialSettings.fieldCashHoldLimit}
+                        onChange={handleFinancialChange}
+                        min="0" step="1"
+                        className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-all font-bold text-gray-800"
+                      />
+                      <p className="text-[10px] text-gray-400 mt-1">
+                        Most registration-fee cash a Site Manager / field admin may hold. Once they reach it they cannot take more fee in cash until they pay the cash online from their Field Collections page. 0 = no limit. You can set a different limit for one admin on their Edit Admin page; that one is used instead of this.
                       </p>
                     </div>
 

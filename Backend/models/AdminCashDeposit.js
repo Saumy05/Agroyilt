@@ -13,7 +13,11 @@ const adminCashDepositSchema = new mongoose.Schema({
   reference: { type: String, trim: true, maxlength: 120, default: '' }, // bank / UPI reference or receipt number
   note: { type: String, trim: true, maxlength: 300, default: '' },
   receivedAt: { type: Date, default: Date.now },
-  receivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', required: true }
+  // 'cash_received': the super admin took the cash in person. 'online': the admin paid it by Razorpay from their own phone.
+  method: { type: String, enum: ['cash_received', 'online'], default: 'cash_received' },
+  gatewayOrderId: { type: String, default: null },
+  gatewayPaymentId: { type: String, default: null },
+  receivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null } // empty for an online payment
 }, { timestamps: true });
 
 module.exports = mongoose.model('AdminCashDeposit', adminCashDepositSchema);

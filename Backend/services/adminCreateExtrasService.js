@@ -118,6 +118,10 @@ const feeCollectionCheck = async ({ admin, body = {}, role, phone }) => {
     if (!isSuper && !admin?.permissions?.['fees.collectCash']) {
       return { problem: { status: 403, message: 'You are not allowed to take the registration fee in cash. Use the payment QR instead.' }, qr: null };
     }
+    // Cash limit: the admin must hand over what they hold before taking more
+    const fee = await require('./registrationFeeQrService').feeFor(role);
+    const limitMsg = await require('../utils/fieldCashLimit').cashLimitProblem(admin, fee.amount);
+    if (limitMsg) return { problem: { status: 403, message: limitMsg, code: 'CASH_LIMIT' }, qr: null };
     return { problem: null, qr: null };
   }
   if (method === 'online') {

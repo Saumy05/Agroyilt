@@ -65,6 +65,7 @@ exports.updateSettings = async (req, res, next) => {
       workerAutoApproval,
       workerPlatformChargePercentage,
       machineryPlatformFeePercentage,
+      fieldCashHoldLimit,
       maxVendorOfferPercentage,
       workerRoutingMode,
       teamLeaderPriorityMinutes,
@@ -232,6 +233,13 @@ exports.updateSettings = async (req, res, next) => {
           return res.status(400).json({ success: false, message: 'Maximum vendor offer must be between 1 and 100%' });
         }
         settings.maxVendorOfferPercentage = val;
+      }
+      if (fieldCashHoldLimit !== undefined) {
+        const val = Number(fieldCashHoldLimit);
+        if (!Number.isFinite(val) || val < 0) {
+          return res.status(400).json({ success: false, message: 'Field cash limit must be 0 or more (0 = no limit)' });
+        }
+        settings.fieldCashHoldLimit = Math.round(val);
       }
       if (machineryPlatformFeePercentage !== undefined) {
         const val = Number(machineryPlatformFeePercentage);

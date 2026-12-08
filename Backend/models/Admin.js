@@ -169,6 +169,14 @@ const adminSchema = new mongoose.Schema({
     type: Date
   },
 
+  // Most registration-fee cash (Rs) this admin may hold before handing it over online.
+  // null = use the global default (Settings.fieldCashHoldLimit); 0 = no limit for this admin.
+  cashHoldLimit: {
+    type: Number,
+    default: null,
+    min: 0
+  },
+
   // ── Salary & Incentive Configuration (Super Admin Managed) ────────────────
   salary: {
     baseSalary: {
@@ -300,6 +308,7 @@ adminSchema.methods.toPublicJSON = function () {
     cityName: this.cityName,
     permissions: this.permissions || {},
     salary: this.salary || {},
+    cashHoldLimit: this.cashHoldLimit ?? null,
     isActive: this.isActive,
     lastLogin: this.lastLogin,
     createdBy: this.createdBy,

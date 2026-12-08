@@ -93,7 +93,7 @@ const AdminHeader = ({ onMenuClick }) => {
       { path: '/admin/agreements', title: 'Lease Agreements', description: 'Track signing status, audit trails and disputes, and manage the agreement wording' },
       { path: '/admin/soil-tests', title: 'Soil Testing', description: 'Manage and monitor soil testing requests' },
       { path: '/admin/roles', title: 'Roles', description: 'Save sets of permissions (Support Agent, Site Manager…) and reuse them when creating admins' },
-      { path: '/admin/field-collections', title: 'Field Collections', description: 'Registration fees collected by Site Managers, and the cash they still hold' },
+      { path: '/admin/field-collections', title: 'Field Collections', description: 'Registration fees collected and cash held' },
       { path: '/admin/admin-management', title: 'Admin Management', description: 'Configure admins, track lead attribution & record monthly salary' },
       { path: '/admin/equipment-approvals', title: 'Machinery Approvals', description: 'Review and approve machinery listings submitted by vendors' },
       { path: '/admin/vendor-offers', title: 'Vendor Offers', description: 'Approve, reject or stop the discounts vendors run on their own machines' },
@@ -205,7 +205,7 @@ const AdminHeader = ({ onMenuClick }) => {
           />
           <div className="min-w-0">
             <h1 className="text-lg sm:text-2xl font-bold text-gray-800 mb-0.5 sm:mb-1 truncate">{title}</h1>
-            <p className="text-[10px] sm:text-xs text-gray-500 font-medium truncate hidden sm:block">{description}</p>
+            <p className="text-[10px] sm:text-xs text-gray-500 font-medium line-clamp-2 leading-snug hidden sm:block">{description}</p>
           </div>
         </div>
 

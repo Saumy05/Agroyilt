@@ -309,6 +309,8 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
     subDistrictId: admin?.subDistrictId?._id || admin?.subDistrictId || '',
     subDistrictName: admin?.subDistrictName || '',
     roleId: admin?.roleId?._id || admin?.roleId || '',
+    // '' = use the default limit from Settings
+    cashHoldLimit: admin?.cashHoldLimit === null || admin?.cashHoldLimit === undefined ? '' : String(admin.cashHoldLimit),
     permissions: { ...buildDefaultPermissions(), ...(admin?.permissions || {}) },
     salary: {
       baseSalary: admin?.salary?.baseSalary !== undefined && admin?.salary?.baseSalary !== 0 ? admin.salary.baseSalary : '',
@@ -520,6 +522,7 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
     try {
       const payload = {
         ...form,
+        cashHoldLimit: form.cashHoldLimit === '' ? null : Number(form.cashHoldLimit),
         salary: {
           ...form.salary,
           baseSalary: form.salary.baseSalary === '' ? 0 : Number(form.salary.baseSalary),
@@ -895,6 +898,24 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
                     </div>
                   );
                 })()}
+
+                {/* Cash limit for registration fees taken in cash */}
+                {form.role !== 'super_admin' && (
+                  <div className="rounded-xl border border-gray-200 bg-gray-50 p-3">
+                    <label className="block text-xs font-semibold text-gray-500 uppercase mb-1.5">Cash limit for this admin (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={form.cashHoldLimit}
+                      onChange={(e) => setForm(p => ({ ...p, cashHoldLimit: e.target.value }))}
+                      className="w-full sm:w-64 px-4 py-2.5 border border-gray-200 rounded-xl text-sm font-bold text-gray-900 focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+                      placeholder="Empty = use the default limit"
+                    />
+                    <p className="text-[11px] text-gray-500 mt-1.5">
+                      Most registration-fee cash this admin may hold before paying it to the company online. Leave empty to use the default from Settings. 0 = no limit for this admin.
+                    </p>
+                  </div>
+                )}
 
                 {/* Base Salary & Frequency & Status */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
