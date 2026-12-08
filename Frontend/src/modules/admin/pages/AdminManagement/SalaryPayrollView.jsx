@@ -64,14 +64,20 @@ function CopyBtn({ value, label = "Copy" }) {
 }
 
 function RecordPaymentModal({ admin, onClose, onSuccess }) {
-  const payableAmount = admin?.currentMonth?.liveEstimatedTotal || 0;
   const existingPayroll = admin?.payrollRecord;
+  // After a part payment only the balance is still payable
+  const payableAmount = (existingPayroll && Number(existingPayroll.paidAmount) > 0)
+    ? Number(existingPayroll.remainingAmount) || 0
+    : (admin?.currentMonth?.liveEstimatedTotal || 0);
 
   const [form, setForm] = useState({
     amount: payableAmount ? String(payableAmount) : "",
     paymentDate: new Date().toISOString().split("T")[0],
     paymentMethod: "UPI",
     transactionReference: "",
+    cashReceiverName: "",
+    chequeNumber: "",
+    chequeBank: "",
     notes: "",
     paymentProofUrl: "",
     paymentProofFileName: ""
@@ -79,6 +85,12 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const fileRef = useRef();
+
+  // Online transfers need a UTR and a screenshot. Cash and cheque are handed over in person: no UTR, photo optional.
+  const method = form.paymentMethod;
+  const isOnline = method === "UPI" || method === "BANK_TRANSFER";
+  const proofRequired = method !== "CASH" && method !== "CHEQUE";
+  const today = new Date().toISOString().split("T")[0];
 
   const handleFileChange = async (e) => {
     const file = e.target.files[0];
@@ -113,11 +125,23 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
       toastManager.error("Enter a valid payment amount");
       return;
     }
-    if (!form.transactionReference.trim() && (form.paymentMethod === "UPI" || form.paymentMethod === "BANK_TRANSFER")) {
+    if (payAmt > payableAmount && payableAmount > 0) {
+      toastManager.error("Amount is more than the salary payable this month");
+      return;
+    }
+    if (form.paymentDate > today) {
+      toastManager.error("Payment date cannot be in the future");
+      return;
+    }
+    if (isOnline && !form.transactionReference.trim()) {
       toastManager.error("UTR / Transaction Reference ID is required");
       return;
     }
-    if (!form.paymentProofUrl) {
+    if (method === "CHEQUE" && (!form.chequeNumber.trim() || !form.chequeBank.trim())) {
+      toastManager.error("Enter the cheque number and bank");
+      return;
+    }
+    if (proofRequired && !form.paymentProofUrl) {
       toastManager.error("Please upload payment proof screenshot / receipt");
       return;
     }
@@ -144,11 +168,14 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
         amount: payAmt,
         paymentDate: form.paymentDate,
         paymentMethod: form.paymentMethod,
-        transactionReference: form.transactionReference.trim(),
+        transactionReference: isOnline ? form.transactionReference.trim() : "",
+        cashReceiverName: method === "CASH" ? form.cashReceiverName.trim() : "",
+        chequeNumber: method === "CHEQUE" ? form.chequeNumber.trim() : "",
+        chequeBank: method === "CHEQUE" ? form.chequeBank.trim() : "",
         paymentProofUrl: form.paymentProofUrl,
         paymentProofFileName: form.paymentProofFileName,
         notes: form.notes.trim(),
-        adjustmentReason: payAmt !== payableAmount ? "Amount adjusted by Super Admin" : ""
+        adjustmentReason: payAmt !== payableAmount ? "Part payment (less than the estimated payable)" : ""
       });
 
       if (res.success) {
@@ -233,6 +260,7 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
               <input
                 type="date"
                 value={form.paymentDate}
+                max={today}
                 onChange={e => setForm(f => ({ ...f, paymentDate: e.target.value }))}
                 className="w-full border border-gray-200 rounded-xl px-2.5 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
@@ -254,24 +282,62 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
             </div>
           </div>
 
-          {/* UTR / Reference */}
-          <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1">
-              UTR / Reference / Transaction ID <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={form.transactionReference}
-              onChange={e => setForm(f => ({ ...f, transactionReference: e.target.value }))}
-              placeholder="e.g. 12-digit UTR ID (e.g. 429381749281)"
-              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-          </div>
+          {/* Method-specific details */}
+          {isOnline && (
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                UTR / Reference / Transaction ID <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={form.transactionReference}
+                onChange={e => setForm(f => ({ ...f, transactionReference: e.target.value }))}
+                placeholder="e.g. 12-digit UTR ID (e.g. 429381749281)"
+                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          )}
+          {method === "CASH" && (
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Cash received by (Optional)</label>
+              <input
+                type="text"
+                value={form.cashReceiverName}
+                onChange={e => setForm(f => ({ ...f, cashReceiverName: e.target.value }))}
+                placeholder="Name of the person who took the cash"
+                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          )}
+          {method === "CHEQUE" && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Cheque No. <span className="text-red-500">*</span></label>
+                <input
+                  type="text"
+                  value={form.chequeNumber}
+                  onChange={e => setForm(f => ({ ...f, chequeNumber: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Bank <span className="text-red-500">*</span></label>
+                <input
+                  type="text"
+                  value={form.chequeBank}
+                  onChange={e => setForm(f => ({ ...f, chequeBank: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+          )}
 
           {/* Screenshot Upload with preview */}
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">
-              Payment Proof Screenshot / Receipt <span className="text-red-500">*</span>
+              {proofRequired
+                ? <>Payment Proof Screenshot / Receipt <span className="text-red-500">*</span></>
+                : (method === "CASH" ? "Photo of receipt / signed slip (Optional)" : "Photo of cheque (Optional)")}
             </label>
             <div
               onClick={() => fileRef.current?.click()}
@@ -304,7 +370,7 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
               ) : (
                 <div className="text-gray-500 text-xs py-1.5">
                   <FiUpload className="w-5 h-5 mx-auto mb-1 text-gray-400" />
-                  <p className="font-semibold text-gray-700">Tap to upload payment screenshot</p>
+                  <p className="font-semibold text-gray-700">{proofRequired ? "Tap to upload payment screenshot" : "Tap to take or choose a photo"}</p>
                   <p className="text-[10px] text-gray-400 mt-0.5">PNG, JPG, PDF up to 10 MB</p>
                 </div>
               )}

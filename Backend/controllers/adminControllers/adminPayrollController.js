@@ -574,8 +574,18 @@ const recordPayment = async (req, res) => {
       if (!chequeBank?.trim()) return res.status(400).json({ success: false, message: 'Cheque bank is required' });
     }
 
-    if (!paymentProofUrl || !paymentProofUrl.trim()) {
+    // Online transfers must carry a screenshot; cash and cheque are handed over in person, so a photo is optional there
+    const proofRequired = paymentMethod !== 'CASH' && paymentMethod !== 'CHEQUE';
+    if (proofRequired && (!paymentProofUrl || !paymentProofUrl.trim())) {
       return res.status(400).json({ success: false, message: 'Payment proof screenshot/receipt is required' });
+    }
+
+    const payDay = new Date(paymentDate);
+    if (Number.isNaN(payDay.getTime())) {
+      return res.status(400).json({ success: false, message: 'Payment date is not valid' });
+    }
+    if (payDay.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+      return res.status(400).json({ success: false, message: 'Payment date cannot be in the future' });
     }
 
     const payroll = await AdminPayroll.findById(id);
@@ -590,6 +600,23 @@ const recordPayment = async (req, res) => {
     // Payment Amount Validation:
     // If entered payment amount differs from remaining payable amount, require explicit adjustment reason
     const remainingBeforePayment = payroll.remainingAmount;
+    if (numAmount > remainingBeforePayment) {
+      return res.status(400).json({
+        success: false,
+        message: `Payment amount (₹${numAmount.toLocaleString()}) is more than the balance still payable (₹${remainingBeforePayment.toLocaleString()}).`
+      });
+    }
+
+    // The same UTR cannot be recorded twice (a reversed payment frees its UTR)
+    const utr = transactionReference?.trim();
+    if (utr && (paymentMethod === 'UPI' || paymentMethod === 'BANK_TRANSFER')) {
+      const dup = await AdminPayroll.findOne({
+        payments: { $elemMatch: { transactionReference: utr, status: { $ne: 'REVERSED' } } }
+      }).select('adminName payrollMonth');
+      if (dup) {
+        return res.status(400).json({ success: false, message: `This UTR / reference was already recorded for ${dup.adminName} (${dup.payrollMonth}).` });
+      }
+    }
     const isMismatched = numAmount !== remainingBeforePayment;
 
     if (isMismatched && (!adjustmentReason || !adjustmentReason.trim())) {
@@ -614,7 +641,7 @@ const recordPayment = async (req, res) => {
       chequeDate: chequeDate ? new Date(chequeDate) : null,
       cashReceiverName: cashReceiverName?.trim() || '',
       cashVoucherNumber: cashVoucherNumber?.trim() || '',
-      paymentProofUrl: paymentProofUrl.trim(),
+      paymentProofUrl: (paymentProofUrl || '').trim(),
       paymentProofFileName: paymentProofFileName || 'Payment_Proof',
       notes: notes?.trim() || '',
       adjustmentReason: adjustmentReason?.trim() || '',
