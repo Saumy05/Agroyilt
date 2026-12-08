@@ -25,6 +25,33 @@ const getAdminTerritoryDisplay = (admin) => {
   return 'Territory Scoped';
 };
 
+// Base salary a month is worth: only while the salary is ACTIVE and the month overlaps
+// [effectiveFrom, effectiveTo]. No proration: any month it is active in counts as a full month.
+const baseSalaryForMonth = (admin, cycleStart, cycleEnd) => {
+  const sal = admin?.salary || {};
+  const amount = Number(sal.baseSalary) > 0 ? Number(sal.baseSalary) : 0;
+  if (!amount) return 0;
+  if ((sal.status || 'ACTIVE') !== 'ACTIVE') return 0;
+  if (sal.effectiveFrom && new Date(sal.effectiveFrom) > cycleEnd) return 0;
+  if (sal.effectiveTo && new Date(sal.effectiveTo) < cycleStart) return 0;
+  return amount;
+};
+
+// Registrations made inside the month (calc.counts is lifetime, used for the threshold)
+const monthCounts = (calc) => {
+  const c = { farmers: 0, vendors: 0, workers: 0 };
+  (calc.items || []).forEach((i) => {
+    if (!i.matchesCycle) return;
+    if (i.registeredUserRole === 'FARMER') c.farmers++;
+    else if (i.registeredUserRole === 'VENDOR') c.vendors++;
+    else c.workers++;
+  });
+  return c;
+};
+
+// Months a person set by hand (approved, cancelled, reversed) are not recalculated
+const FROZEN_STATUSES = ['APPROVED', 'READY_FOR_PAYMENT', 'CANCELLED', 'REVERSED'];
+
 // ────────────────────────────────────────────────────────────────────────────
 // POST /api/admin/payroll/generate
 // Super Admin generates monthly payroll for all eligible admins or a specific admin
@@ -73,22 +100,23 @@ const generateMonthlyPayroll = async (req, res) => {
       // Check existing payroll for this admin and month
       const existing = await AdminPayroll.findOne({ adminId: adm._id, payrollMonth });
 
-      // If already paid or locked, do not mutate financial calculation
-      if (existing && (existing.isLocked || existing.status === 'PAID')) {
+      // Months approved / cancelled / reversed by hand stay as they are.
+      // Paid or part-paid months ARE recalculated; their payments are kept.
+      if (existing && FROZEN_STATUSES.includes(existing.status)) {
         results.push(existing);
         skippedCount++;
         continue;
       }
 
       // Snapshot salary configuration
-      const baseSalary = Number(adm.salary?.baseSalary) >= 0 ? Number(adm.salary.baseSalary) : 0;
+      const baseSalary = baseSalaryForMonth(adm, cycleStartDate, cycleEndDate);
       const farmerIncentiveRate = Number(adm.salary?.farmerIncentive) >= 0 ? Number(adm.salary.farmerIncentive) : 0;
       const vendorIncentiveRate = Number(adm.salary?.vendorIncentive) >= 0 ? Number(adm.salary.vendorIncentive) : 0;
       const workerIncentiveRate = Number(adm.salary?.workerIncentive) >= 0 ? Number(adm.salary.workerIncentive) : 0;
       const minRegistrationsThreshold = Number(adm.salary?.minRegistrationsForIncentive) >= 0 ? Number(adm.salary.minRegistrationsForIncentive) : 0;
 
       const salaryConfigSnapshot = {
-        baseSalary,
+        baseSalary: Number(adm.salary?.baseSalary) || 0,
         payFrequency: adm.salary?.payFrequency || 'monthly',
         farmerIncentiveRate,
         vendorIncentiveRate,
@@ -106,9 +134,10 @@ const generateMonthlyPayroll = async (req, res) => {
         payrollMonth
       });
 
-      const farmerCount = calcResult.counts.farmers;
-      const vendorCount = calcResult.counts.vendors;
-      const workerCount = calcResult.counts.workers;
+      const inMonth = monthCounts(calcResult);
+      const farmerCount = inMonth.farmers;
+      const vendorCount = inMonth.vendors;
+      const workerCount = inMonth.workers;
       const totalRegistrationsCount = calcResult.totalCombinedRegistrations;
       const qualifyingRegistrationsCount = calcResult.qualifyingRegistrationsCount;
 
@@ -145,6 +174,10 @@ const generateMonthlyPayroll = async (req, res) => {
       const paidAmount = existing ? (existing.paidAmount || 0) : 0;
       const remainingAmount = Math.max(0, netPayable - paidAmount);
 
+      // Status follows the money: paid in full -> PAID, some paid -> PARTIALLY_PAID, nothing paid -> as before
+      let nextStatus = existing ? existing.status : 'PENDING_REVIEW';
+      if (paidAmount > 0) nextStatus = remainingAmount <= 0 ? 'PAID' : 'PARTIALLY_PAID';
+
       const payrollData = {
         adminId: adm._id,
         adminName: adm.name,
@@ -176,8 +209,8 @@ const generateMonthlyPayroll = async (req, res) => {
         netPayable,
         paidAmount,
         remainingAmount,
-        status: existing ? existing.status : 'PENDING_REVIEW',
-        isLocked: false,
+        status: nextStatus,
+        isLocked: paidAmount > 0,
         generatedBy: req.user._id,
         generatedByName: req.user.name,
         calculatedAt: new Date()
@@ -204,7 +237,7 @@ const generateMonthlyPayroll = async (req, res) => {
       targetId: req.user._id,
       targetModel: 'AdminPayroll',
       targetName: `Payroll ${payrollMonth}`,
-      description: `Generated payroll for ${payrollMonth}: ${createdCount} created, ${updatedCount} updated, ${skippedCount} skipped (locked/paid).`,
+      description: `Generated payroll for ${payrollMonth}: ${createdCount} created, ${updatedCount} updated, ${skippedCount} skipped (approved/cancelled/reversed by hand).`,
       metadata: { payrollMonth, year, month, createdCount, updatedCount, skippedCount }
     });
 
@@ -807,7 +840,7 @@ const getMyPayrollHistory = async (req, res) => {
       persist: false
     });
 
-    const baseSalary = adminDoc?.salary?.baseSalary || 0;
+    const baseSalary = baseSalaryForMonth(adminDoc, cycleStartDate, cycleEndDate);
     const farmerIncentiveRate = adminDoc?.salary?.farmerIncentive || 0;
     const vendorIncentiveRate = adminDoc?.salary?.vendorIncentive || 0;
     const workerIncentiveRate = adminDoc?.salary?.workerIncentive || 0;
@@ -817,9 +850,10 @@ const getMyPayrollHistory = async (req, res) => {
     const isThresholdMet = calcResult.isThresholdMet;
     const qualifyingCount = calcResult.qualifyingRegistrationsCount;
     const registrationsRemainingToUnlock = calcResult.registrationsRemainingToUnlock;
-    const currentFarmers = calcResult.counts.farmers;
-    const currentVendors = calcResult.counts.vendors;
-    const currentWorkers = calcResult.counts.workers;
+    const myMonth = monthCounts(calcResult);
+    const currentFarmers = myMonth.farmers;
+    const currentVendors = myMonth.vendors;
+    const currentWorkers = myMonth.workers;
     const liveEarnedIncentives = calcResult.incentives.totalIncentivesEarned;
     const liveEstimatedTotal = baseSalary + liveEarnedIncentives;
 
@@ -846,7 +880,11 @@ const getMyPayrollHistory = async (req, res) => {
           liveEstimatedTotal,
           payrollStatus: currentRecord ? currentRecord.status : 'PENDING_REVIEW',
           paidAmount: currentRecord ? currentRecord.paidAmount : 0,
-          remainingAmount: currentRecord ? currentRecord.remainingAmount : liveEstimatedTotal,
+          remainingAmount: !currentRecord
+            ? liveEstimatedTotal
+            : FROZEN_STATUSES.includes(currentRecord.status)
+              ? currentRecord.remainingAmount
+              : Math.max(0, liveEstimatedTotal + (currentRecord.bonus || 0) - (currentRecord.deductions || 0) - (currentRecord.paidAmount || 0)),
           lastPayment: currentRecord?.payments?.filter(p => p.status === 'SUCCESS').slice(-1)[0] || null
         }
       }
@@ -1001,11 +1039,21 @@ const exportPayrollReconciliation = async (req, res) => {
 // ────────────────────────────────────────────────────────────────────────────
 const getAdminSalaryList = async (req, res) => {
   try {
-    const { search } = req.query;
+    const { search, month: monthParam } = req.query;
 
     const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth() + 1;
+    let currentYear = now.getFullYear();
+    let currentMonth = now.getMonth() + 1;
+    if (monthParam) {
+      const m = /^(\d{4})-(\d{2})$/.exec(String(monthParam));
+      const y = m ? Number(m[1]) : 0;
+      const mo = m ? Number(m[2]) : 0;
+      if (!m || mo < 1 || mo > 12 || y < 2020 || y > 2100) {
+        return res.status(400).json({ success: false, message: 'Invalid month (use YYYY-MM)' });
+      }
+      currentYear = y;
+      currentMonth = mo;
+    }
     const currentPayrollMonth = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
     const cycleStartDate = new Date(currentYear, currentMonth - 1, 1, 0, 0, 0, 0);
     const cycleEndDate = new Date(currentYear, currentMonth, 0, 23, 59, 59, 999);
@@ -1033,6 +1081,7 @@ const getAdminSalaryList = async (req, res) => {
     // Build enriched list with live earnings
     const list = await Promise.all(admins.map(async (adm) => {
       const baseSalary = Number(adm.salary?.baseSalary) || 0;
+      const monthBase = baseSalaryForMonth(adm, cycleStartDate, cycleEndDate);
       const farmerRate = Number(adm.salary?.farmerIncentive) || 0;
       const vendorRate = Number(adm.salary?.vendorIncentive) || 0;
       const workerRate = Number(adm.salary?.workerIncentive) || 0;
@@ -1043,16 +1092,25 @@ const getAdminSalaryList = async (req, res) => {
         persist: false
       });
 
-      const farmerCount = calcResult.counts.farmers;
-      const vendorCount = calcResult.counts.vendors;
-      const workerCount = calcResult.counts.workers;
+      const inMonth = monthCounts(calcResult);
+      const farmerCount = inMonth.farmers;
+      const vendorCount = inMonth.vendors;
+      const workerCount = inMonth.workers;
       const farmerIncentives = calcResult.incentives.farmerIncentivesEarned;
       const vendorIncentives = calcResult.incentives.vendorIncentivesEarned;
       const workerIncentives = calcResult.incentives.workerIncentivesEarned;
       const totalIncentives = calcResult.incentives.totalIncentivesEarned;
-      const liveEstimatedTotal = baseSalary + totalIncentives;
+      const liveEstimatedTotal = monthBase + totalIncentives;
 
       const existingPayroll = payrollMap[String(adm._id)];
+
+      // What is still to be paid right now: the live figure less what was already paid
+      // (a month approved by hand keeps its own balance)
+      const payableNow = !existingPayroll
+        ? liveEstimatedTotal
+        : FROZEN_STATUSES.includes(existingPayroll.status)
+          ? (existingPayroll.remainingAmount || 0)
+          : Math.max(0, liveEstimatedTotal + (existingPayroll.bonus || 0) - (existingPayroll.deductions || 0) - (existingPayroll.paidAmount || 0));
 
       return {
         _id: adm._id,
@@ -1075,6 +1133,7 @@ const getAdminSalaryList = async (req, res) => {
         },
         currentMonth: {
           payrollMonth: currentPayrollMonth,
+          baseSalary: monthBase,
           minRegistrationsThreshold: calcResult.minRegistrationsThreshold,
           totalCombinedRegistrations: calcResult.totalCombinedRegistrations,
           qualifyingRegistrationsCount: calcResult.qualifyingRegistrationsCount,
@@ -1087,7 +1146,8 @@ const getAdminSalaryList = async (req, res) => {
           vendorIncentives,
           workerIncentives,
           totalIncentives,
-          liveEstimatedTotal
+          liveEstimatedTotal,
+          payableNow
         },
         payrollRecord: existingPayroll ? {
           _id: existingPayroll._id,

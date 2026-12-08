@@ -9,6 +9,7 @@ import {
 import {
   getAdminSalaryList,
   generatePayroll,
+  getPayrollById,
   recordPayment,
   uploadPaymentProofFile
 } from "../../services/adminPayrollService";
@@ -32,6 +33,24 @@ function StatusBadge({ status }) {
     </span>
   );
 }
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const monthLabelOf = (ym) => {
+  const [y, m] = String(ym || "").split("-").map(Number);
+  return y && m ? `${MONTH_NAMES[m - 1]} ${y}` : "";
+};
+const shiftMonth = (ym, delta) => {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+const nowMonth = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+const rupees = (n) => `₹${(Number(n) || 0).toLocaleString("en-IN")}`;
+const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "-");
+const METHOD_LABEL = { BANK_TRANSFER: "Bank transfer", UPI: "UPI", CASH: "Cash", CHEQUE: "Cheque", OTHER: "Other" };
 
 function CopyBtn({ value, label = "Copy" }) {
   const [copied, setCopied] = useState(false);
@@ -63,12 +82,10 @@ function CopyBtn({ value, label = "Copy" }) {
   );
 }
 
-function RecordPaymentModal({ admin, onClose, onSuccess }) {
-  const existingPayroll = admin?.payrollRecord;
-  // After a part payment only the balance is still payable
-  const payableAmount = (existingPayroll && Number(existingPayroll.paidAmount) > 0)
-    ? Number(existingPayroll.remainingAmount) || 0
-    : (admin?.currentMonth?.liveEstimatedTotal || 0);
+function RecordPaymentModal({ admin, month, onClose, onSuccess }) {
+  // Only the balance still to be paid for the chosen month
+  const payableAmount = admin?.currentMonth?.payableNow ?? admin?.currentMonth?.liveEstimatedTotal ?? 0;
+  const monthLabel = monthLabelOf(month);
 
   const [form, setForm] = useState({
     amount: payableAmount ? String(payableAmount) : "",
@@ -126,7 +143,7 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
       return;
     }
     if (payAmt > payableAmount && payableAmount > 0) {
-      toastManager.error("Amount is more than the salary payable this month");
+      toastManager.error(`Amount is more than the salary still payable for ${monthLabel}`);
       return;
     }
     if (form.paymentDate > today) {
@@ -148,20 +165,22 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
 
     setSubmitting(true);
     try {
-      let payrollId = existingPayroll?._id;
-      if (!payrollId) {
-        const genRes = await generatePayroll({ adminId: admin._id });
-        if (!genRes.success) {
-          toastManager.error("Could not initialize payroll record");
-          setSubmitting(false);
-          return;
-        }
-        payrollId = genRes.data?.payrolls?.[0]?._id;
-        if (!payrollId) {
-          toastManager.error("Payroll generation returned no record ID");
-          setSubmitting(false);
-          return;
-        }
+      // Bring the chosen month up to date first, so the balance and the record are fresh
+      const [yy, mm] = month.split("-").map(Number);
+      const genRes = await generatePayroll({ adminId: admin._id, month: mm, year: yy });
+      const fresh = genRes.data?.payrolls?.[0];
+      if (!genRes.success || !fresh?._id) {
+        toastManager.error("Could not prepare the payroll record for this month");
+        setSubmitting(false);
+        return;
+      }
+      const payrollId = fresh._id;
+      const balance = Number(fresh.remainingAmount) || 0;
+      if (payAmt > balance) {
+        toastManager.error(`Only ₹${balance.toLocaleString("en-IN")} is still payable for ${monthLabel}`);
+        onSuccess();
+        setSubmitting(false);
+        return;
       }
 
       const res = await recordPayment(payrollId, {
@@ -175,7 +194,7 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
         paymentProofUrl: form.paymentProofUrl,
         paymentProofFileName: form.paymentProofFileName,
         notes: form.notes.trim(),
-        adjustmentReason: payAmt !== payableAmount ? "Part payment (less than the estimated payable)" : ""
+        adjustmentReason: payAmt !== balance ? "Part payment (less than the balance payable)" : ""
       });
 
       if (res.success) {
@@ -231,7 +250,7 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
         <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto flex-1">
           {/* Payable Pill */}
           <div className="bg-emerald-50 border border-emerald-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
-            <span className="text-xs text-emerald-800 font-medium">Estimated Payable This Month</span>
+            <span className="text-xs text-emerald-800 font-medium">Balance payable for {monthLabel}</span>
             <span className="text-sm sm:text-base font-black text-emerald-900">
               ₹{payableAmount.toLocaleString("en-IN")}
             </span>
@@ -425,14 +444,30 @@ function RecordPaymentModal({ admin, onClose, onSuccess }) {
   );
 }
 
-function AdminProfilePanel({ admin, onClose, onRecordPayment }) {
+function AdminProfilePanel({ admin, month, onClose, onRecordPayment }) {
+  const [detail, setDetail] = useState(null);
+  const [showAllRegs, setShowAllRegs] = useState(false);
+  const recordId = admin?.payrollRecord?._id;
+  const monthLabel = monthLabelOf(month);
+
+  // Full record of the chosen month (payments, bonus / deductions, who was counted)
+  useEffect(() => {
+    let alive = true;
+    setDetail(null);
+    if (!recordId) return undefined;
+    getPayrollById(recordId)
+      .then((res) => { if (alive && res.success) setDetail(res.data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [recordId, admin?.payrollRecord?.paidAmount]);
+
   if (!admin) return null;
   const bd = admin.salary?.bankDetails || {};
   const cm = admin.currentMonth || {};
   const pr = admin.payrollRecord;
   const hasUpi = bd.upiId && bd.upiId.trim();
   const hasBank = bd.accountNumber && bd.accountNumber.trim();
-  const payableAmount = cm.liveEstimatedTotal || 0;
+  const payableAmount = cm.payableNow ?? cm.liveEstimatedTotal ?? 0;
 
   // Direct UPI Intent URL for mobile phones
   const upiIntentUrl = hasUpi
@@ -487,7 +522,7 @@ function AdminProfilePanel({ admin, onClose, onRecordPayment }) {
           <div className="bg-gradient-to-br from-indigo-50/70 to-purple-50/70 border border-indigo-100/90 rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <p className="text-[10px] font-bold text-indigo-700 uppercase tracking-wide">
-                {cm.payrollMonth || "Current Month"} — Live Earnings
+                {monthLabel} — Salary Breakdown
               </p>
               {pr && <StatusBadge status={pr.status} />}
             </div>
@@ -496,8 +531,11 @@ function AdminProfilePanel({ admin, onClose, onRecordPayment }) {
               <div className="bg-white rounded-xl px-3 py-2 border border-indigo-100">
                 <span className="text-[10px] text-gray-500 block">Base Salary</span>
                 <span className="font-bold text-gray-900 text-xs sm:text-sm">
-                  ₹{(admin.salary?.baseSalary || 0).toLocaleString("en-IN")}
+                  {rupees(cm.baseSalary ?? admin.salary?.baseSalary)}
                 </span>
+                {Number(cm.baseSalary) === 0 && Number(admin.salary?.baseSalary) > 0 && (
+                  <span className="text-[9px] text-amber-700 block">Not paid this month (salary inactive / outside its dates)</span>
+                )}
               </div>
               <div className="bg-white rounded-xl px-3 py-2 border border-purple-100">
                 <span className="text-[10px] text-purple-600 block">Earned Incentives</span>
@@ -511,16 +549,26 @@ function AdminProfilePanel({ admin, onClose, onRecordPayment }) {
             <div className="bg-white/80 rounded-xl px-3 py-2 border border-gray-100 space-y-1">
               <div className="flex justify-between text-[11px] text-gray-600">
                 <span>Farmers Added ({cm.farmerCount || 0})</span>
-                <span className="font-semibold">₹{cm.farmerIncentives || 0}</span>
+                <span className="font-semibold">{rupees(cm.farmerIncentives)}</span>
               </div>
               <div className="flex justify-between text-[11px] text-gray-600">
                 <span>Vendors Added ({cm.vendorCount || 0})</span>
-                <span className="font-semibold">₹{cm.vendorIncentives || 0}</span>
+                <span className="font-semibold">{rupees(cm.vendorIncentives)}</span>
               </div>
               <div className="flex justify-between text-[11px] text-gray-600">
                 <span>Workers Added ({cm.workerCount || 0})</span>
-                <span className="font-semibold">₹{cm.workerIncentives || 0}</span>
+                <span className="font-semibold">{rupees(cm.workerIncentives)}</span>
               </div>
+              {detail && Number(detail.bonus) > 0 && (
+                <div className="flex justify-between text-[11px] text-emerald-700">
+                  <span>Bonus</span><span className="font-semibold">+{rupees(detail.bonus)}</span>
+                </div>
+              )}
+              {detail && Number(detail.deductions) > 0 && (
+                <div className="flex justify-between text-[11px] text-red-600">
+                  <span>Deductions</span><span className="font-semibold">-{rupees(detail.deductions)}</span>
+                </div>
+              )}
               {cm.minRegistrationsThreshold > 0 && (
                 <div className={`mt-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-between ${
                   cm.isThresholdMet 
@@ -537,19 +585,86 @@ function AdminProfilePanel({ admin, onClose, onRecordPayment }) {
               )}
             </div>
 
-            {/* Total Payable banner */}
-            <div className="flex items-center justify-between bg-indigo-600 text-white rounded-xl px-3.5 py-2.5 shadow-sm">
-              <span className="text-xs font-semibold">Total Payable</span>
-              <span className="text-base sm:text-lg font-black">
-                ₹{payableAmount.toLocaleString("en-IN")}
-              </span>
-            </div>
-
-            {pr && pr.paidAmount > 0 && (
-              <div className="flex items-center justify-between text-xs px-1 text-emerald-800 font-semibold">
-                <span>Already Paid This Cycle:</span>
-                <span>₹{pr.paidAmount.toLocaleString("en-IN")}</span>
+            {/* Total, paid, balance */}
+            <div className="bg-white rounded-xl px-3 py-2 border border-gray-100 space-y-1">
+              <div className="flex justify-between text-[11px] text-gray-600">
+                <span>Total for {monthLabel}</span>
+                <span className="font-semibold">{rupees(pr ? pr.paidAmount + payableAmount : payableAmount)}</span>
               </div>
+              <div className="flex justify-between text-[11px] text-emerald-700">
+                <span>Paid so far</span>
+                <span className="font-semibold">{rupees(pr?.paidAmount)}</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between bg-indigo-600 text-white rounded-xl px-3.5 py-2.5 shadow-sm">
+              <span className="text-xs font-semibold">Balance payable</span>
+              <span className="text-base sm:text-lg font-black">{rupees(payableAmount)}</span>
+            </div>
+          </div>
+
+          {/* Payments made for this month */}
+          <div className="border border-slate-200 rounded-2xl p-3.5 space-y-2">
+            <p className="text-[10px] font-bold text-slate-600 uppercase tracking-wide">Payments made ({monthLabel})</p>
+            {!recordId ? (
+              <p className="text-[11px] text-gray-400">No payment recorded for this month yet.</p>
+            ) : !detail ? (
+              <p className="text-[11px] text-gray-400">Loading...</p>
+            ) : (detail.payments || []).length === 0 ? (
+              <p className="text-[11px] text-gray-400">No payment recorded for this month yet.</p>
+            ) : (
+              (detail.payments || []).map((p) => (
+                <div key={p.paymentId} className={`rounded-xl border px-3 py-2 text-[11px] space-y-0.5 ${p.status === "REVERSED" ? "bg-red-50/60 border-red-100 text-gray-400" : "bg-slate-50 border-slate-100"}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-gray-900">{rupees(p.amount)} <span className="font-medium text-gray-500">· {METHOD_LABEL[p.paymentMethod] || p.paymentMethod}</span></span>
+                    <span className="text-gray-500">{fmtDate(p.paymentDate)}</span>
+                  </div>
+                  {p.transactionReference && <p className="text-gray-600">UTR: <span className="font-mono">{p.transactionReference}</span></p>}
+                  {p.chequeNumber && <p className="text-gray-600">Cheque {p.chequeNumber}{p.chequeBank ? ` · ${p.chequeBank}` : ""}</p>}
+                  {p.cashReceiverName && <p className="text-gray-600">Cash received by {p.cashReceiverName}</p>}
+                  {p.notes && <p className="text-gray-500">{p.notes}</p>}
+                  <div className="flex items-center justify-between text-gray-400">
+                    <span>Recorded by {p.recordedByName || "-"}</span>
+                    {p.paymentProofUrl && (
+                      <a href={p.paymentProofUrl} target="_blank" rel="noreferrer" className="text-indigo-600 font-semibold inline-flex items-center gap-1">
+                        <FiExternalLink className="w-3 h-3" /> Proof
+                      </a>
+                    )}
+                  </div>
+                  {p.status === "REVERSED" && <p className="text-red-600 font-semibold">Reversed{p.reversalReason ? `: ${p.reversalReason}` : ""}</p>}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Registrations that were counted */}
+          <div className="border border-slate-200 rounded-2xl p-3.5 space-y-2">
+            <p className="text-[10px] font-bold text-slate-600 uppercase tracking-wide">Registrations counted ({monthLabel})</p>
+            {!recordId ? (
+              <p className="text-[11px] text-gray-400">The list appears once this month's payroll is calculated (it is calculated when you record a payment).</p>
+            ) : !detail ? (
+              <p className="text-[11px] text-gray-400">Loading...</p>
+            ) : (detail.incentiveItems || []).length === 0 ? (
+              <p className="text-[11px] text-gray-400">No registrations counted in this month.</p>
+            ) : (
+              <>
+                {(showAllRegs ? detail.incentiveItems : detail.incentiveItems.slice(0, 10)).map((it, i) => (
+                  <div key={`${it.sourceId}-${i}`} className="flex items-center justify-between rounded-xl bg-slate-50 border border-slate-100 px-3 py-1.5 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-900 truncate">{it.sourceName || "-"}</p>
+                      <p className="text-gray-500">{(it.sourceType || "").replace("_REGISTRATION", "").toLowerCase()} · {fmtDate(it.registeredAt)}</p>
+                    </div>
+                    {it.isThresholdLocked
+                      ? <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 flex-shrink-0">Below threshold</span>
+                      : <span className="font-bold text-purple-700 flex-shrink-0">+{rupees(it.amount)}</span>}
+                  </div>
+                ))}
+                {detail.incentiveItems.length > 10 && (
+                  <button type="button" onClick={() => setShowAllRegs((v) => !v)} className="text-[11px] font-semibold text-indigo-600">
+                    {showAllRegs ? "Show fewer" : `Show all ${detail.incentiveItems.length}`}
+                  </button>
+                )}
+                {detail.calculatedAt && <p className="text-[10px] text-gray-400">Calculated {fmtDate(detail.calculatedAt)}</p>}
+              </>
             )}
           </div>
 
@@ -668,7 +783,8 @@ function AdminCard({ admin, onView, onPay }) {
   const cm = admin.currentMonth || {};
   const pr = admin.payrollRecord;
   const status = pr?.status || "NOT_GENERATED";
-  const isPaid = status === "PAID";
+  const payableNow = cm.payableNow ?? cm.liveEstimatedTotal ?? 0;
+  const isPaid = status === "PAID" && payableNow <= 0;
   const bd = admin.salary?.bankDetails || {};
   const hasUpi = Boolean(bd.upiId && bd.upiId.trim());
 
@@ -700,7 +816,7 @@ function AdminCard({ admin, onView, onPay }) {
         <div className="bg-slate-50 border border-slate-100 rounded-xl py-2 px-1">
           <p className="text-[9px] text-gray-500 font-semibold">Base</p>
           <p className="text-xs font-bold text-gray-900">
-            ₹{(admin.salary?.baseSalary || 0).toLocaleString("en-IN")}
+            {rupees(cm.baseSalary ?? admin.salary?.baseSalary)}
           </p>
         </div>
         <div className="bg-purple-50/70 border border-purple-100 rounded-xl py-2 px-1">
@@ -712,10 +828,18 @@ function AdminCard({ admin, onView, onPay }) {
         <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl py-2 px-1">
           <p className="text-[9px] text-emerald-700 font-bold">Payable</p>
           <p className="text-xs font-black text-emerald-900">
-            ₹{(cm.liveEstimatedTotal || 0).toLocaleString("en-IN")}
+            {rupees(cm.liveEstimatedTotal)}
           </p>
         </div>
       </div>
+
+      {/* Paid and balance for the chosen month */}
+      {pr && pr.paidAmount > 0 && (
+        <div className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">
+          <span className="text-emerald-700 font-semibold">Paid {rupees(pr.paidAmount)}</span>
+          <span className="text-gray-700 font-bold">Balance {rupees(payableNow)}</span>
+        </div>
+      )}
 
       {/* UPI info tag */}
       {hasUpi && (
@@ -733,7 +857,7 @@ function AdminCard({ admin, onView, onPay }) {
           className="flex-1 flex items-center justify-center gap-1 py-2 px-2 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
         >
           <FiEye className="w-3.5 h-3.5 text-slate-600" />
-          <span>View Bank Details</span>
+          <span>View Details</span>
         </button>
 
         {!isPaid ? (
@@ -762,15 +886,14 @@ export default function SalaryPayrollView() {
   const [search, setSearch] = useState("");
   const [selectedAdmin, setSelectedAdmin] = useState(null);
   const [payingAdmin, setPayingAdmin] = useState(null);
-  const [currentMonth, setCurrentMonth] = useState("");
+  const [month, setMonth] = useState(nowMonth());
 
   const fetchList = async () => {
     setLoading(true);
     try {
-      const res = await getAdminSalaryList({ search });
+      const res = await getAdminSalaryList({ search, month });
       if (res.success) {
         setAdmins(res.data?.admins || []);
-        setCurrentMonth(res.data?.currentPayrollMonth || "");
       }
     } catch {
       toastManager.error("Failed to load admin salary list");
@@ -782,16 +905,19 @@ export default function SalaryPayrollView() {
   useEffect(() => {
     const t = setTimeout(() => fetchList(), 350);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, month]);
 
   const handleRecordPayment = (admin) => {
     setSelectedAdmin(null);
     setPayingAdmin(admin);
   };
 
-  const totalPayable = admins.reduce((s, a) => s + (a.currentMonth?.liveEstimatedTotal || 0), 0);
-  const paidCount = admins.filter(a => a.payrollRecord?.status === "PAID").length;
-  const pendingCount = admins.filter(a => !a.payrollRecord || a.payrollRecord.status !== "PAID").length;
+  const balanceOf = (a) => a.currentMonth?.payableNow ?? a.currentMonth?.liveEstimatedTotal ?? 0;
+  const totalPayable = admins.reduce((s, a) => s + balanceOf(a), 0);
+  const paidCount = admins.filter(a => a.payrollRecord?.status === "PAID" && balanceOf(a) <= 0).length;
+  const pendingCount = admins.length - paidCount;
+  const monthLabel = monthLabelOf(month);
+  const isThisMonth = month === nowMonth();
 
   return (
     <div className="space-y-3.5 sm:space-y-5 pb-24 lg:pb-8">
@@ -800,15 +926,15 @@ export default function SalaryPayrollView() {
         <div className="min-w-0">
           <h2 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
             <span>Admin Salary &amp; Payroll Management</span>
-            {currentMonth && (
-              <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                {currentMonth}
-              </span>
-            )}
           </h2>
           <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">
-            View admin UPI &amp; bank details, pay on mobile, then record payment &amp; proof
+            Salary for {monthLabel}: see the breakdown and payments, pay on mobile, then record the payment &amp; proof
           </p>
+        </div>
+        <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-xl shadow-xs flex-shrink-0">
+          <button type="button" onClick={() => setMonth(m => shiftMonth(m, -1))} className="px-2.5 py-1.5 text-gray-600 hover:bg-gray-50 rounded-l-xl text-sm font-bold" aria-label="Previous month">‹</button>
+          <span className="px-1.5 text-xs font-bold text-gray-800 min-w-[104px] text-center">{monthLabel}</span>
+          <button type="button" onClick={() => setMonth(m => shiftMonth(m, 1))} disabled={isThisMonth} className="px-2.5 py-1.5 text-gray-600 hover:bg-gray-50 rounded-r-xl text-sm font-bold disabled:opacity-30" aria-label="Next month">›</button>
         </div>
         <button
           type="button"
@@ -832,7 +958,7 @@ export default function SalaryPayrollView() {
             iconColor: "text-slate-600"
           },
           {
-            label: "Total Payable",
+            label: "Balance Payable",
             val: `₹${totalPayable.toLocaleString("en-IN")}`,
             icon: FiDollarSign,
             color: "text-indigo-700",
@@ -923,7 +1049,7 @@ export default function SalaryPayrollView() {
                       "Territory",
                       "Base Salary",
                       "Incentives",
-                      "Total Payable",
+                      "Total",
                       "Paid",
                       "Status",
                       "Action"
@@ -944,7 +1070,7 @@ export default function SalaryPayrollView() {
                     const cm = admin.currentMonth || {};
                     const pr = admin.payrollRecord;
                     const status = pr?.status || "NOT_GENERATED";
-                    const isPaid = status === "PAID";
+                    const isPaid = status === "PAID" && balanceOf(admin) <= 0;
 
                     return (
                       <tr
@@ -971,7 +1097,7 @@ export default function SalaryPayrollView() {
 
                         {/* Base Salary */}
                         <td className="px-4 py-3 text-right font-semibold text-gray-800">
-                          ₹{(admin.salary?.baseSalary || 0).toLocaleString("en-IN")}
+                          {rupees(cm.baseSalary ?? admin.salary?.baseSalary)}
                         </td>
 
                         {/* Incentives */}
@@ -1039,6 +1165,7 @@ export default function SalaryPayrollView() {
         {selectedAdmin && (
           <AdminProfilePanel
             admin={selectedAdmin}
+            month={month}
             onClose={() => setSelectedAdmin(null)}
             onRecordPayment={handleRecordPayment}
           />
@@ -1050,6 +1177,7 @@ export default function SalaryPayrollView() {
         {payingAdmin && (
           <RecordPaymentModal
             admin={payingAdmin}
+            month={month}
             onClose={() => setPayingAdmin(null)}
             onSuccess={() => fetchList()}
           />
