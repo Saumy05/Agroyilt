@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react'; // Updated index to .jsx
+import { initReferralBridge } from './utils/referralBridge';
 import { BrowserRouter } from 'react-router-dom';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
 import AppRoutes from './routes';
@@ -62,6 +63,9 @@ function ToastLimiter() {
 }
 
 function App() {
+  // Referral code handed over by the mobile app (install referrer / opened link), kept until signup
+  useEffect(() => { initReferralBridge(); }, []);
+
   // Initialize push notifications on app load
   // NOTE: initializePushNotifications() safely returns early on iOS
   useEffect(() => {

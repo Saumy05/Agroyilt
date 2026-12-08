@@ -25,9 +25,39 @@ export const extractReferralCode = (raw) => {
   return token.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
 };
 
-/** Referral code typed on a signup form, kept for the session so it survives a visit to Terms / Privacy */
+const PENDING_KEY = 'pending_referral';
+const PENDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * A code that arrived from outside the signup form (the app's Play install referrer, or a /r/CODE link opened in the app).
+ * Kept on the device for 30 days so it is still there when the person finally reaches signup, and removed once they sign up.
+ */
+export const savePendingReferral = (raw) => {
+  const code = extractReferralCode(raw);
+  if (!code || code.length < 4) return '';
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify({ code, at: Date.now() })); } catch (e) { /* storage unavailable */ }
+  return code;
+};
+
+export const readPendingReferral = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+    if (!saved?.code) return '';
+    if (Date.now() - Number(saved.at || 0) > PENDING_TTL_MS) {
+      localStorage.removeItem(PENDING_KEY);
+      return '';
+    }
+    return saved.code;
+  } catch (e) { return ''; }
+};
+
+export const clearPendingReferral = () => {
+  try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* storage unavailable */ }
+};
+
+/** Referral code typed on a signup form, kept for the session so it survives a visit to Terms / Privacy; falls back to a pending one from the app */
 export const readSavedReferral = (role) => {
-  try { return sessionStorage.getItem(savedKey(role)) || ''; } catch (e) { return ''; }
+  try { return sessionStorage.getItem(savedKey(role)) || readPendingReferral(); } catch (e) { return readPendingReferral(); }
 };
 
 export const saveReferral = (role, code) => {
@@ -39,4 +69,7 @@ export const saveReferral = (role, code) => {
 };
 
 /** Call after a successful signup so the next one starts with an empty referral field */
-export const clearSavedReferral = (role) => saveReferral(role, '');
+export const clearSavedReferral = (role) => {
+  saveReferral(role, '');
+  clearPendingReferral();
+};

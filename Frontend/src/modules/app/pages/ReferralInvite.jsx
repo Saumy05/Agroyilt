@@ -5,7 +5,7 @@ import { FiGift, FiGlobe, FiSmartphone, FiArrowRight } from 'react-icons/fi';
 import referralService from '../../../services/referralService';
 import flutterBridge from '../../../utils/flutterBridge';
 import { useBrand } from '../../../context/BrandContext';
-import { extractReferralCode } from '../../../utils/referralStorage';
+import { extractReferralCode, savePendingReferral } from '../../../utils/referralStorage';
 
 const DEFAULT_PLAY_STORE = 'https://play.google.com/store/apps/details?id=com.agroyilt.app';
 const DEFAULT_REGISTER = 'https://agroyilt.com/app/register';
@@ -65,6 +65,13 @@ const ReferralInvite = () => {
   const isAndroidBrowser = useMemo(() => {
     return /Android/i.test(navigator.userAgent) && !flutterBridge.isFlutter;
   }, []);
+
+  // Opened inside the app: no store needed, keep the code for signup and go to registration
+  useEffect(() => {
+    if (!flutterBridge.isFlutter || !cleanCode) return;
+    savePendingReferral(cleanCode);
+    navigate(`/app/register?ref=${encodeURIComponent(cleanCode)}`, { replace: true });
+  }, [cleanCode, navigate]);
 
   // Fetch configured Play Store and registration URLs
   useEffect(() => {
