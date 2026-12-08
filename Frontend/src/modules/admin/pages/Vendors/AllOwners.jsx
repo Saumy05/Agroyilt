@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { FiCheck, FiX, FiEye, FiSearch, FiFilter, FiDownload, FiLoader, FiPower, FiTrash2, FiPlus, FiUpload, FiUserCheck, FiRefreshCw } from 'react-icons/fi';
+import { FiCheck, FiX, FiEye, FiSearch, FiFilter, FiDownload, FiLoader, FiPower, FiTrash2, FiPlus, FiUpload, FiUserCheck, FiRefreshCw, FiCamera } from 'react-icons/fi';
 import { toastManager } from '../../../../utils/toastManager';
 import { downloadFile } from '../../../../utils/downloadFile';
 import CardShell from '../UserCategories/components/CardShell';
@@ -12,8 +12,9 @@ import { calculateAge } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady, isPinReady } from '../../utils/photoFee';
 import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
+import PinFields from '../../components/common/PinFields';
 import authStorage from '../../../../utils/authStorage';
 import { useSocket } from '../../../../context/SocketContext';
 import { compressImage } from '../../../../utils/imageCompression';
@@ -498,6 +499,7 @@ const AllOwners = () => {
 
     if (!formData.aadharDocument) return toastManager.error('Please upload Aadhar card front');
     if (!formData.aadharBackDocument) return toastManager.error('Please upload Aadhar card back');
+    if (!isPinReady(formData)) return toastManager.error('The PIN must be 4 digits and entered the same twice.');
     if (!isFeeReady(formData, Number(addFees.VENDOR) > 0)) return toastManager.error('The QR payment has not been received yet.');
     if (!isPhoneOtpReady(formData, isSuperAdmin)) return toastManager.error('Verify the phone number with the OTP first');
 
@@ -1223,11 +1225,18 @@ const AllOwners = () => {
                           <FiLoader className="animate-spin h-5 w-5 text-[#347989]" />
                         </div>
                       )}
-                      <label className="flex flex-col items-center cursor-pointer w-full h-full justify-center">
+                      <div className="flex w-full h-full divide-x divide-gray-100">
+                        <label className="flex flex-1 flex-col items-center cursor-pointer justify-center">
                         <FiUpload className="w-5 h-5 text-gray-400 mb-1" />
                         <span className="text-[9px] text-gray-500 font-bold">Upload Front</span>
                         <input type="file" className="hidden" accept="image/*,application/pdf" onChange={(e) => handleDocumentUpload(e, 'aadhar')} disabled={uploadingDocs.aadhar} />
-                      </label>
+                        </label>
+                        <label className="flex flex-1 flex-col items-center cursor-pointer justify-center">
+                        <FiCamera className="w-5 h-5 text-gray-400 mb-1" />
+                        <span className="text-[9px] text-gray-500 font-bold">Take photo</span>
+                        <input type="file" className="hidden" accept="image/*" capture="environment" onChange={(e) => handleDocumentUpload(e, 'aadhar')} disabled={uploadingDocs.aadhar} />
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1251,11 +1260,18 @@ const AllOwners = () => {
                           <FiLoader className="animate-spin h-5 w-5 text-[#347989]" />
                         </div>
                       )}
-                      <label className="flex flex-col items-center cursor-pointer w-full h-full justify-center">
+                      <div className="flex w-full h-full divide-x divide-gray-100">
+                        <label className="flex flex-1 flex-col items-center cursor-pointer justify-center">
                         <FiUpload className="w-5 h-5 text-gray-400 mb-1" />
                         <span className="text-[9px] text-gray-500 font-bold">Upload Back</span>
                         <input type="file" className="hidden" accept="image/*,application/pdf" onChange={(e) => handleDocumentUpload(e, 'aadharBack')} disabled={uploadingDocs.aadharBack} />
-                      </label>
+                        </label>
+                        <label className="flex flex-1 flex-col items-center cursor-pointer justify-center">
+                        <FiCamera className="w-5 h-5 text-gray-400 mb-1" />
+                        <span className="text-[9px] text-gray-500 font-bold">Take photo</span>
+                        <input type="file" className="hidden" accept="image/*" capture="environment" onChange={(e) => handleDocumentUpload(e, 'aadharBack')} disabled={uploadingDocs.aadharBack} />
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1279,11 +1295,18 @@ const AllOwners = () => {
                           <FiLoader className="animate-spin h-5 w-5 text-[#347989]" />
                         </div>
                       )}
-                      <label className="flex flex-col items-center cursor-pointer w-full h-full justify-center">
+                      <div className="flex w-full h-full divide-x divide-gray-100">
+                        <label className="flex flex-1 flex-col items-center cursor-pointer justify-center">
                         <FiUpload className="w-5 h-5 text-gray-400 mb-1" />
                         <span className="text-[9px] text-gray-500 font-bold">Upload PAN</span>
                         <input type="file" className="hidden" accept="image/*,application/pdf" onChange={(e) => handleDocumentUpload(e, 'pan')} disabled={uploadingDocs.pan} />
-                      </label>
+                        </label>
+                        <label className="flex flex-1 flex-col items-center cursor-pointer justify-center">
+                        <FiCamera className="w-5 h-5 text-gray-400 mb-1" />
+                        <span className="text-[9px] text-gray-500 font-bold">Take photo</span>
+                        <input type="file" className="hidden" accept="image/*" capture="environment" onChange={(e) => handleDocumentUpload(e, 'pan')} disabled={uploadingDocs.pan} />
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1291,6 +1314,7 @@ const AllOwners = () => {
               </div>
 
               <PhoneOtpVerify role="VENDOR" value={formData} onChange={setFormData} />
+              <PinFields value={formData} onChange={setFormData} />
 
               <PhotoAndFeeFields role="VENDOR" value={formData} onChange={setFormData} onError={toastManager.error} />
 
@@ -1335,7 +1359,7 @@ const AllOwners = () => {
             </button>
             <button
               type="submit"
-              disabled={isAdding || uploadingDocs.aadhar || uploadingDocs.aadharBack || uploadingDocs.pan || !isPhoneOtpReady(formData, isSuperAdmin) || !isFeeReady(formData, Number(addFees.VENDOR) > 0)}
+              disabled={isAdding || uploadingDocs.aadhar || uploadingDocs.aadharBack || uploadingDocs.pan || !isPinReady(formData) || !isPhoneOtpReady(formData, isSuperAdmin) || !isFeeReady(formData, Number(addFees.VENDOR) > 0)}
               className="px-5 py-2 bg-[#347989] text-white rounded-xl text-xs font-bold hover:bg-[#28606c] disabled:opacity-50 transition-all flex items-center gap-1.5 shadow-sm shadow-[#347989]/10"
             >
               {isAdding ? (

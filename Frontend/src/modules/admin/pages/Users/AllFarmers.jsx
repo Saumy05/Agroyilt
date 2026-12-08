@@ -6,8 +6,9 @@ import { adminUserService } from '../../../../services/adminUserService';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady, isPinReady } from '../../utils/photoFee';
 import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
+import PinFields from '../../components/common/PinFields';
 import authStorage from '../../../../utils/authStorage';
 
 const AllFarmers = () => {
@@ -66,6 +67,10 @@ const AllFarmers = () => {
       return toastManager.error(err);
     }
     
+    if (!isPinReady(newFarmer)) {
+      setModalError('The PIN must be 4 digits and entered the same twice.');
+      return;
+    }
     if (!isFeeReady(newFarmer, Number(addFees.USER) > 0)) {
       setModalError('The QR payment has not been received yet.');
       return;
@@ -690,6 +695,7 @@ const AllFarmers = () => {
                 </div>
 
                 <PhoneOtpVerify role="USER" value={newFarmer} onChange={setNewFarmer} />
+                <PinFields value={newFarmer} onChange={setNewFarmer} />
 
                 <PhotoAndFeeFields role="USER" value={newFarmer} onChange={setNewFarmer} onError={setModalError} />
 
@@ -707,7 +713,7 @@ const AllFarmers = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isAdding || !isPhoneOtpReady(newFarmer, isSuperAdmin) || !isFeeReady(newFarmer, Number(addFees.USER) > 0)}
+                    disabled={isAdding || !isPinReady(newFarmer) || !isPhoneOtpReady(newFarmer, isSuperAdmin) || !isFeeReady(newFarmer, Number(addFees.USER) > 0)}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isAdding ? (

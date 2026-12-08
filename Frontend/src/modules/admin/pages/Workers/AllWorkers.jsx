@@ -37,8 +37,10 @@ import { calculateAge, getDobError } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady, isPinReady } from '../../utils/photoFee';
 import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
+import PinFields from '../../components/common/PinFields';
+import DocumentPhotoField from '../../components/common/DocumentPhotoField';
 import authStorage from '../../../../utils/authStorage';
 import { getLocationInfo } from '../../utils/locationInfo';
 import { useSocket } from '../../../../context/SocketContext';
@@ -160,6 +162,8 @@ const AllWorkers = () => {
     hasBike: false,
     drivingLicenseNumber: '',
     aadharNumber: '',
+    aadharDocument: '',
+    aadharBackDocument: '',
     experienceYears: '',
     city: '',
     pincode: '',
@@ -437,7 +441,7 @@ const AllWorkers = () => {
       ? !!newWorker.leaderId && (phoneDigits.length === 0 || /^[6-9]\d{9}$/.test(phoneDigits))
       : /^[6-9]\d{9}$/.test(phoneDigits)) &&
     !getDobError(newWorker.dateOfBirth);
-  const phoneReady = (newWorker.isOfflineMember || isPhoneOtpReady(newWorker, isSuperAdmin)) && isFeeReady(newWorker, Number(addFees.WORKER) > 0);
+  const phoneReady = (newWorker.isOfflineMember || (isPhoneOtpReady(newWorker, isSuperAdmin) && isPinReady(newWorker))) && isFeeReady(newWorker, Number(addFees.WORKER) > 0);
 
   const handleAddWorker = async (e) => {
     e.preventDefault();
@@ -458,6 +462,7 @@ const AllWorkers = () => {
       return toast.error('Aadhaar number must be exactly 12 digits');
     }
 
+    if (!newWorker.isOfflineMember && !isPinReady(newWorker)) return toast.error('The PIN must be 4 digits and entered the same twice.');
     if (!phoneReady) return toast.error(isFeeReady(newWorker, Number(addFees.WORKER) > 0) ? 'Verify the phone number with the OTP first' : 'The QR payment has not been received yet.');
 
     try {
@@ -477,6 +482,8 @@ const AllWorkers = () => {
         hasBike: Boolean(newWorker.hasBike),
         drivingLicenseNumber: newWorker.hasBike && newWorker.drivingLicenseNumber ? newWorker.drivingLicenseNumber.trim() : undefined,
         aadharNumber: cleanAadhar || undefined,
+        aadharDocument: newWorker.aadharDocument || undefined,
+        aadharBackDocument: newWorker.aadharBackDocument || undefined,
         experienceYears: Number(newWorker.experienceYears) || 0,
         city: newWorker.city?.trim() || undefined,
         pincode: newWorker.pincode?.trim() || undefined,
@@ -1856,6 +1863,12 @@ const AllWorkers = () => {
                   />
                 </div>
 
+                {/* Aadhaar card photos: take a photo or upload */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <DocumentPhotoField label="Aadhaar front (optional)" value={newWorker.aadharDocument} onChange={(v) => setNewWorker((w) => ({ ...w, aadharDocument: v }))} onError={toast.error} />
+                  <DocumentPhotoField label="Aadhaar back (optional)" value={newWorker.aadharBackDocument} onChange={(v) => setNewWorker((w) => ({ ...w, aadharBackDocument: v }))} onError={toast.error} />
+                </div>
+
                 {/* Location Details */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -1936,6 +1949,7 @@ const AllWorkers = () => {
                 </div>
 
                 {!newWorker.isOfflineMember && <PhoneOtpVerify role="WORKER" value={newWorker} onChange={setNewWorker} />}
+                {!newWorker.isOfflineMember && <PinFields value={newWorker} onChange={setNewWorker} />}
 
                 <PhotoAndFeeFields role="WORKER" value={newWorker} onChange={setNewWorker} onError={toast.error} />
 
