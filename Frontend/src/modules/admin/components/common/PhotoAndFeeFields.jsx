@@ -143,9 +143,14 @@ const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
   const admin = authStorage.getUserData('admin') || {};
   const isSuper = admin.role === 'super_admin';
   const canCash = isSuper || !!admin.permissions?.['fees.collectCash'];
-  const methods = [['qr', 'Razorpay QR'], ...(canCash ? [['cash', 'Cash']] : []), ...(isSuper ? [['online', 'Online (typed ref)']] : [])];
-  // A method the admin may not use (e.g. cash by default) falls back to the QR
-  const method = methods.some(([k]) => k === value.feeMethod) ? value.feeMethod : 'qr';
+  // All three stay visible; one the admin may not use is greyed out with the reason (the server enforces it too)
+  const methods = [
+    ['qr', 'Razorpay QR', true, ''],
+    ['cash', 'Cash', canCash, 'Cash is not enabled for your account. Ask the super admin, or use the QR.'],
+    ['online', 'Online / UPI (typed ref)', isSuper, 'Typing a payment reference is for the super admin only. Use the QR so Razorpay confirms the payment.']
+  ];
+  // A method the admin may not use falls back to the QR
+  const method = methods.some(([k, , ok]) => k === value.feeMethod && ok) ? value.feeMethod : 'qr';
 
   const pick = async (e) => {
     const file = e.target.files?.[0];
@@ -210,13 +215,16 @@ const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
           </label>
           {value.feeCollected && (
             <div className="flex flex-wrap gap-2 pl-6">
-              {methods.map(([key, label]) => (
+              {methods.map(([key, label, allowed, why]) => (
                 <button
                   key={key}
                   type="button"
-                  onClick={() => onChange({ ...value, feeMethod: key })}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                    method === key ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-white border-gray-200 text-gray-600'
+                  disabled={!allowed}
+                  title={allowed ? '' : why}
+                  onClick={() => allowed && onChange({ ...value, feeMethod: key })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                    !allowed ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+                      : method === key ? 'bg-emerald-50 border-emerald-400 text-emerald-700 cursor-pointer' : 'bg-white border-gray-200 text-gray-600 cursor-pointer'
                   }`}
                 >
                   {label}
@@ -227,8 +235,10 @@ const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
           {value.feeCollected && method === 'qr' && (
             <FeeQrPanel role={role} value={value} onChange={onChange} amount={amount} onError={onError} />
           )}
-          {value.feeCollected && !canCash && (
-            <p className="pl-6 text-[11px] text-gray-500">Cash is not enabled for your account. Use the QR.</p>
+          {value.feeCollected && methods.some(([, , ok]) => !ok) && (
+            <p className="pl-6 text-[11px] text-gray-500">
+              {methods.filter(([, , ok]) => !ok).map(([, label]) => label).join(' and ')} {methods.filter(([, , ok]) => !ok).length > 1 ? 'are' : 'is'} greyed out because your account is not allowed to use {methods.filter(([, , ok]) => !ok).length > 1 ? 'them' : 'it'}. Use the QR.
+            </p>
           )}
           {value.feeCollected && method === 'online' && (
             <div className="pl-6">
