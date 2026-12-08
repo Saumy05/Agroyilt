@@ -10,7 +10,7 @@ const { validationResult } = require('express-validator');
 const { VENDOR_STATUS, BOOKING_STATUS, PAYMENT_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck, adminMpinCheck, applyAdminMpin, uploadAdminDocument } = require('../../services/adminCreateExtrasService');
 const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields, addressScopeProblem } = require('../../utils/adminScopeHelper');
 
 /**
@@ -918,6 +918,8 @@ module.exports = {
       // The person's phone must be verified with an OTP (super admin may skip with a reason)
       const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'VENDOR', body: req.body });
       if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
+      const pinCheck = adminMpinCheck({ body: req.body, phoneCheck });
+      if (pinCheck.problem) return res.status(pinCheck.problem.status).json({ success: false, message: pinCheck.problem.message });
 
       // Upload documents to Cloudinary if they are base64 (data:)
       const cloudinaryService = require('../../services/cloudinaryService');
@@ -1028,6 +1030,9 @@ module.exports = {
 
       const vendor = await Vendor.create(vendorData);
       await phoneCheck.consume();
+      let pinNote = '';
+      try { if (await applyAdminMpin(vendor, pinCheck.mpin)) pinNote = ' Login PIN set by admin.'; }
+      catch (pinErr) { console.error('Add vendor: PIN not saved:', pinErr); pinNote = ' Login PIN was NOT saved (the person sets it at first login).'; }
 
       // The account exists now: a fee-recording problem must not look like a failed signup (a retry would say "already exists")
       let feeNote = '';
@@ -1047,7 +1052,7 @@ module.exports = {
         req,
         'CREATE_VENDOR',
         'VENDOR_MANAGEMENT',
-        `Registered equipment owner "${vendor.name}" (${vendor.phone}).${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
+        `Registered equipment owner "${vendor.name}" (${vendor.phone}).${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}${pinNote}`,
         vendor._id,
         'Vendor',
         vendor.name

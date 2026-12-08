@@ -2,7 +2,7 @@ const Worker = require('../../models/Worker');
 const Team = require('../../models/Team');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck, adminMpinCheck, applyAdminMpin, uploadAdminDocument } = require('../../services/adminCreateExtrasService');
 const { forceWorkerOffline } = require('../../sockets');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const User = require('../../models/User');
@@ -1423,6 +1423,17 @@ const addWorker = async (req, res) => {
       ? { ok: true, skipped: false, consume: async () => {} }
       : await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'WORKER', body: req.body });
     if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
+    const pinCheck = adminMpinCheck({ body: req.body, phoneCheck, allowed: !isOffline });
+    if (pinCheck.problem) return res.status(pinCheck.problem.status).json({ success: false, message: pinCheck.problem.message });
+
+    // Aadhaar card photos (take a photo or upload): uploaded before the account is created so a bad file creates nothing
+    let aadharFrontUrl = null; let aadharBackUrl = null;
+    try {
+      aadharFrontUrl = await uploadAdminDocument(req.body.aadharDocument, 'workers/documents', 'Aadhaar front photo');
+      aadharBackUrl = await uploadAdminDocument(req.body.aadharBackDocument, 'workers/documents', 'Aadhaar back photo');
+    } catch (docErr) {
+      return res.status(docErr.status || 400).json({ success: false, message: docErr.message });
+    }
 
     // A scoped admin can only add people who live inside their assigned area
     const outOfArea = addressScopeProblem(req.user, { state, district, subDistrict });
@@ -1470,8 +1481,8 @@ const addWorker = async (req, res) => {
       },
       aadhar: {
         number: aadharClean || null,
-        document: null,
-        backDocument: null
+        document: aadharFrontUrl,
+        backDocument: aadharBackUrl
       },
       experienceYears: exp,
       approvalStatus: 'approved',
@@ -1513,6 +1524,9 @@ const addWorker = async (req, res) => {
     });
 
     await phoneCheck.consume();
+    let pinNote = '';
+    try { if (await applyAdminMpin(worker, pinCheck.mpin)) pinNote = ' Login PIN set by admin.'; }
+    catch (pinErr) { console.error('Add worker: PIN not saved:', pinErr); pinNote = ' Login PIN was NOT saved (the person sets it at first login).'; }
 
     if (isOffline) {
       await Team.updateOne({ _id: offlineTeam._id }, { $inc: { memberCount: 1 } });
@@ -1537,7 +1551,7 @@ const addWorker = async (req, res) => {
       req,
       'CREATE_WORKER',
       'WORKER_MANAGEMENT',
-      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${isOffline ? `OFFLINE member of ${offlineLeader.name}` : worker.workerType}].${feeNote}${isOffline ? ' No phone OTP (offline worker).' : phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
+      `Registered worker "${worker.name}" (${worker.phone}) [Type: ${isOffline ? `OFFLINE member of ${offlineLeader.name}` : worker.workerType}].${feeNote}${isOffline ? ' No phone OTP (offline worker).' : phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}${pinNote}`,
       worker._id,
       'Worker',
       worker.name

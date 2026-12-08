@@ -1,7 +1,7 @@
 const User = require('../../models/User');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck, adminMpinCheck, applyAdminMpin, uploadAdminDocument } = require('../../services/adminCreateExtrasService');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const Admin = require('../../models/Admin');
 const Booking = require('../../models/Booking');
@@ -565,6 +565,8 @@ const addUser = async (req, res) => {
     // The person's phone must be verified with an OTP (super admin may skip with a reason)
     const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'USER', body: req.body });
     if (!phoneCheck.ok) return res.status(phoneCheck.status).json({ success: false, message: phoneCheck.message, code: phoneCheck.code });
+    const pinCheck = adminMpinCheck({ body: req.body, phoneCheck });
+    if (pinCheck.problem) return res.status(pinCheck.problem.status).json({ success: false, message: pinCheck.problem.message });
 
     // A scoped admin can only add people who live inside their assigned area
     const outOfArea = addressScopeProblem(req.user, { state: req.body.state, district: req.body.district, subDistrict: req.body.subDistrict });
@@ -617,6 +619,9 @@ const addUser = async (req, res) => {
 
     const user = await User.create(userData);
     await phoneCheck.consume();
+    let pinNote = '';
+    try { if (await applyAdminMpin(user, pinCheck.mpin)) pinNote = ' Login PIN set by admin.'; }
+    catch (pinErr) { console.error('Add farmer: PIN not saved:', pinErr); pinNote = ' Login PIN was NOT saved (the person sets it at first login).'; }
 
     // The account exists now: a fee-recording problem must not look like a failed signup (a retry would say "already exists")
     let feeNote = '';
@@ -636,7 +641,7 @@ const addUser = async (req, res) => {
       req,
       'CREATE_USER',
       'USER_MANAGEMENT',
-      `Registered new farmer "${user.name}" (${user.phone}).${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}`,
+      `Registered new farmer "${user.name}" (${user.phone}).${feeNote}${phoneCheck.skipped ? ` Phone OTP skipped: ${phoneCheck.reason}.` : ' Phone verified by OTP.'}${pinNote}`,
       user._id,
       'User',
       user.name

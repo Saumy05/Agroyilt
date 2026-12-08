@@ -134,4 +134,54 @@ const feeCollectionCheck = async ({ admin, body = {}, role, phone }) => {
   return { problem: { status: 400, message: 'Choose how the registration fee was collected.' }, qr: null };
 };
 
-module.exports = { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck };
+/**
+ * A login PIN (MPIN) the admin sets for the person while adding them. Checked BEFORE the account is created.
+ * Only allowed when the person's phone was really verified by OTP (a skipped OTP is not enough): the PIN then belongs to
+ * someone we know holds that number. They can change it any time, and "Forgot PIN" resets it by OTP.
+ * Returns { problem: { status, message } | null, mpin: string | null }.
+ */
+const adminMpinCheck = ({ body = {}, phoneCheck, allowed = true }) => {
+  const mpin = body.mpin === undefined || body.mpin === null ? '' : String(body.mpin);
+  if (!mpin) return { problem: null, mpin: null };
+  if (!allowed) return { problem: { status: 400, message: 'A login PIN cannot be set for this account.' }, mpin: null };
+  const mpinService = require('../utils/mpinService');
+  if (!mpinService.validateMpinFormat(mpin)) return { problem: { status: 400, message: 'The PIN must be exactly 4 digits.' }, mpin: null };
+  if (body.confirmMpin !== undefined && String(body.confirmMpin) !== mpin) return { problem: { status: 400, message: 'The two PIN entries do not match.' }, mpin: null };
+  if (/^(\d)\1{3}$/.test(mpin) || ['0123', '1234', '2345', '3456', '4567', '5678', '6789', '9876', '8765', '7654', '6543', '5432', '4321', '3210'].includes(mpin)) {
+    return { problem: { status: 400, message: 'That PIN is too easy to guess. Choose another one.' }, mpin: null };
+  }
+  if (!phoneCheck || phoneCheck.skipped) {
+    return { problem: { status: 400, message: 'Verify the phone number with the OTP before setting a PIN. When the OTP is skipped the person sets their own PIN at first login.' }, mpin: null };
+  }
+  return { problem: null, mpin };
+};
+
+/** After the account exists. The PIN is hashed like any other MPIN; the person is not asked to set one at first login. */
+const applyAdminMpin = async (account, mpin) => {
+  if (!mpin) return false;
+  await require('../utils/mpinService').setMpin(account, mpin);
+  return true;
+};
+
+/**
+ * An ID-card photo (e.g. Aadhaar front/back) sent by the admin form as a base64 data URL (image or PDF).
+ * Returns the hosted URL, or null when none was sent. Throws a message-carrying 400 error for a bad file.
+ */
+const uploadAdminDocument = async (doc, folder, label = 'Document') => {
+  if (!doc || typeof doc !== 'string') return null;
+  if (/^https?:\/\//i.test(doc)) return doc; // already hosted
+  if (!/^data:(image\/|application\/pdf)/.test(doc)) {
+    const e = new Error(`${label} must be a photo or a PDF`);
+    e.status = 400;
+    throw e;
+  }
+  const up = await cloudinaryService.uploadFile(doc, { folder });
+  if (!up.success) {
+    const e = new Error(`Could not upload the ${label.toLowerCase()}. Please try again.`);
+    e.status = 400;
+    throw e;
+  }
+  return up.url;
+};
+
+module.exports = { adminMpinCheck, applyAdminMpin, uploadAdminDocument, uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck };
