@@ -2,7 +2,7 @@ const Worker = require('../../models/Worker');
 const Team = require('../../models/Team');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
 const { registrationFeeQuery } = require('../../utils/registrationFeeQuery');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck } = require('../../services/adminCreateExtrasService');
 const { forceWorkerOffline } = require('../../sockets');
 const { notifyAccountApproved } = require('../../services/approvalNotifier');
 const User = require('../../models/User');
@@ -1413,6 +1413,9 @@ const addWorker = async (req, res) => {
 
     const feeProblem = feeInputProblem(req.body);
     if (feeProblem) return res.status(400).json({ success: false, message: feeProblem });
+    // Who may take the fee how: cash needs its own permission, a QR must really be paid (and not used before)
+    const feeCheck = await feeCollectionCheck({ admin: req.user, body: req.body, role: 'WORKER', phone: cleanPhone });
+    if (feeCheck.problem) return res.status(feeCheck.problem.status).json({ success: false, message: feeCheck.problem.message });
 
     // The person's phone must be verified with an OTP (super admin may skip with a reason).
     // An offline worker has no app to log in to, so there is nothing to verify.
@@ -1520,9 +1523,9 @@ const addWorker = async (req, res) => {
     let feeWarning = '';
     if (req.body.feeCollected) {
       try {
-        const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference });
+        const fee = await recordAdminCollectedFee({ account: worker, role: 'WORKER', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference, qr: feeCheck.qr });
         if (fee.collected && isOffline && !worker.isActive) { worker.isActive = true; await worker.save(); }
-        if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+        if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'qr' ? 'by Razorpay QR' : req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
       } catch (feeErr) {
         console.error('Add worker: fee record failed:', feeErr);
         feeNote = ' Registration fee was NOT recorded (error).';

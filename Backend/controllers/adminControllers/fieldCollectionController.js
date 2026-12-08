@@ -28,7 +28,7 @@ const getSummary = async (req, res) => {
           count: { $sum: 1 },
           total: { $sum: '$amount' },
           cashTotal: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'admin_cash'] }, '$amount', 0] } },
-          onlineTotal: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'admin_online'] }, '$amount', 0] } },
+          onlineTotal: { $sum: { $cond: [{ $in: ['$paymentMethod', ['admin_online', 'admin_qr']] }, '$amount', 0] } },
           cashHeld: { $sum: { $cond: [{ $and: [{ $eq: ['$paymentMethod', 'admin_cash'] }, { $ne: ['$depositStatus', 'DEPOSITED'] }] }, '$amount', 0] } },
           heldCount: { $sum: { $cond: [{ $and: [{ $eq: ['$paymentMethod', 'admin_cash'] }, { $ne: ['$depositStatus', 'DEPOSITED'] }] }, 1, 0] } },
           lastCollectedAt: { $max: '$paidAt' }
@@ -79,7 +79,7 @@ const getLedger = async (req, res) => {
     const { method, deposit, from, to, page = 1, limit = 25 } = req.query;
     const match = { collectedByAdmin: toId(adminId), status: 'PAID' };
     if (method === 'cash') match.paymentMethod = 'admin_cash';
-    if (method === 'online') match.paymentMethod = 'admin_online';
+    if (method === 'online') match.paymentMethod = { $in: ['admin_online', 'admin_qr'] };
     if (deposit === 'held') { match.paymentMethod = 'admin_cash'; match.depositStatus = HELD; }
     if (deposit === 'deposited') { match.paymentMethod = 'admin_cash'; match.depositStatus = 'DEPOSITED'; }
     if (from || to) {
@@ -105,7 +105,7 @@ const getLedger = async (req, res) => {
             _id: null,
             count: { $sum: 1 }, total: { $sum: '$amount' },
             cashTotal: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'admin_cash'] }, '$amount', 0] } },
-            onlineTotal: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'admin_online'] }, '$amount', 0] } },
+            onlineTotal: { $sum: { $cond: [{ $in: ['$paymentMethod', ['admin_online', 'admin_qr']] }, '$amount', 0] } },
             cashHeld: { $sum: { $cond: [{ $and: [{ $eq: ['$paymentMethod', 'admin_cash'] }, { $ne: ['$depositStatus', 'DEPOSITED'] }] }, '$amount', 0] } }
           }
         }

@@ -40,10 +40,31 @@ const feeInputProblem = (body = {}) => {
   return '';
 };
 
-const recordAdminCollectedFee = async ({ account, role, method, adminId, reference }) => {
+const recordAdminCollectedFee = async ({ account, role, method, adminId, reference, qr = null }) => {
   const cfg = await RegistrationFeeConfig.findOne({ role, isActive: true }).sort({ createdAt: -1 });
   const amount = Number(cfg?.amount) || 0;
   if (amount <= 0) return { collected: false, amount: 0 };
+
+  // Paid by the Razorpay QR: Razorpay already confirmed it, so there is nothing to type and no cash to hand over.
+  // Claim it first so one payment can only ever buy one registration.
+  if (method === 'qr') {
+    if (!qr) throw new Error('No QR payment to record');
+    const claimed = await require('./registrationFeeQrService').claim(qr, account._id);
+    if (!claimed) throw new Error('That QR payment was already used');
+    const payment = await RegistrationFeePayment.create({
+      accountId: account._id, roleModel: ROLE_MODEL[role], role, mobileNumberNormalized: account.phone || '',
+      payerName: account.name || '', payerPhone: account.phone || '', payerEmail: account.email || '', businessName: account.businessName || '',
+      status: 'PAID', amount: claimed.amount, currency: claimed.currency || 'INR', feeVersion: claimed.feeVersion ?? cfg.version,
+      paidAt: claimed.paidAt || new Date(), paymentMethod: 'admin_qr', collectedByAdmin: adminId || null,
+      gatewayOrderId: claimed.razorpayQrId, gatewayPaymentId: claimed.gatewayPaymentId, adminPaymentReference: claimed.gatewayPaymentId || '', depositStatus: null
+    });
+    account.registrationFeeStatus = 'PAID';
+    account.registrationFeeAmount = claimed.amount;
+    account.registrationFeeVersion = claimed.feeVersion ?? cfg.version;
+    account.registrationFeePaymentId = payment._id;
+    await account.save();
+    return { collected: true, amount: claimed.amount };
+  }
 
   const payment = await RegistrationFeePayment.create({
     accountId: account._id,
@@ -73,4 +94,40 @@ const recordAdminCollectedFee = async ({ account, role, method, adminId, referen
   return { collected: true, amount };
 };
 
-module.exports = { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem };
+/**
+ * Everything to check about the fee BEFORE the account is created.
+ *   qr      the Razorpay QR must be PAID, this admin's, for this phone and not used yet
+ *   cash    needs the "fees.collectCash" permission (super admin always)
+ *   online  typing a reference by hand is a super-admin fallback only; everyone else uses the QR
+ * Returns { problem: { status, message } | null, qr: the checked QR | null }.
+ */
+const feeCollectionCheck = async ({ admin, body = {}, role, phone }) => {
+  if (!body.feeCollected) return { problem: null, qr: null };
+  const isSuper = admin?.role === 'super_admin';
+  const method = body.feeMethod;
+
+  if (method === 'qr') {
+    try {
+      const qr = await require('./registrationFeeQrService').checkUsable({ admin, qrId: body.feeQrId, role, phone });
+      return { problem: null, qr };
+    } catch (e) {
+      return { problem: { status: e.status || 500, message: e.status ? e.message : 'Could not check the QR payment.' }, qr: null };
+    }
+  }
+  if (method === 'cash') {
+    if (!isSuper && !admin?.permissions?.['fees.collectCash']) {
+      return { problem: { status: 403, message: 'You are not allowed to take the registration fee in cash. Use the payment QR instead.' }, qr: null };
+    }
+    return { problem: null, qr: null };
+  }
+  if (method === 'online') {
+    if (!isSuper) {
+      return { problem: { status: 403, message: 'Online fees are taken through the payment QR. Show the QR and wait for the payment.' }, qr: null };
+    }
+    const bad = feeInputProblem(body);
+    return { problem: bad ? { status: 400, message: bad } : null, qr: null };
+  }
+  return { problem: { status: 400, message: 'Choose how the registration fee was collected.' }, qr: null };
+};
+
+module.exports = { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck };

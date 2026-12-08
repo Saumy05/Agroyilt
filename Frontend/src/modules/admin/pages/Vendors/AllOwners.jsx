@@ -12,7 +12,7 @@ import { calculateAge } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady } from '../../utils/photoFee';
 import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
 import authStorage from '../../../../utils/authStorage';
 import { useSocket } from '../../../../context/SocketContext';
@@ -498,6 +498,7 @@ const AllOwners = () => {
 
     if (!formData.aadharDocument) return toastManager.error('Please upload Aadhar card front');
     if (!formData.aadharBackDocument) return toastManager.error('Please upload Aadhar card back');
+    if (!isFeeReady(formData, Number(addFees.VENDOR) > 0)) return toastManager.error('The QR payment has not been received yet.');
     if (!isPhoneOtpReady(formData, isSuperAdmin)) return toastManager.error('Verify the phone number with the OTP first');
 
     try {
@@ -1334,7 +1335,7 @@ const AllOwners = () => {
             </button>
             <button
               type="submit"
-              disabled={isAdding || uploadingDocs.aadhar || uploadingDocs.aadharBack || uploadingDocs.pan || !isPhoneOtpReady(formData, isSuperAdmin)}
+              disabled={isAdding || uploadingDocs.aadhar || uploadingDocs.aadharBack || uploadingDocs.pan || !isPhoneOtpReady(formData, isSuperAdmin) || !isFeeReady(formData, Number(addFees.VENDOR) > 0)}
               className="px-5 py-2 bg-[#347989] text-white rounded-xl text-xs font-bold hover:bg-[#28606c] disabled:opacity-50 transition-all flex items-center gap-1.5 shadow-sm shadow-[#347989]/10"
             >
               {isAdding ? (

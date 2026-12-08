@@ -787,6 +787,9 @@ const findQrTarget = async ({ qrCodeId, refId }) => {
  */
 exports.handleRazorpayQrPayment = async ({ qrCodeId, refId, payment }) => {
   if (!(qrCodeId || refId) || !payment?.id) return { handled: false, note: 'missing QR id or payment' };
+  // the registration-fee QR shown on the admin add forms is not a booking
+  const feeQr = await require('../../services/registrationFeeQrService').handleWebhook({ qrCodeId, refId, payment });
+  if (feeQr.handled) return feeQr;
   const docs = await findQrTarget({ qrCodeId, refId });
   if (!docs) return { handled: false, note: 'no booking found for this QR' };
   const out = await applyVerifiedQrPayment(docs, payment);

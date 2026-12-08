@@ -37,7 +37,7 @@ import { calculateAge, getDobError } from '../../../../utils/age';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady } from '../../utils/photoFee';
 import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
 import authStorage from '../../../../utils/authStorage';
 import { getLocationInfo } from '../../utils/locationInfo';
@@ -437,7 +437,7 @@ const AllWorkers = () => {
       ? !!newWorker.leaderId && (phoneDigits.length === 0 || /^[6-9]\d{9}$/.test(phoneDigits))
       : /^[6-9]\d{9}$/.test(phoneDigits)) &&
     !getDobError(newWorker.dateOfBirth);
-  const phoneReady = newWorker.isOfflineMember || isPhoneOtpReady(newWorker, isSuperAdmin);
+  const phoneReady = (newWorker.isOfflineMember || isPhoneOtpReady(newWorker, isSuperAdmin)) && isFeeReady(newWorker, Number(addFees.WORKER) > 0);
 
   const handleAddWorker = async (e) => {
     e.preventDefault();
@@ -458,7 +458,7 @@ const AllWorkers = () => {
       return toast.error('Aadhaar number must be exactly 12 digits');
     }
 
-    if (!phoneReady) return toast.error('Verify the phone number with the OTP first');
+    if (!phoneReady) return toast.error(isFeeReady(newWorker, Number(addFees.WORKER) > 0) ? 'Verify the phone number with the OTP first' : 'The QR payment has not been received yet.');
 
     try {
       setIsAdding(true);

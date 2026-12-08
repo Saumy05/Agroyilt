@@ -97,6 +97,14 @@ export const PERMISSION_GROUPS = [
     ]
   },
   {
+    group: 'Registration Fee Collection',
+    icon: '💵',
+    color: 'amber',
+    keys: [
+      { key: 'fees.collectCash', label: 'Collect registration fee in CASH while adding a farmer / worker / vendor (without it they can only use the Razorpay QR)' }
+    ]
+  },
+  {
     group: 'Settlements & Payments',
     icon: '💰',
     color: 'emerald',

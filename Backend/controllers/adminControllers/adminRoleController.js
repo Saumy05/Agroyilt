@@ -24,7 +24,7 @@ const STARTER_ROLES = [
     name: 'Site Manager',
     description: 'Onboards and approves vendors, workers and machinery in their area.',
     requiresArea: true,
-    permissionKeys: ['dashboard.view', 'users.view', 'users.create', 'users.edit', 'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.approve', 'workers.view', 'workers.create', 'workers.edit', 'workers.approve', 'bookings.view', 'machinery.approvals.view', 'machinery.approvals.manage', 'machinery.view', 'disputes.view']
+    permissionKeys: ['dashboard.view', 'users.view', 'users.create', 'users.edit', 'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.approve', 'workers.view', 'workers.create', 'workers.edit', 'workers.approve', 'fees.collectCash', 'bookings.view', 'machinery.approvals.view', 'machinery.approvals.manage', 'machinery.view', 'disputes.view']
   },
   {
     name: 'Finance',

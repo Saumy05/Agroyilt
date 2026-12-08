@@ -51,7 +51,7 @@ const guard = async (mw, req) => {
 
 const surat = { stateId: oid(), districtId: oid(), stateName: 'Gujarat', districtName: 'Surat' };
 const pune = { stateId: oid(), districtId: oid(), stateName: 'Maharashtra', districtName: 'Pune' };
-const siteManager = (extra = {}) => ({ _id: oid(), role: 'admin', name: 'SM', email: 'sm@x.in', scopeType: 'DISTRICT', ...surat, ...extra });
+const siteManager = (extra = {}) => ({ _id: oid(), role: 'admin', name: 'SM', email: 'sm@x.in', scopeType: 'DISTRICT', permissions: { 'fees.collectCash': true }, ...surat, ...extra });
 const superAdmin = { _id: oid(), role: 'super_admin', name: 'Boss', email: 'b@x.in' };
 
 // ── 1. Scope fails closed ────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ const keysToMap = (keys = []) => {
 const mapToKeys = (map = {}) => Object.keys(map).filter((k) => map[k] === true);
 
 // Risky permissions get a warning so they are not ticked for a support role by accident
-const SENSITIVE = ['settings.edit', 'payouts.approve', 'settlements.process', 'users.delete', 'vendors.delete', 'workers.delete', 'machinery.delete'];
+const SENSITIVE = ['fees.collectCash', 'settings.edit', 'payouts.approve', 'settlements.process', 'users.delete', 'vendors.delete', 'workers.delete', 'machinery.delete'];
 
 const Roles = () => {
   const [roles, setRoles] = useState([]);

@@ -1,6 +1,8 @@
-import React, { useRef } from 'react';
-import { FiCamera, FiX } from 'react-icons/fi';
+import React, { useRef, useState, useEffect } from 'react';
+import { FiCamera, FiX, FiCheckCircle, FiRefreshCw } from 'react-icons/fi';
 import { useRegistrationFees } from './FeeAndLocation';
+import api from '../../../../services/api';
+import authStorage from '../../../../utils/authStorage';
 
 // Shrink the picked photo so the add request stays small (profile photos never need full camera size).
 const toResizedDataUrl = (file, max = 800) =>
@@ -26,12 +28,124 @@ const toResizedDataUrl = (file, max = 800) =>
 /**
  * Profile photo + registration fee collection for the admin "Add Farmer / Worker / Vendor" forms.
  * role: 'USER' | 'WORKER' | 'VENDOR'. The fee box shows only while that role's fee is above ₹0.
- * value/onChange hold { profilePhoto, feeCollected, feeMethod }.
+ * value/onChange hold { profilePhoto, feeCollected, feeMethod, feeQrId, feeQrPaid }.
+ * The fee is taken by Razorpay QR (confirmed by Razorpay, no typing), by cash (only admins with the
+ * "Collect registration fee in cash" permission), or, for the super admin only, by a typed online reference.
  */
+const QR_POLL_MS = 4000;
+
+const FeeQrPanel = ({ role, value, onChange, amount, onError }) => {
+  const [qr, setQr] = useState(null); // { id, imageUrl, expiresAt, status }
+  const [busy, setBusy] = useState(false);
+  const [left, setLeft] = useState(0);
+  const phone = String(value.phone || '').replace(/\D/g, '').slice(-10);
+  const phoneOk = phone.length === 10 || value.isOfflineMember;
+  const qrForPhone = useRef(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+
+  const forget = () => { setQr(null); onChange({ ...valueRef.current, feeQrId: '', feeQrPaid: false }); };
+
+  // The QR is for one phone number: changing the number makes it useless, so drop it
+  useEffect(() => {
+    if (qr && qrForPhone.current !== phone) forget();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone]);
+
+  const show = async () => {
+    if (!phoneOk) return onError?.('Enter the 10-digit mobile number first, the QR is made for that number');
+    setBusy(true);
+    try {
+      const res = await api.post('/admin/registration-fee-qr', { role, phone: phone || undefined, name: value.name });
+      qrForPhone.current = phone;
+      setQr(res.data.data);
+      onChange({ ...valueRef.current, feeQrId: res.data.data.id, feeQrPaid: res.data.data.status === 'PAID' });
+    } catch (e) {
+      onError?.(e.response?.data?.message || 'Could not create the payment QR');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const check = async () => {
+    if (!qr) return;
+    try {
+      const res = await api.get(`/admin/registration-fee-qr/${qr.id}/status`);
+      const d = res.data.data;
+      setQr((q) => (q ? { ...q, ...d } : q));
+      if (d.status === 'PAID') onChange({ ...valueRef.current, feeQrId: qr.id, feeQrPaid: true });
+    } catch (e) { /* a missed poll is fine; the next one tries again */ }
+  };
+
+  // Poll Razorpay while the QR is waiting for payment; count the time left
+  useEffect(() => {
+    if (!qr || qr.status !== 'CREATED') return undefined;
+    const poll = setInterval(check, QR_POLL_MS);
+    const tick = setInterval(() => {
+      const s = Math.max(0, Math.round((new Date(qr.expiresAt).getTime() - Date.now()) / 1000));
+      setLeft(s);
+    }, 1000);
+    return () => { clearInterval(poll); clearInterval(tick); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qr?.id, qr?.status]);
+
+  const expired = qr && qr.status === 'CREATED' && left === 0 && new Date(qr.expiresAt).getTime() <= Date.now();
+
+  if (!qr) {
+    return (
+      <div className="pl-6 space-y-1">
+        <button
+          type="button"
+          onClick={show}
+          disabled={busy || !phoneOk}
+          className="px-3 py-2 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 cursor-pointer"
+        >
+          {busy ? 'Making QR...' : `Show QR for ₹${amount}`}
+        </button>
+        {!phoneOk && <p className="text-[11px] text-gray-500">Enter the mobile number first. The QR is made for that number.</p>}
+      </div>
+    );
+  }
+
+  if (qr.status === 'PAID' || qr.status === 'USED') {
+    return (
+      <div className="ml-6 p-3 rounded-lg bg-green-50 border border-green-200 flex items-center gap-2 text-xs text-green-800 font-semibold">
+        <FiCheckCircle className="w-4 h-4" /> Paid ₹{qr.amount} by Razorpay QR{qr.gatewayPaymentId ? ` · ${qr.gatewayPaymentId}` : ''}
+      </div>
+    );
+  }
+
+  return (
+    <div className="ml-6 p-3 rounded-lg bg-white border border-gray-200 text-center space-y-2">
+      {expired || qr.status === 'EXPIRED' ? (
+        <>
+          <p className="text-xs text-red-600 font-semibold">This QR has expired.</p>
+          <button type="button" onClick={() => { forget(); show(); }} className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-emerald-600 cursor-pointer">Make a new QR</button>
+        </>
+      ) : (
+        <>
+          <img src={qr.imageUrl} alt="Pay registration fee" className="w-44 h-44 mx-auto object-contain" />
+          <p className="text-sm font-bold text-gray-800">Pay ₹{qr.amount} with any UPI app</p>
+          <p className="text-[11px] text-gray-500">Waiting for payment... it is confirmed automatically. Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p>
+          <button type="button" onClick={check} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 text-gray-700 cursor-pointer">
+            <FiRefreshCw className="w-3 h-3" /> Check payment
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
+
 const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
   const fees = useRegistrationFees();
   const fileRef = useRef(null);
   const amount = Number(fees[role]) || 0;
+  const admin = authStorage.getUserData('admin') || {};
+  const isSuper = admin.role === 'super_admin';
+  const canCash = isSuper || !!admin.permissions?.['fees.collectCash'];
+  const methods = [['qr', 'Razorpay QR'], ...(canCash ? [['cash', 'Cash']] : []), ...(isSuper ? [['online', 'Online (typed ref)']] : [])];
+  // A method the admin may not use (e.g. cash by default) falls back to the QR
+  const method = methods.some(([k]) => k === value.feeMethod) ? value.feeMethod : 'qr';
 
   const pick = async (e) => {
     const file = e.target.files?.[0];
@@ -88,21 +202,21 @@ const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
               className="mt-0.5 h-4 w-4 rounded border-gray-300"
             />
             <span className="text-xs text-gray-700">
-              <span className="font-semibold">Registration fee ₹{amount} collected now</span>
+              <span className="font-semibold">Collect the ₹{amount} registration fee now</span>
               <span className="block text-[11px] text-gray-500">
-                Tick this if you received the fee. Otherwise they will be asked to pay it when they first log in.
+                Tick this to take the fee now (QR, or cash if you are allowed). Otherwise they will be asked to pay it when they first log in.
               </span>
             </span>
           </label>
           {value.feeCollected && (
-            <div className="flex gap-2 pl-6">
-              {[['cash', 'Cash'], ['online', 'Online / UPI']].map(([key, label]) => (
+            <div className="flex flex-wrap gap-2 pl-6">
+              {methods.map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
                   onClick={() => onChange({ ...value, feeMethod: key })}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                    value.feeMethod === key ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-white border-gray-200 text-gray-600'
+                    method === key ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-white border-gray-200 text-gray-600'
                   }`}
                 >
                   {label}
@@ -110,7 +224,13 @@ const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
               ))}
             </div>
           )}
-          {value.feeCollected && value.feeMethod === 'online' && (
+          {value.feeCollected && method === 'qr' && (
+            <FeeQrPanel role={role} value={value} onChange={onChange} amount={amount} onError={onError} />
+          )}
+          {value.feeCollected && !canCash && (
+            <p className="pl-6 text-[11px] text-gray-500">Cash is not enabled for your account. Use the QR.</p>
+          )}
+          {value.feeCollected && method === 'online' && (
             <div className="pl-6">
               <input
                 value={value.feeReference || ''}

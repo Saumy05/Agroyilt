@@ -72,7 +72,7 @@ const registrationFeePaymentSchema = new mongoose.Schema({
   },
   paymentMethod: {
     type: String,
-    enum: ['razorpay', 'wallet', 'admin_cash', 'admin_online'],
+    enum: ['razorpay', 'wallet', 'admin_cash', 'admin_online', 'admin_qr'],
     default: 'razorpay'
   },
   // Set when an admin collected the fee in person while adding the account
@@ -81,6 +81,7 @@ const registrationFeePaymentSchema = new mongoose.Schema({
     ref: 'Admin',
     default: null
   },
+  // 'admin_qr': paid by the Razorpay QR shown on the add form; Razorpay confirmed it (gatewayPaymentId holds the payment id)
   // Online fee an admin marked as paid: the UPI / transaction reference they typed (so it can be checked against the bank)
   adminPaymentReference: { type: String, trim: true, default: '' },
   // Cash an admin collected must be handed to the company. HELD until the super admin confirms receipt.

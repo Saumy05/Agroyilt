@@ -43,6 +43,9 @@ const PERMISSION_KEYS = [
   'soiltest.view', 'soiltest.edit',
   // Offers: coupons and vendor offers
   'offers.view', 'offers.manage',
+  // Registration fee: may take it in CASH while adding a farmer / worker / vendor. Without it the person can only
+  // pay by the Razorpay QR (money goes straight to the company, nothing to hand over later).
+  'fees.collectCash',
   // Settings (Super Admin only - kept here for schema completeness)
   'settings.view', 'settings.edit',
 ];

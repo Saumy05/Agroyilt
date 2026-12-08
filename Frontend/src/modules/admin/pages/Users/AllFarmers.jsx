@@ -6,7 +6,7 @@ import { adminUserService } from '../../../../services/adminUserService';
 import { refreshAdminCounts } from '../../utils/adminCounts';
 import { FeeStatusBadge, LocationCell, FeeFilter, useRegistrationFees } from '../../components/common/FeeAndLocation';
 import PhotoAndFeeFields from '../../components/common/PhotoAndFeeFields';
-import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady } from '../../utils/photoFee';
+import { EMPTY_PHOTO_FEE, photoFeePayload, isPhoneOtpReady, isFeeReady } from '../../utils/photoFee';
 import PhoneOtpVerify from '../../components/common/PhoneOtpVerify';
 import authStorage from '../../../../utils/authStorage';
 
@@ -66,6 +66,10 @@ const AllFarmers = () => {
       return toastManager.error(err);
     }
     
+    if (!isFeeReady(newFarmer, Number(addFees.USER) > 0)) {
+      setModalError('The QR payment has not been received yet.');
+      return;
+    }
     if (!isPhoneOtpReady(newFarmer, isSuperAdmin)) {
       const err = 'Verify the phone number with the OTP first';
       setModalError(err);
@@ -703,7 +707,7 @@ const AllFarmers = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isAdding || !isPhoneOtpReady(newFarmer, isSuperAdmin)}
+                    disabled={isAdding || !isPhoneOtpReady(newFarmer, isSuperAdmin) || !isFeeReady(newFarmer, Number(addFees.USER) > 0)}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isAdding ? (

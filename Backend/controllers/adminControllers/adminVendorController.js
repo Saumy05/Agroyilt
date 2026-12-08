@@ -10,7 +10,7 @@ const { validationResult } = require('express-validator');
 const { VENDOR_STATUS, BOOKING_STATUS, PAYMENT_STATUS } = require('../../utils/constants');
 const { createNotification } = require('../notificationControllers/notificationController');
 const { requireVerifiedPhone } = require('../../services/adminRegistrationOtpService');
-const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem } = require('../../services/adminCreateExtrasService');
+const { uploadAdminProfilePhoto, recordAdminCollectedFee, feeInputProblem, feeCollectionCheck } = require('../../services/adminCreateExtrasService');
 const { buildAdminScopeFilter, auditAdminAction, verifyResourceScope, extractAdminScopeFields, addressScopeProblem } = require('../../utils/adminScopeHelper');
 
 /**
@@ -911,6 +911,9 @@ module.exports = {
 
       const feeProblem = feeInputProblem(req.body);
       if (feeProblem) return res.status(400).json({ success: false, message: feeProblem });
+      // Who may take the fee how: cash needs its own permission, a QR must really be paid (and not used before)
+      const feeCheck = await feeCollectionCheck({ admin: req.user, body: req.body, role: 'VENDOR', phone: cleanPhone });
+      if (feeCheck.problem) return res.status(feeCheck.problem.status).json({ success: false, message: feeCheck.problem.message });
 
       // The person's phone must be verified with an OTP (super admin may skip with a reason)
       const phoneCheck = await requireVerifiedPhone({ admin: req.user, phone: cleanPhone, role: 'VENDOR', body: req.body });
@@ -1031,8 +1034,8 @@ module.exports = {
       let feeWarning = '';
       if (req.body.feeCollected) {
         try {
-          const fee = await recordAdminCollectedFee({ account: vendor, role: 'VENDOR', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference });
-          if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
+          const fee = await recordAdminCollectedFee({ account: vendor, role: 'VENDOR', method: req.body.feeMethod, adminId: req.user?._id, reference: req.body.feeReference, qr: feeCheck.qr });
+          if (fee.collected) feeNote = ` Registration fee ₹${fee.amount} collected (${req.body.feeMethod === 'qr' ? 'by Razorpay QR' : req.body.feeMethod === 'online' ? 'online' : 'cash'}).`;
         } catch (feeErr) {
           console.error('Add vendor: fee record failed:', feeErr);
           feeNote = ' Registration fee was NOT recorded (error).';
