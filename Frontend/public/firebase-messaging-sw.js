@@ -461,12 +461,16 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.mode !== 'navigate') return;
+  const req = event.request;
+  if (req.mode !== 'navigate' || req.method !== 'GET') return;
+  if (new URL(req.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(event.request).catch(async () => {
-      const cached = await caches.match(OFFLINE_URL);
-      return cached || new Response('No internet connection', { status: 503, headers: { 'Content-Type': 'text/plain' } });
-    })
+    fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
+      .then((res) => (res.redirected ? fetch(req) : res))
+      .catch(async () => {
+        const cached = await caches.match(OFFLINE_URL);
+        return cached || new Response('No internet connection', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+      })
   );
 });
 

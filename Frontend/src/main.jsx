@@ -4,7 +4,9 @@ import { HelmetProvider } from 'react-helmet-async'
 import { LanguageProvider } from './context/LanguageContext'
 import './index.css'
 import App from './App.jsx'
+import { toast } from 'react-hot-toast'
 import { reloadForNewVersion } from './utils/chunkReload'
+import { startVersionWatcher } from './utils/versionCheck'
 
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -36,9 +38,44 @@ window.addEventListener('vite:preloadError', (event) => {
 
 // Registers the worker that shows a friendly offline page (instead of the browser's error page) when the site is
 // opened or reloaded with no internet. It is the same worker file and scope the push notifications use.
+let swRegistrationPromise = null;
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' }).catch(() => { /* not available here */ });
+    swRegistrationPromise = navigator.serviceWorker
+      .register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+        return reg;
+      })
+      .catch(() => null);
+  });
+}
+
+if (import.meta.env.PROD) {
+  startVersionWatcher({
+    swRegistrationPromise: {
+      then: (cb) => (swRegistrationPromise ? swRegistrationPromise.then(cb) : Promise.resolve(null)),
+    },
+    onUpdateAvailable: () => {
+      toast(
+        (t) => (
+          <div className="flex items-center gap-3 text-sm">
+            <span>New app update is available.</span>
+            <button
+              type="button"
+              onClick={() => {
+                toast.dismiss(t.id);
+                window.location.reload();
+              }}
+              className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              Update
+            </button>
+          </div>
+        ),
+        { id: 'app-update-available', duration: Infinity }
+      );
+    },
   });
 }
 

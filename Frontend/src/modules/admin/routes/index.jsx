@@ -6,57 +6,60 @@ import PublicRoute from '../../../components/auth/PublicRoute';
 import ErrorBoundary from '../components/common/ErrorBoundary';
 import PermissionRoute from '../components/common/PermissionRoute';
 import useAppNotifications from '../../../hooks/useAppNotifications.jsx';
+import { importOrReload } from '../../../utils/importOrReload';
 
 // Login page (not lazy loaded for faster initial access)
 import Login from '../pages/login';
 
+const lazyPage = (importFunc) => lazy(() => importOrReload(importFunc));
+
 // Lazy load admin pages for code splitting
-const Dashboard = lazy(() => import('../pages/Dashboard'));
-const Settings = lazy(() => import('../pages/Settings'));
-const UserCategories = lazy(() => import('../pages/UserCategories'));
-const Users = lazy(() => import('../pages/Users'));
-const Workers = lazy(() => import('../pages/Workers'));
-const Vendors = lazy(() => import('../pages/Vendors'));
-const Bookings = lazy(() => import('../pages/Bookings'));
-const BookingTracking = lazy(() => import('../pages/Bookings/Tracking'));
-const BookingNotifications = lazy(() => import('../pages/Bookings/BookingNotifications'));
-const BookingKmPhotos = lazy(() => import('../pages/Bookings/BookingKmPhotos'));
-const BookingDetailsPage = lazy(() => import('../pages/Bookings/BookingDetailsPage'));
-const KycVerification = lazy(() => import('../pages/Users/KycVerification'));
-const Payments = lazy(() => import('../pages/Payments'));
-const Reports = lazy(() => import('../pages/Reports'));
-const Notifications = lazy(() => import('../pages/Notifications'));
+const Dashboard = lazyPage(() => import('../pages/Dashboard'));
+const Settings = lazyPage(() => import('../pages/Settings'));
+const UserCategories = lazyPage(() => import('../pages/UserCategories'));
+const Users = lazyPage(() => import('../pages/Users'));
+const Workers = lazyPage(() => import('../pages/Workers'));
+const Vendors = lazyPage(() => import('../pages/Vendors'));
+const Bookings = lazyPage(() => import('../pages/Bookings'));
+const BookingTracking = lazyPage(() => import('../pages/Bookings/Tracking'));
+const BookingNotifications = lazyPage(() => import('../pages/Bookings/BookingNotifications'));
+const BookingKmPhotos = lazyPage(() => import('../pages/Bookings/BookingKmPhotos'));
+const BookingDetailsPage = lazyPage(() => import('../pages/Bookings/BookingDetailsPage'));
+const KycVerification = lazyPage(() => import('../pages/Users/KycVerification'));
+const Payments = lazyPage(() => import('../pages/Payments'));
+const Reports = lazyPage(() => import('../pages/Reports'));
+const Notifications = lazyPage(() => import('../pages/Notifications'));
 
-const Withdrawals = lazy(() => import('../pages/Withdrawals'));
-const Settlements = lazy(() => import('../pages/Settlements'));
-const WorkerDues = lazy(() => import('../pages/Settlements/WorkerDues'));
-const VendorWallets = lazy(() => import('../pages/Vendors/VendorWallets'));
-const VendorIncentives = lazy(() => import('../pages/Vendors/VendorIncentives'));
-const Reviews = lazy(() => import('../pages/Reviews'));
-const Products = lazy(() => import('../pages/Products'));
+const Withdrawals = lazyPage(() => import('../pages/Withdrawals'));
+const Settlements = lazyPage(() => import('../pages/Settlements'));
+const WorkerDues = lazyPage(() => import('../pages/Settlements/WorkerDues'));
+const VendorWallets = lazyPage(() => import('../pages/Vendors/VendorWallets'));
+const VendorIncentives = lazyPage(() => import('../pages/Vendors/VendorIncentives'));
+const Reviews = lazyPage(() => import('../pages/Reviews'));
+const Products = lazyPage(() => import('../pages/Products'));
 import { SOIL_TESTING_ENABLED } from '../../../utils/featureFlags';
-const SoilTesting = lazy(() => import('../pages/SoilTesting'));
-const LandLeases = lazy(() => import('../pages/LandLeases'));
-const Agreements = lazy(() => import('../pages/Agreements'));
-const AgreementDetail = lazy(() => import('../pages/Agreements/AgreementDetail'));
-const Disputes = lazy(() => import('../pages/Disputes'));
-const WebsiteSettings = lazy(() => import('../pages/WebsiteSettings'));
-const EquipmentApproval = lazy(() => import('../pages/EquipmentApproval'));
-const Support = lazy(() => import('../pages/Support'));
-const Referrals = lazy(() => import('../pages/Referrals'));
-const Coupons = lazy(() => import('../pages/Settings/Coupons'));
-const VendorOffers = lazy(() => import('../pages/VendorOffers'));
-const KisanSuvidha = lazy(() => import('../pages/KisanSuvidha'));
+const SoilTesting = lazyPage(() => import('../pages/SoilTesting'));
+const LandLeases = lazyPage(() => import('../pages/LandLeases'));
+const Agreements = lazyPage(() => import('../pages/Agreements'));
+const AgreementDetail = lazyPage(() => import('../pages/Agreements/AgreementDetail'));
+const Disputes = lazyPage(() => import('../pages/Disputes'));
+const WebsiteSettings = lazyPage(() => import('../pages/WebsiteSettings'));
+const EquipmentApproval = lazyPage(() => import('../pages/EquipmentApproval'));
+const Support = lazyPage(() => import('../pages/Support'));
+const Referrals = lazyPage(() => import('../pages/Referrals'));
+const Coupons = lazyPage(() => import('../pages/Settings/Coupons'));
+const VendorOffers = lazyPage(() => import('../pages/VendorOffers'));
+const KisanSuvidha = lazyPage(() => import('../pages/KisanSuvidha'));
 
 
-const AdminManagement = lazy(() => import('../pages/AdminManagement'));
-const AuditLogPage = lazy(() => import('../pages/AdminManagement/AdminSubPages').then((m) => ({ default: m.AuditLogPage })));
-const AdminPeoplePage = lazy(() => import('../pages/AdminManagement/AdminSubPages').then((m) => ({ default: m.AdminPeoplePage })));
-const AdminFormPage = lazy(() => import('../pages/AdminManagement/AdminFormPage'));
-const Roles = lazy(() => import('../pages/Roles'));
-const FieldCollections = lazy(() => import('../pages/FieldCollections'));
-const MySalary = lazy(() => import('../pages/MySalary'));
-const GeographicManagement = lazy(() => import('../pages/Geographic'));
+const AdminManagement = lazyPage(() => import('../pages/AdminManagement'));
+const AuditLogPage = lazyPage(() => import('../pages/AdminManagement/AdminSubPages').then((m) => ({ default: m.AuditLogPage })));
+const AdminPeoplePage = lazyPage(() => import('../pages/AdminManagement/AdminSubPages').then((m) => ({ default: m.AdminPeoplePage })));
+const AdminFormPage = lazyPage(() => import('../pages/AdminManagement/AdminFormPage'));
+const Roles = lazyPage(() => import('../pages/Roles'));
+const FieldCollections = lazyPage(() => import('../pages/FieldCollections'));
+const MySalary = lazyPage(() => import('../pages/MySalary'));
+const GeographicManagement = lazyPage(() => import('../pages/Geographic'));
 
 // Loading fallback component
 import LogoLoader from '../../../components/common/LogoLoader';
