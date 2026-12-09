@@ -463,7 +463,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.mode !== 'navigate' || req.method !== 'GET') return;
-  if (new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  // Invite / share links: the server sends Android browsers to the Play Store (a cross-site redirect this worker's
+  // fetch cannot follow, which showed the offline page). Let the browser handle these itself.
+  if (url.pathname.startsWith('/r/') || url.pathname === '/share' || url.pathname.startsWith('/share/')) return;
   event.respondWith(
     fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
       .then((res) => (res.redirected ? fetch(req) : res))
