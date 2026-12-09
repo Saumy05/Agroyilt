@@ -147,6 +147,36 @@ const refundPayment = async (paymentId, amount = null, notes = {}) => {
 };
 
 /**
+ * Fallback when the account has no QR Codes feature: a one-time Razorpay payment link, drawn as a QR.
+ * The farmer / worker scans it with any UPI app and pays on Razorpay's page. Returns the same shape as a real QR
+ * ({ qr: { id, image_url } }) so the callers do not care which one they got. The id starts with `plink_`.
+ */
+const createPaymentLinkQr = async ({ amount, description, closeBy, notes = {} }) => {
+  try {
+    if (!razorpay) return { success: false, error: 'Razorpay not initialized.' };
+    // Razorpay wants a link to live at least 15 minutes
+    const expireBy = Math.max(Math.floor(closeBy.getTime() / 1000), Math.floor(Date.now() / 1000) + 16 * 60);
+    const link = await razorpay.paymentLink.create({
+      amount: Math.round(amount * 100),
+      currency: 'INR',
+      accept_partial: false,
+      description: String(description || 'AgroYilt payment').slice(0, 250),
+      reference_id: String(notes.agyRefId || `AGY_${Date.now()}`).slice(0, 40),
+      expire_by: expireBy,
+      notify: { sms: false, email: false },
+      reminder_enable: false,
+      notes
+    });
+    if (!link?.id || !link?.short_url) return { success: false, error: 'Payment link was not created.' };
+    const image = await require('qrcode').toDataURL(link.short_url, { margin: 1, width: 360 });
+    return { success: true, qr: { id: link.id, image_url: image, short_url: link.short_url } };
+  } catch (error) {
+    console.error('❌ Razorpay payment link error:', { message: error.message, description: error.error?.description, statusCode: error.statusCode });
+    return { success: false, error: error.error?.description || error.message };
+  }
+};
+
+/**
  * Razorpay UPI QR (one fixed amount, one payment). The QR pays into the company's Razorpay account and Razorpay tells us
  * about the payment (webhook `qr_code.credited`, or by asking for the QR's payments), so nobody has to type a reference.
  * Needs the QR Codes feature enabled on the Razorpay account.
@@ -167,7 +197,16 @@ const createUpiQr = async ({ amount, name, description, closeBy, notes = {} }) =
     return { success: true, qr };
   } catch (error) {
     console.error('❌ Razorpay create QR error:', { message: error.message, description: error.description, code: error.code, statusCode: error.statusCode, error: error.error });
-    return { success: false, error: error.error?.description || error.description || error.message || 'Failed to create the payment QR' };
+    const reason = error.error?.description || error.description || error.message || '';
+    // Razorpay answers "The requested URL was not found on the server." when the QR Codes feature is not switched on for the account
+    // (or the keys are test keys without it). Say so in words the admin can act on.
+    if (/requested url was not found|not found on the server/i.test(reason) || error.statusCode === 404) {
+      // Fall back to a Razorpay payment link shown as a QR: any UPI app can scan it and it is confirmed the same way
+      const link = await createPaymentLinkQr({ amount, name, description, closeBy, notes });
+      if (link.success) return link;
+      return { success: false, error: 'Payment QR could not be made right now (the QR Codes feature is not enabled on our Razorpay account and the payment-link fallback failed too). Please take this fee by cash, or tell the owner to enable QR Codes in the Razorpay dashboard.' };
+    }
+    return { success: false, error: reason || 'Failed to create the payment QR' };
   }
 };
 
@@ -175,6 +214,13 @@ const createUpiQr = async ({ amount, name, description, closeBy, notes = {} }) =
 const fetchQrPayments = async (qrCodeId) => {
   try {
     if (!razorpay) return { success: false, error: 'Razorpay not initialized.' };
+    if (String(qrCodeId).startsWith('plink_')) {
+      const link = await razorpay.paymentLink.fetch(qrCodeId);
+      const payments = (link?.payments || [])
+        .filter((p) => p.payment_id)
+        .map((p) => ({ id: p.payment_id, amount: p.amount, status: p.status === 'captured' || link.status === 'paid' ? 'captured' : p.status }));
+      return { success: true, payments };
+    }
     const res = await razorpay.qrCode.fetchAllPayments(qrCodeId, { count: 20 });
     return { success: true, payments: res?.items || [] };
   } catch (error) {
@@ -187,7 +233,8 @@ const fetchQrPayments = async (qrCodeId) => {
 const closeQr = async (qrCodeId) => {
   try {
     if (!razorpay) return { success: false };
-    await razorpay.qrCode.close(qrCodeId);
+    if (String(qrCodeId).startsWith('plink_')) await razorpay.paymentLink.cancel(qrCodeId);
+    else await razorpay.qrCode.close(qrCodeId);
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };

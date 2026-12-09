@@ -45,9 +45,11 @@ exports.razorpayWebhook = async (req, res) => {
     // Razorpay confirms the payment itself: no one types a reference. `qr_code.credited` is the QR event; some accounts
     // also send `payment.captured` for it, so that is accepted too when it belongs to one of our QRs.
     const qrPayment = req.body.payload?.payment?.entity;
-    const qrCodeId = req.body.payload?.qr_code?.entity?.id || qrPayment?.qr_code_id || null;
-    const qrRefId = qrPayment?.notes?.agyRefId || req.body.payload?.qr_code?.entity?.notes?.agyRefId || null;
-    if (event === 'qr_code.credited' || (event === 'payment.captured' && (qrCodeId || qrRefId))) {
+    // `payment_link.paid` is the same thing for the payment-link QR we fall back to when the account has no QR Codes feature
+    const linkEntity = req.body.payload?.payment_link?.entity;
+    const qrCodeId = req.body.payload?.qr_code?.entity?.id || qrPayment?.qr_code_id || linkEntity?.id || null;
+    const qrRefId = qrPayment?.notes?.agyRefId || req.body.payload?.qr_code?.entity?.notes?.agyRefId || linkEntity?.notes?.agyRefId || null;
+    if (event === 'qr_code.credited' || event === 'payment_link.paid' || (event === 'payment.captured' && (qrCodeId || qrRefId))) {
       try {
         const outcome = await require('../bookingControllers/paymentQrController').handleRazorpayQrPayment({ qrCodeId, refId: qrRefId, payment: qrPayment });
         logEntry.processedStatus = 'processed'; // 'ignored' for a QR we have no booking for is recorded in errorDetails
