@@ -421,7 +421,10 @@ export const CORE_DICTIONARY = {
     'Affix Digital Signature & Confirm': 'डिजिटल हस्ताक्षर करें और पुष्टि करें',
     'Cancel this agreement': 'अनुबंध रद्द करें',
     'Why are you cancelling? (optional)': 'रद्द करने का कारण (वैकल्पिक)',
-    'Type a skill, then press the enter key': 'कौशल लिखें, फिर एंटर कुंजी दबाएं'
+    'Type a skill, then press the enter key': 'कौशल लिखें, फिर एंटर कुंजी दबाएं',
+    'Billed for the work done (incl. platform fee)': 'किए गए काम का बिल (प्लेटफ़ॉर्म शुल्क सहित)',
+    'Your earning (after platform commission)': 'आपकी कमाई (प्लेटफ़ॉर्म कमीशन के बाद)',
+    'Your earning will be shown once the booking is completed.': 'बुकिंग पूरी होने के बाद आपकी कमाई दिखाई देगी।',
   }
 };
 

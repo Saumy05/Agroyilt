@@ -1325,7 +1325,8 @@ export default function BookingDetails() {
         {/* What was quoted, what the farmer paid, what was billed and what went back: shown once money has moved (refunds too) */}
         {(Number(booking.advancePaidAmount) > 0 || Number(booking.refundedAmount) > 0) && !['requested', 'pending', 'searching'].includes(booking.status?.toLowerCase()) && (() => {
           const n = (v) => Number(v) || 0;
-          const rs = (v) => `₹${n(v).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+          const rs = (v) => `₹${n(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+          const earningsVisible = booking.status === 'completed' || booking.status === 'work_done' || booking.cashCollected;
           const billed = n(bill ? bill.grandTotal : booking.finalAmount);
           const refunded = n(booking.refundedAmount);
           const noWork = hasBill && billed === 0;
@@ -1351,7 +1352,7 @@ export default function BookingDetails() {
               </div>
               <div className="space-y-1 pt-1 border-t border-gray-100">
                 <p className="text-xs font-black uppercase tracking-wider text-gray-400">Final bill</p>
-                <div className="flex justify-between text-gray-600"><span>Billed for the work done</span><span className="font-mono">{rs(billed)}</span></div>
+                <div className="flex justify-between text-gray-600"><span>{n(bill ? bill.platformFee : booking.platformFee) > 0 ? 'Billed for the work done (incl. platform fee)' : 'Billed for the work done'}</span><span className="font-mono">{rs(billed)}</span></div>
                 {noWork && (
                   <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5 leading-snug">
                     No billable work was recorded (the live timer ran 0 minutes), so the quoted amount was not charged.
@@ -1360,7 +1361,11 @@ export default function BookingDetails() {
                 {refunded > 0 && (
                   <div className="flex justify-between font-bold text-blue-700"><span>Refunded to farmer</span><span className="font-mono">{rs(refunded)}</span></div>
                 )}
-                <div className="flex justify-between font-bold text-emerald-700"><span>Your earning</span><span className="font-mono">{rs(bill ? bill.vendorTotalEarning : booking.vendorEarnings)}</span></div>
+                {earningsVisible ? (
+                  <div className="flex justify-between font-bold text-emerald-700"><span>Your earning (after platform commission)</span><span className="font-mono">{rs(bill ? bill.vendorTotalEarning : booking.vendorEarnings)}</span></div>
+                ) : (
+                  <p className="text-xs text-gray-400">Your earning will be shown once the booking is completed.</p>
+                )}
               </div>
             </div>
           );
@@ -1669,7 +1674,7 @@ export default function BookingDetails() {
                   <h3 className="text-xs font-bold text-gray-900 leading-tight">Paid Online</h3>
                   <span className="text-xs font-black text-green-700 bg-green-50 px-1.5 py-0.5 rounded border border-green-200 uppercase">Verified</span>
                 </div>
-                <p className="text-xs text-gray-600 mt-0.5">Farmer paid ₹{booking.finalAmount.toLocaleString()} online via Razorpay. No cash collection needed.</p>
+                <p className="text-xs text-gray-600 mt-0.5">{`Farmer paid ₹${Number(booking.finalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} online via Razorpay. No cash collection needed.`}</p>
               </div>
             </div>
           </div>
