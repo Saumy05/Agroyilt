@@ -32,6 +32,8 @@ const {
   round2
 } = require('../../services/bookingSettlementService');
 
+const { hideContactsIfClosed } = require('../../utils/closedBookingPrivacy');
+
 /** Street-level address is only revealed once the vendor has accepted the job. */
 const maskAddress = (a) => {
   if (!a) return a;
@@ -156,7 +158,7 @@ const getBookingById = async (req, res) => {
     res.status(200).json({
       success: true,
       data: {
-        ...maskUnassignedPii(toProviderView(booking)),
+        ...hideContactsIfClosed(maskUnassignedPii(toProviderView(booking))),
         vendorEarnings: bill ? bill.vendorTotalEarning : estimateVendorEarning(booking, payoutPct),
         vendorEarningIsEstimate: !bill,
         // lets the app correct a wrong phone clock, so the operator's and the farmer's timers match

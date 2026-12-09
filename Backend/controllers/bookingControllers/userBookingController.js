@@ -1715,7 +1715,7 @@ const getBookingById = async (req, res) => {
     bookingData.serverTime = new Date();
     res.status(200).json({
       success: true,
-      data: bookingData
+      data: require('../../utils/closedBookingPrivacy').hideContactsIfClosed(bookingData)
     });
   } catch (error) {
     console.error('Get booking error:', error);

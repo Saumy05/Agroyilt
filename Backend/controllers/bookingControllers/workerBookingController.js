@@ -401,7 +401,7 @@ const getJobById = async (req, res) => {
 
         return res.status(200).json({
           success: true,
-          data: syntheticBooking
+          data: require('../../utils/closedBookingPrivacy').hideContactsIfClosed(syntheticBooking)
         });
       }
 
@@ -559,7 +559,7 @@ const getJobById = async (req, res) => {
     jobData.serverTime = new Date();
     res.status(200).json({
       success: true,
-      data: jobData
+      data: require('../../utils/closedBookingPrivacy').hideContactsIfClosed(jobData)
     });
   } catch (error) {
     console.error('Get job error:', error);
