@@ -3,7 +3,7 @@
 /**
  * Once a booking or job is over (completed, cancelled, refunded) the farmer, vendor and worker no longer see each other's
  * phone number or the exact address: only the area. Support and the dispute flow stay open. The apps hide the same things;
- * this covers the detail responses (booking / job / worker request); list endpoints are not filtered yet.
+ * this covers the detail and list responses of bookings, jobs and worker requests.
  */
 
 const CLOSED = ['completed', 'cancelled', 'canceled', 'refunded', 'rejected'];
@@ -45,4 +45,10 @@ const hideContactsIfClosed = (view) => {
   return out;
 };
 
-module.exports = { hideContactsIfClosed, isClosedStatus };
+/** Same rule for a list (booking / job / request lists). */
+const hideContactsInList = (items) => (Array.isArray(items) ? items.map(hideContactsIfClosed) : items);
+
+/** A notification as sent to a farmer / vendor / worker: no phone numbers in its data (the booking screen shows contact while it is open). */
+const withoutPhones = (n) => stripPhones(n && typeof n.toObject === 'function' ? n.toObject() : n);
+
+module.exports = { hideContactsIfClosed, hideContactsInList, isClosedStatus, withoutPhones };

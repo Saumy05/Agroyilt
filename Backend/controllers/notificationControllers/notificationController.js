@@ -182,7 +182,7 @@ const getUserNotifications = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: notifications,
+      data: notifications.map(require('../../utils/closedBookingPrivacy').withoutPhones),
       unreadCount,
       pagination: {
         page: parseInt(page),
@@ -231,7 +231,7 @@ const getVendorNotifications = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: notifications,
+      data: notifications.map(require('../../utils/closedBookingPrivacy').withoutPhones),
       unreadCount,
       pagination: {
         page: parseInt(page),
@@ -280,7 +280,7 @@ const getWorkerNotifications = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: notifications,
+      data: notifications.map(require('../../utils/closedBookingPrivacy').withoutPhones),
       unreadCount,
       pagination: {
         page: parseInt(page),

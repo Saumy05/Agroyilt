@@ -57,7 +57,7 @@ test('no ready team: the request says why, in plain words for the farmer and in 
   const doc = await WBR.findById(o.body.data._id).lean();
   assert.equal(doc.bookingMode, 'INDEPENDENT_WORKERS');
   assert.equal(doc.fallbackInfo.reason, 'no_eligible_team_leaders');
-  assert.match(doc.fallbackInfo.farmerNote, /No team was ready for 3 workers/);
+  assert.equal(doc.fallbackInfo.farmerNote, 'No team was ready for all the workers you asked for, so your request was sent to individual workers.');
   assert.match(doc.fallbackInfo.adminNote, /Leader team too small: 1 ready of 3 needed \(2 member\(s\) offline\)/);
 
   // the admin note (other leaders' names and states) never reaches the farmer
@@ -79,7 +79,8 @@ test('leader too slow: after the window the leaders who had the team round are k
   const doc = await WBR.findById(id).lean();
   assert.equal(doc.bookingMode, 'INDEPENDENT_WORKERS');
   assert.equal(doc.fallbackInfo.reason, 'priority_window_elapsed');
-  assert.match(doc.fallbackInfo.farmerNote, /within 5 minutes/);
+  assert.equal(doc.fallbackInfo.farmerNote, 'No team leader accepted in time, so your request was sent to individual workers.');
+  assert.match(doc.fallbackInfo.adminNote, /5 minute/);
   assert.ok((doc.excludeWorkerIds || []).map(String).includes(String(tl._id)));
   assert.ok(!(doc.dispatchedTo || []).some((d) => String(d.workerId) === String(tl._id)));
 });

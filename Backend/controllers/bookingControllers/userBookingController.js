@@ -1577,7 +1577,7 @@ const getUserBookings = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: enrichedBookings,
+      data: require('../../utils/closedBookingPrivacy').hideContactsInList(enrichedBookings),
       pagination: {
         page: pageNum,
         limit: limitNum,

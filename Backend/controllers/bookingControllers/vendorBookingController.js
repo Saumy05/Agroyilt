@@ -111,7 +111,7 @@ const getVendorBookings = async (req, res) => {
       data: bookings.map((b) => {
         const bill = billByBooking[String(b._id)];
         return {
-          ...maskUnassignedPii(toProviderView(b)),
+          ...hideContactsIfClosed(maskUnassignedPii(toProviderView(b))),
           vendorEarnings: bill ? bill.vendorTotalEarning : estimateVendorEarning(b, payoutPct),
           vendorEarningIsEstimate: !bill
         };

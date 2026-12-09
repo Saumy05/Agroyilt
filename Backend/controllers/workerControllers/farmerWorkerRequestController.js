@@ -1898,13 +1898,12 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
  */
 /** Plain words for why a team request became an independent one: one for the farmer, a fuller one for the admin. */
 const describeFallback = (fresh, reason, skipped = []) => {
-  const n = fresh.requiredWorkers || 1;
   const mins = Number(fresh.routingSnapshot?.teamLeaderPriorityMinutes) || 5;
   const sent = 'so your request was sent to individual workers';
   switch (reason) {
     case 'no_eligible_team_leaders':
       return {
-        farmerNote: `No team was ready for ${n} workers right now, ${sent}.`,
+        farmerNote: `No team was ready for all the workers you asked for, ${sent}.`,
         adminNote: skipped.length
           ? `No Team Leader could take it. ${skipped.slice(0, 8).map(x => `${x.name} ${x.reason}`).join('; ')}${skipped.length > 8 ? `; and ${skipped.length - 8} more` : ''}.`
           : 'No Team Leader found in this area.'
@@ -1912,7 +1911,7 @@ const describeFallback = (fresh, reason, skipped = []) => {
     case 'all_team_leaders_declined':
       return { farmerNote: `The team leaders could not take this job, ${sent}.`, adminNote: 'Every Team Leader who got the request declined it.' };
     case 'priority_window_elapsed':
-      return { farmerNote: `No team leader accepted within ${mins} minutes, ${sent}.`, adminNote: `No Team Leader accepted within the ${mins} minute priority window.` };
+      return { farmerNote: `No team leader accepted in time, ${sent}.`, adminNote: `No Team Leader accepted within the ${mins} minute priority window.` };
     case 'team_member_declined':
       return { farmerNote: `A team member could not make it, ${sent}.`, adminNote: 'A member of the accepted team opted out, so the crew was incomplete.' };
     default:
@@ -2588,7 +2587,7 @@ exports.getMyFarmerRequests = async (req, res) => {
 
     return res.json({
       success: true,
-      data: result,
+      data: require('../../utils/closedBookingPrivacy').hideContactsInList(result),
       pagination: { page, limit, total, pages: Math.ceil(total / limit) }
     });
   } catch (err) {

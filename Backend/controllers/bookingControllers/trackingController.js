@@ -528,9 +528,7 @@ exports.getTrackingSnapshot = async (req, res) => {
 
     // the platform fee % the farmer is charged on worker pay (the extension and add-worker popups show the same rate as the bill)
     const platformChargeRate = Number((await require('../../services/workerFinancialService').getWorkerFinancialSettings().catch(() => null))?.workerPlatformChargePercentage);
-    return res.json({
-      success: true,
-      data: {
+    const snapshot = {
         platformChargeRate: Number.isFinite(platformChargeRate) ? platformChargeRate : null,
         trackingId: id,
         requestId: parentRequest ? parentRequest._id.toString() : (bookings[0]?.workerRequestId?.toString() || id),
@@ -557,8 +555,12 @@ exports.getTrackingSnapshot = async (req, res) => {
         isParentCompleted: parentStatus === 'completed' || isAllCompleted,
         paymentSummary,
         serverTime: new Date()
-      }
-    });
+    };
+    // once the job is over, nobody gets the other side's phone number or live position from the tracking snapshot
+    const { hideContactsIfClosed } = require('../../utils/closedBookingPrivacy');
+    const closedView = hideContactsIfClosed({ ...snapshot, status: parentStatus });
+    if (closedView !== snapshot && closedView.status === parentStatus) delete closedView.status;
+    return res.json({ success: true, data: closedView });
 
   } catch (err) {
     console.error('[getTrackingSnapshot]', err);
