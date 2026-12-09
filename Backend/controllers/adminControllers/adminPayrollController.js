@@ -25,15 +25,44 @@ const getAdminTerritoryDisplay = (admin) => {
   return 'Territory Scoped';
 };
 
-// Base salary a month is worth: only while the salary is ACTIVE and the month overlaps
-// [effectiveFrom, effectiveTo]. No proration: any month it is active in counts as a full month.
+// The salary setting that applied in a month: today's (admin.salary) or an older version from salaryHistory, so a
+// past month keeps the salary it was worked under after a raise or after the person leaves.
+// A version counts for a month when its dates overlap it. An archived version ends where the next one began, so its
+// effectiveTo is exclusive; today's effectiveTo is an inclusive end date. When more than one overlaps (a change inside
+// the month) the newest ACTIVE one wins (no proration). Returns null when no version covers the month.
+const salaryForMonth = (admin, cycleStart, cycleEnd) => {
+  const versions = [
+    { ...(admin?.salary || {}), _current: true },
+    ...(admin?.salaryHistory || []).map((v) => ({ ...(typeof v.toObject === 'function' ? v.toObject() : v) }))
+  ];
+  const inMonth = versions.filter((v) => {
+    if (v.effectiveFrom && new Date(v.effectiveFrom) > cycleEnd) return false;
+    if (v.effectiveTo) {
+      const to = new Date(v.effectiveTo);
+      if (v._current ? to < cycleStart : to <= cycleStart) return false;
+    }
+    return true;
+  }).sort((a, b) => new Date(b.effectiveFrom || 0) - new Date(a.effectiveFrom || 0));
+  const chosen = inMonth.find((v) => (v.status || 'ACTIVE') === 'ACTIVE') || inMonth[0] || null;
+  if (!chosen) return null;
+  const { _current, ...rest } = chosen;
+  return rest;
+};
+
+// The admin as they were paid in that month: the month's salary version in place of today's.
+const adminForMonth = (admin, cycleStart, cycleEnd) => {
+  const sal = salaryForMonth(admin, cycleStart, cycleEnd);
+  return sal ? { ...admin, salary: { ...(admin?.salary || {}), ...sal } } : admin;
+};
+
+// Base salary a month is worth: only while the month's salary version is ACTIVE and covers the month.
+// No proration: any month it is active in counts as a full month.
 const baseSalaryForMonth = (admin, cycleStart, cycleEnd) => {
-  const sal = admin?.salary || {};
+  const sal = salaryForMonth(admin, cycleStart, cycleEnd);
+  if (!sal) return 0;
   const amount = Number(sal.baseSalary) > 0 ? Number(sal.baseSalary) : 0;
   if (!amount) return 0;
   if ((sal.status || 'ACTIVE') !== 'ACTIVE') return 0;
-  if (sal.effectiveFrom && new Date(sal.effectiveFrom) > cycleEnd) return 0;
-  if (sal.effectiveTo && new Date(sal.effectiveTo) < cycleStart) return 0;
   return amount;
 };
 
@@ -96,7 +125,9 @@ const generateMonthlyPayroll = async (req, res) => {
     let updatedCount = 0;
     let skippedCount = 0;
 
-    for (const adm of eligibleAdmins) {
+    for (const admNow of eligibleAdmins) {
+      // rates and base from the salary version that applied in this month, not today's
+      const adm = adminForMonth(admNow, cycleStartDate, cycleEndDate);
       // Check existing payroll for this admin and month
       const existing = await AdminPayroll.findOne({ adminId: adm._id, payrollMonth });
 
@@ -833,7 +864,7 @@ const getMyPayrollHistory = async (req, res) => {
     const cycleStartDate = new Date(currentYear, currentMonth - 1, 1, 0, 0, 0, 0);
     const cycleEndDate = new Date(currentYear, currentMonth, 0, 23, 59, 59, 999);
 
-    const adminDoc = await Admin.findById(adminId).lean();
+    const adminDoc = adminForMonth(await Admin.findById(adminId).lean(), cycleStartDate, cycleEndDate);
     const calcResult = await calculateAdminCombinedIncentives(adminDoc, {
       startDate: cycleStartDate,
       endDate: cycleEndDate,
@@ -1066,7 +1097,7 @@ const getAdminSalaryList = async (req, res) => {
     }
 
     const admins = await Admin.find(adminQuery)
-      .select('name email role scopeType cityName districtName subDistrictName profilePhoto salary isActive lastLogin createdAt')
+      .select('name email role scopeType cityName districtName subDistrictName profilePhoto salary salaryHistory isActive lastLogin createdAt')
       .lean();
 
     // Fetch all current month payroll records for these admins in one query
@@ -1079,7 +1110,8 @@ const getAdminSalaryList = async (req, res) => {
     currentMonthPayrolls.forEach(p => { payrollMap[String(p.adminId)] = p; });
 
     // Build enriched list with live earnings
-    const list = await Promise.all(admins.map(async (adm) => {
+    const list = await Promise.all(admins.map(async (admNow) => {
+      const adm = adminForMonth(admNow, cycleStartDate, cycleEndDate); // the chosen month's salary version
       const baseSalary = Number(adm.salary?.baseSalary) || 0;
       const monthBase = baseSalaryForMonth(adm, cycleStartDate, cycleEndDate);
       const farmerRate = Number(adm.salary?.farmerIncentive) || 0;
@@ -1176,6 +1208,7 @@ const getAdminSalaryList = async (req, res) => {
 };
 
 module.exports = {
+  salaryForMonth,
   generateMonthlyPayroll,
   getPayrolls,
   getPayrollById,

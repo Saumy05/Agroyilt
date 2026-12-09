@@ -197,3 +197,42 @@ test('my salary: due is live after a part payment and a new registration', async
   assert.equal(m.remainingAmount, 6100);
   assert.equal(m.currentFarmers, 2);
 });
+
+// ── Past months keep the salary they were worked under (salaryHistory) ──
+const mgmt = require('../controllers/adminControllers/adminManagementController');
+const setSalary = (admin, body) => call(mgmt.updateAdminSalary, { params: { id: String(admin._id) }, body });
+const prevM = prev.getMonth() + 1;
+const prevY = prev.getFullYear();
+
+test('a raise this month does not change or reopen last month, which was paid at the old salary', async () => {
+  const a = await makeAdmin({ farmerIncentive: 0 });
+  await generate(a, prevM, prevY);
+  let p = await payrollOf(a, prevMonth);
+  assert.equal(p.baseSalary, 10000);
+  assert.equal((await pay(p._id, { amount: 10000, paymentMethod: 'CASH' })).status, 200);
+
+  assert.equal((await setSalary(a, { baseSalary: 12000, effectiveFrom: new Date(Y, M - 1, 1).toISOString() })).status, 200);
+
+  await generate(a, prevM, prevY); // e.g. someone picks last month and presses Pay again
+  p = await payrollOf(a, prevMonth);
+  assert.equal(p.baseSalary, 10000);
+  assert.equal(p.status, 'PAID');
+  assert.equal(p.remainingAmount, 0);
+
+  await generate(a);
+  assert.equal((await payrollOf(a)).baseSalary, 12000);
+});
+
+test('marking someone Inactive (no date) keeps last month and this month, and stops after', async () => {
+  const a = await makeAdmin({ farmerIncentive: 0 });
+  assert.equal((await setSalary(a, { status: 'INACTIVE' })).status, 200);
+
+  await generate(a, prevM, prevY);
+  assert.equal((await payrollOf(a, prevMonth)).baseSalary, 10000);
+  await generate(a);
+  assert.equal((await payrollOf(a)).baseSalary, 10000); // left during this month: the month is paid in full (no proration)
+
+  const fresh = await Admin.findById(a._id).lean();
+  const next = new Date(Y, M, 1);
+  assert.equal(ctl.salaryForMonth(fresh, next, new Date(Y, M + 1, 0, 23, 59, 59, 999)).status, 'INACTIVE');
+});

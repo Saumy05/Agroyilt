@@ -436,7 +436,7 @@ const updateAdmin = async (req, res) => {
       const newWorkerIncentive = Number(s.workerIncentive) >= 0 ? Number(s.workerIncentive) : (admin.salary?.workerIncentive || 0);
       const newMinRegistrations = Number(s.minRegistrationsForIncentive) >= 0 ? Number(s.minRegistrationsForIncentive) : (admin.salary?.minRegistrationsForIncentive || 0);
       const newStatus = s.status || admin.salary?.status || 'ACTIVE';
-      const newEffectiveFrom = s.effectiveFrom ? new Date(s.effectiveFrom) : (admin.salary?.effectiveFrom || new Date());
+      let newEffectiveFrom = s.effectiveFrom ? new Date(s.effectiveFrom) : (admin.salary?.effectiveFrom || new Date());
 
       // If configuration values changed and previous config existed, archive previous version
       const oldSalary = admin.salary ? (admin.salary.toObject ? admin.salary.toObject() : { ...admin.salary }) : null;
@@ -448,6 +448,9 @@ const updateAdmin = async (req, res) => {
         (oldSalary.minRegistrationsForIncentive || 0) !== newMinRegistrations ||
         oldSalary.status !== newStatus
       );
+      // a change with no start date starts today (otherwise the old version would get a zero-length range and past
+      // months would be paid with the new setting, e.g. 0 after marking someone Inactive)
+      if (hasMeaningfulChange && !s.effectiveFrom) newEffectiveFrom = new Date();
 
       if (hasMeaningfulChange && (oldSalary.baseSalary > 0 || oldSalary.farmerIncentive > 0 || oldSalary.vendorIncentive > 0 || oldSalary.workerIncentive > 0 || (oldSalary.minRegistrationsForIncentive || 0) > 0)) {
         if (!admin.salaryHistory) admin.salaryHistory = [];
@@ -480,7 +483,7 @@ const updateAdmin = async (req, res) => {
         vendorIncentive: newVendorIncentive,
         workerIncentive: newWorkerIncentive,
         minRegistrationsForIncentive: newMinRegistrations,
-        bankDetails: s.bankDetails || admin.salary?.bankDetails || {},
+        bankDetails: s.bankDetails || oldSalary?.bankDetails || {},
         notes: s.notes !== undefined ? s.notes : (admin.salary?.notes || '')
       };
       admin.markModified('salary');
@@ -1527,7 +1530,7 @@ const updateAdminSalary = async (req, res) => {
     const newWorkerIncentive = Number(workerIncentive) >= 0 ? Number(workerIncentive) : (admin.salary?.workerIncentive || 0);
     const newMinRegistrations = Number(minRegistrationsForIncentive) >= 0 ? Number(minRegistrationsForIncentive) : (admin.salary?.minRegistrationsForIncentive || 0);
     const newStatus = status || admin.salary?.status || 'ACTIVE';
-    const newEffectiveFrom = effectiveFrom ? new Date(effectiveFrom) : (admin.salary?.effectiveFrom || new Date());
+    let newEffectiveFrom = effectiveFrom ? new Date(effectiveFrom) : (admin.salary?.effectiveFrom || new Date());
 
     // Archive old salary if it has real values and changed
     const oldSalary = admin.salary ? (admin.salary.toObject ? admin.salary.toObject() : { ...admin.salary }) : null;
@@ -1539,6 +1542,8 @@ const updateAdminSalary = async (req, res) => {
       (oldSalary.minRegistrationsForIncentive || 0) !== newMinRegistrations ||
       oldSalary.status !== newStatus
     );
+    // a change with no start date starts today (see the admin edit above)
+    if (hasMeaningfulChange && !effectiveFrom) newEffectiveFrom = new Date();
 
     if (hasMeaningfulChange && (oldSalary.baseSalary > 0 || oldSalary.farmerIncentive > 0 || oldSalary.vendorIncentive > 0 || oldSalary.workerIncentive > 0 || (oldSalary.minRegistrationsForIncentive || 0) > 0)) {
       if (!admin.salaryHistory) admin.salaryHistory = [];
@@ -1572,7 +1577,8 @@ const updateAdminSalary = async (req, res) => {
       vendorIncentive: newVendorIncentive,
       workerIncentive: newWorkerIncentive,
       minRegistrationsForIncentive: newMinRegistrations,
-      bankDetails: bankDetails || admin.salary?.bankDetails || {},
+      // copy from the plain snapshot: reading admin.salary.bankDetails while admin.salary is being replaced gives undefined
+      bankDetails: bankDetails || oldSalary?.bankDetails || {},
       notes: notes !== undefined ? notes : (admin.salary?.notes || '')
     };
     admin.markModified('salary');
