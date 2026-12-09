@@ -425,6 +425,17 @@ export const CORE_DICTIONARY = {
     'Billed for the work done (incl. platform fee)': 'किए गए काम का बिल (प्लेटफ़ॉर्म शुल्क सहित)',
     'Your earning (after platform commission)': 'आपकी कमाई (प्लेटफ़ॉर्म कमीशन के बाद)',
     'Your earning will be shown once the booking is completed.': 'बुकिंग पूरी होने के बाद आपकी कमाई दिखाई देगी।',
+    'Select date': 'तारीख चुनें',
+    'Booking closed': 'बुकिंग बंद',
+    'Service Area': 'सेवा क्षेत्र',
+    'Phone number and exact address are hidden once the job is over. Need help? Contact support.': 'काम पूरा होने के बाद फ़ोन नंबर और सटीक पता छिपा दिया जाता है। मदद चाहिए? सपोर्ट से संपर्क करें।',
+    'No team was ready for all the workers you asked for, so your request was sent to individual workers.': 'आपने जितने श्रमिक माँगे, उतनों के लिए अभी कोई टीम तैयार नहीं थी, इसलिए आपका अनुरोध अलग-अलग श्रमिकों को भेजा गया।',
+    'The team leaders could not take this job, so your request was sent to individual workers.': 'टीम लीडर यह काम नहीं ले सके, इसलिए आपका अनुरोध अलग-अलग श्रमिकों को भेजा गया।',
+    'No team leader accepted in time, so your request was sent to individual workers.': 'किसी टीम लीडर ने समय पर स्वीकार नहीं किया, इसलिए आपका अनुरोध अलग-अलग श्रमिकों को भेजा गया।',
+    'A team member could not make it, so your request was sent to individual workers.': 'टीम का एक सदस्य नहीं आ सका, इसलिए आपका अनुरोध अलग-अलग श्रमिकों को भेजा गया।',
+    'Your request was sent to individual workers.': 'आपका अनुरोध अलग-अलग श्रमिकों को भेजा गया।',
+    'You owe': 'आपको चुकाना है',
+    'Your earnings already cover the cash you hold. Nothing to pay.': 'आपकी कमाई से आपके पास रखा नकद पूरा हो जाता है। कुछ चुकाना नहीं है।',
   }
 };
 

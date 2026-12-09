@@ -228,21 +228,27 @@ const Wallet = () => {
 
               {/* Right Pane: Amount Due to Admin */}
               <div className={`backdrop-blur-md rounded-xl p-2.5 border flex flex-col justify-between transition-all shadow-xs ${
-                Number(wallet.dues || 0) > 0 
+                netOwed > 0 
                   ? 'bg-rose-500/20 border-rose-300/30 text-rose-50' 
                   : 'bg-white/15 border-white/20 text-white'
               }`}>
                 <div>
                   <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider mb-0.5 text-slate-100">
-                    <span className={`w-1.5 h-1.5 rounded-full ${Number(wallet.dues || 0) > 0 ? 'bg-rose-300 animate-pulse' : 'bg-emerald-300'}`} />
-                    <span className="truncate">Due to Admin</span>
-                    {Number(wallet.dues || 0) > 0 && <FiAlertCircle className="w-2.5 h-2.5 text-rose-200 shrink-0" />}
+                    <span className={`w-1.5 h-1.5 rounded-full ${netOwed > 0 ? 'bg-rose-300 animate-pulse' : 'bg-emerald-300'}`} />
+                    <span className="truncate">You owe</span>
+                    {netOwed > 0 && <FiAlertCircle className="w-2.5 h-2.5 text-rose-200 shrink-0" />}
                   </div>
                   <p className="text-lg sm:text-xl font-black tracking-tight text-white mb-1.5">
-                    ₹{Number(wallet.dues || 0).toLocaleString('en-IN')}
+                    ₹{netOwed.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
+                  {/* the cash held is set against what you earned: show both so the net figure is clear */}
+                  {Number(wallet.dues || 0) > 0 && (
+                    <p className="text-[9px] text-slate-100/80 -mt-1 mb-1.5 leading-tight">
+                      ₹{Number(wallet.dues).toLocaleString('en-IN')} cash held − ₹{Number(wallet.earnings || 0).toLocaleString('en-IN')} earned
+                    </p>
+                  )}
                 </div>
-                {Number(wallet.dues || 0) > 0 ? (
+                {netOwed > 0 ? (
                   <button
                     onClick={() => navigate('/vendor/wallet/settle')}
                     className="w-full bg-rose-500 hover:bg-rose-600 text-white font-bold py-1.5 px-2 rounded-lg text-xs shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1 mt-auto"

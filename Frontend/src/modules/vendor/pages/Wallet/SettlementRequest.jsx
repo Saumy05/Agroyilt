@@ -37,13 +37,17 @@ const SettlementRequest = () => {
     loadRazorpayScript();
   }, []);
 
+  const netOwed = Math.max(0, Number(wallet.netOwed ?? (Number(wallet.dues || 0) - Number(wallet.earnings || 0))) || 0);
+
   const loadWallet = async () => {
     try {
       setLoading(true);
       const res = await vendorWalletService.getWallet();
       if (res.success) {
         setWallet(res.data);
-        setAmount(res.data.amountDue.toString());
+        // what they really owe is the cash held less what the platform owes them; that is the amount to pay
+        const net = Math.max(0, Number(res.data.netOwed ?? (Number(res.data.dues || 0) - Number(res.data.earnings || 0))) || 0);
+        setAmount(net > 0 ? String(Math.round(net * 100) / 100) : '');
       }
     } catch (error) {
       toastManager.error('Failed to load wallet');
@@ -192,8 +196,14 @@ const SettlementRequest = () => {
             boxShadow: '0 8px 24px rgba(220, 38, 38, 0.3)'
           }}
         >
-          <p className="text-white/80 text-sm mb-1">Total Amount Due</p>
-          <p className="text-3xl font-bold text-white">₹{wallet.amountDue?.toLocaleString() || 0}</p>
+          <p className="text-white/80 text-sm mb-1">You owe</p>
+          <p className="text-3xl font-bold text-white">₹{netOwed.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p className="text-white/80 text-xs mt-1">
+            ₹{Number(wallet.dues || wallet.amountDue || 0).toLocaleString('en-IN')} cash held − ₹{Number(wallet.earnings || 0).toLocaleString('en-IN')} earned
+          </p>
+          {netOwed <= 0 && (
+            <p className="text-white text-xs font-semibold mt-2">Your earnings already cover the cash you hold. Nothing to pay.</p>
+          )}
         </div>
 
         {/* Settlement Form */}
@@ -214,7 +224,7 @@ const SettlementRequest = () => {
                 max={wallet.amountDue}
               />
             </div>
-            <p className="text-xs text-gray-500 mt-1">Max: ₹{wallet.amountDue?.toLocaleString()}</p>
+            <p className="text-xs text-gray-500 mt-1">Suggested: ₹{netOwed.toLocaleString('en-IN')} (what you owe). Max: ₹{wallet.amountDue?.toLocaleString()}</p>
           </div>
         </div>
 
