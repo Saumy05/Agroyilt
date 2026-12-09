@@ -67,11 +67,9 @@ exports.updateSettings = async (req, res, next) => {
       machineryPlatformFeePercentage,
       fieldCashHoldLimit,
       maxVendorOfferPercentage,
-      workerRoutingMode,
       teamLeaderPriorityMinutes,
       teamLeaderWave1RadiusKm,
       teamLeaderWaveDelaySeconds,
-      maxIndependentWorkerRequest,
       workerSearchRadiusKm,
       workerAlertTimeoutSeconds,
       // Worker Late Arrival Penalty & Extension Settings
@@ -133,7 +131,6 @@ exports.updateSettings = async (req, res, next) => {
         cloudinaryApiKey,
         cloudinaryApiSecret,
         appName, appTagline, appLogo, appFavicon,
-        ...(workerRoutingMode !== undefined && ['dynamic', 'threshold'].includes(workerRoutingMode) ? { workerRoutingMode } : {}),
         ...(teamLeaderPriorityMinutes !== undefined && !isNaN(parseInt(teamLeaderPriorityMinutes, 10)) && parseInt(teamLeaderPriorityMinutes, 10) >= 1 && parseInt(teamLeaderPriorityMinutes, 10) <= 30 ? { teamLeaderPriorityMinutes: parseInt(teamLeaderPriorityMinutes, 10) } : {}),
         ...(teamLeaderWave1RadiusKm !== undefined && !isNaN(Number(teamLeaderWave1RadiusKm)) && Number(teamLeaderWave1RadiusKm) >= 1 && Number(teamLeaderWave1RadiusKm) <= 500 ? { teamLeaderWave1RadiusKm: Number(teamLeaderWave1RadiusKm) } : {}),
         ...(teamLeaderWaveDelaySeconds !== undefined && !isNaN(parseInt(teamLeaderWaveDelaySeconds, 10)) && parseInt(teamLeaderWaveDelaySeconds, 10) >= 0 && parseInt(teamLeaderWaveDelaySeconds, 10) <= 600 ? { teamLeaderWaveDelaySeconds: parseInt(teamLeaderWaveDelaySeconds, 10) } : {})
@@ -254,12 +251,6 @@ exports.updateSettings = async (req, res, next) => {
           settings.workerPlatformChargePercentage = val;
         }
       }
-      if (workerRoutingMode !== undefined) {
-        if (!['dynamic', 'threshold'].includes(workerRoutingMode)) {
-          return res.status(400).json({ success: false, message: 'workerRoutingMode must be "dynamic" or "threshold"' });
-        }
-        settings.workerRoutingMode = workerRoutingMode;
-      }
       if (teamLeaderPriorityMinutes !== undefined) {
         const val = parseInt(teamLeaderPriorityMinutes, 10);
         if (isNaN(val) || val < 1 || val > 30) {
@@ -280,13 +271,6 @@ exports.updateSettings = async (req, res, next) => {
           return res.status(400).json({ success: false, message: 'teamLeaderWaveDelaySeconds must be between 0 and 600 seconds' });
         }
         settings.teamLeaderWaveDelaySeconds = val;
-      }
-      if (maxIndependentWorkerRequest !== undefined) {
-        const val = parseInt(maxIndependentWorkerRequest, 10);
-        if (isNaN(val) || val < 1) {
-          return res.status(400).json({ success: false, message: 'maxIndependentWorkerRequest must be a positive integer >= 1' });
-        }
-        settings.maxIndependentWorkerRequest = val;
       }
       if (workerSearchRadiusKm !== undefined) {
         const val = Number(workerSearchRadiusKm);

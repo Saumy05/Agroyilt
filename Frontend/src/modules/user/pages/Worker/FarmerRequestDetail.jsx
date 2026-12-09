@@ -1,3 +1,4 @@
+import { isContactHidden } from '../../../../utils/contactVisibility';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { confirmAction } from '../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../utils/languageUtils';
@@ -363,6 +364,13 @@ const FarmerRequestDetail = () => {
           </div>
         </div>
 
+        {/* Why a team request became an individual-workers request (so the farmer is not left guessing) */}
+        {request.fallbackInfo?.farmerNote && !isTeamLeaderMode && (
+          <div className="bg-sky-50 border border-sky-100 rounded-2xl p-3.5 text-sm text-sky-900 font-medium leading-snug">
+            {request.fallbackInfo.farmerNote}
+          </div>
+        )}
+
         {/* Worker / Team Selection (Pre-payment) */}
         {['awaiting_farmer_confirmation', 'matching', 'pending'].includes(request.status) && request.paymentStatus !== 'success' && (
           <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-5">
@@ -679,7 +687,7 @@ const FarmerRequestDetail = () => {
                           {w?.rating?.toFixed(1)}
                         </span>
                       )}
-                      {w?.phone && request.status !== 'completed' && (
+                      {w?.phone && !isContactHidden(request.status) && (
                         <span className="text-xs text-slate-600 font-bold flex items-center gap-1">
                           <FiPhone size={11} />
                           {w?.phone}
@@ -691,7 +699,7 @@ const FarmerRequestDetail = () => {
                     <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">Agreed Rate</p>
                     <p className="text-lg font-black text-emerald-600">₹{request.workerOffers?.find(o => (o.workerId?._id || o.workerId) ?.toString() === (w?._id || w) ?.toString()) ?.offeredRate || request.maxRate}</p>
                   </div>
-                  {w?.phone && request.status !== 'completed' && (
+                  {w?.phone && !isContactHidden(request.status) && (
                     <a
                       href={`tel:${w?.phone}`}
                       className="w-10 h-10 rounded-full bg-emerald-500 text-white shadow-sm shadow-emerald-200 flex items-center justify-center active:scale-95 transition-transform shrink-0"

@@ -294,8 +294,7 @@ const settingsSchema = new mongoose.Schema({
   // ==========================================
   // WORKER HIRING ROUTING RULES
   // ==========================================
-  // 'dynamic': 1 worker → independent pool; 2+ workers → eligible Team Leaders first, immediate/timed fallback to independent pool.
-  // 'threshold': legacy static cutoff using maxIndependentWorkerRequest.
+  // LEGACY, no longer used: 2+ workers always go to eligible Team Leaders first (no admin switch any more).
   workerRoutingMode: {
     type: String,
     enum: ['dynamic', 'threshold'],
@@ -304,7 +303,7 @@ const settingsSchema = new mongoose.Schema({
   // Minutes eligible Team Leaders have before an unfilled request falls back to independent workers.
   teamLeaderPriorityMinutes: {
     type: Number,
-    default: 3,
+    default: 5,
     min: 1,
     max: 30
   },
@@ -322,9 +321,7 @@ const settingsSchema = new mongoose.Schema({
     min: 0,
     max: 600
   },
-  // Max workers that can be hired independently (used when workerRoutingMode === 'threshold').
-  // If requiredWorkers <= this value → Independent Worker Flow.
-  // If requiredWorkers >  this value → Team Leader Flow.
+  // LEGACY, no longer used (see workerRoutingMode above).
   maxIndependentWorkerRequest: {
     type: Number,
     default: 5,

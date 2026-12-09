@@ -432,6 +432,11 @@ const BookingDetailsPage = () => {
                 </span>
               )}
             </p>
+            {booking.routingNote && (
+              <p className="mt-1 text-xs text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2.5 py-1.5">
+                Sent to individual workers: {booking.routingNote}
+              </p>
+            )}
           </div>
         </div>
 

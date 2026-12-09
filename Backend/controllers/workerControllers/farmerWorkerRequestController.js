@@ -758,11 +758,9 @@ const loadAdminSettings = async () => {
     settings = await Settings.create({ type: 'global' });
   }
   return {
-    workerRoutingMode:           settings.workerRoutingMode === 'threshold' ? 'threshold' : 'dynamic',
-    teamLeaderPriorityMinutes:   Math.min(30, Math.max(1, Number(settings.teamLeaderPriorityMinutes) || 3)),
+    teamLeaderPriorityMinutes:   Math.min(30, Math.max(1, Number(settings.teamLeaderPriorityMinutes) || 5)),
     teamLeaderWave1RadiusKm:     Math.min(500, Math.max(1, Number(settings.teamLeaderWave1RadiusKm) || 5)),
     teamLeaderWaveDelaySeconds:  Math.min(600, Math.max(0, Number(settings.teamLeaderWaveDelaySeconds ?? 60))),
-    maxIndependentWorkerRequest: settings.maxIndependentWorkerRequest ?? 5,
     workerSearchRadiusKm:        settings.workerSearchRadiusKm        ?? 50  // 50km default for rural India
   };
 };
@@ -1287,20 +1285,15 @@ exports.createFarmerRequest = async (req, res) => {
     // ── Load Admin settings ────────────────────────────────────────────────
     const adminSettings = await loadAdminSettings();
     const {
-      workerRoutingMode,
       teamLeaderPriorityMinutes,
       teamLeaderWave1RadiusKm,
       teamLeaderWaveDelaySeconds,
-      maxIndependentWorkerRequest,
       workerSearchRadiusKm
     } = adminSettings;
 
     // ── Routing decision (backend only) ────────────────────────────────────
-    const useTeamLeader = !wantedWorkerId && workerQty >= 2 && (
-      workerRoutingMode === 'threshold'
-        ? workerQty > maxIndependentWorkerRequest
-        : true
-    );
+    // One simple rule (no admin switch): 2 or more workers always go to Team Leaders first
+    const useTeamLeader = !wantedWorkerId && workerQty >= 2;
     const requestType = useTeamLeader
       ? 'team_leader'
       : 'independent_broadcast';
@@ -1410,13 +1403,10 @@ exports.createFarmerRequest = async (req, res) => {
       location: resolvedLocation,
       requestType,
       bookingMode: useTeamLeader ? 'TEAM_LEADER' : 'INDEPENDENT_WORKERS',
-      independentWorkerLimitSnapshot: maxIndependentWorkerRequest,
       routingSnapshot: {
-        workerRoutingMode,
         teamLeaderPriorityMinutes,
         teamLeaderWave1RadiusKm,
         teamLeaderWaveDelaySeconds,
-        maxIndependentWorkerRequest,
         workerSearchRadiusKm
       },
       addOnOfRequestId: req.body.addOnOfRequestId || null,
@@ -1620,7 +1610,7 @@ exports.createFarmerRequest = async (req, res) => {
  * and free of any overlapping booking on that date/slot.
  * @returns {Promise<number>} — count of available members (NOT including the leader themselves)
  */
-async function getLiveTeamCapacity(leaderId, bookingType, schedule, requiredSkills = []) {
+async function getLiveTeamCapacity(leaderId, bookingType, schedule, requiredSkills = [], why = null) {
   try {
     const leader = await Worker.findById(leaderId).select('teamId').lean();
     if (!leader?.teamId) return 0;
@@ -1637,14 +1627,17 @@ async function getLiveTeamCapacity(leaderId, bookingType, schedule, requiredSkil
       ]
     }).select('_id status isOfflineMember skills serviceCategories').lean();
 
+    if (why) why.members = rawMembers.length;
     const members = rawMembers.filter(m => {
       const mStatus = String(m.status || '').toUpperCase();
-      if (!m.isOfflineMember && !ONLINE_STATUSES.includes(mStatus)) return false;
-      return isWorkerSkillMatch(m.skills, requiredSkills, m.serviceCategories);
+      if (!m.isOfflineMember && !ONLINE_STATUSES.includes(mStatus)) { if (why) why.offline = (why.offline || 0) + 1; return false; }
+      if (!isWorkerSkillMatch(m.skills, requiredSkills, m.serviceCategories)) { if (why) why.skill = (why.skill || 0) + 1; return false; }
+      return true;
     });
 
     if (!members.length) return 0;
     const overdueBlocked = await overdueUnclosedWorkerIds(members.map(m => m._id));
+    if (why && overdueBlocked.size) why.overdue = overdueBlocked.size;
     const freeMembers = overdueBlocked.size ? members.filter(m => !overdueBlocked.has(String(m._id))) : members;
     if (!freeMembers.length) return 0;
     let availableCount = 0;
@@ -1653,13 +1646,13 @@ async function getLiveTeamCapacity(leaderId, bookingType, schedule, requiredSkil
       const { startDate, endDate } = schedule;
       for (const m of freeMembers) {
         const conflict = await hasDailyConflict(m._id, startDate, endDate);
-        if (!conflict) availableCount++;
+        if (!conflict) availableCount++; else if (why) why.busy = (why.busy || 0) + 1;
       }
     } else {
       const { scheduledDate, startTime, endTime } = schedule;
       for (const m of freeMembers) {
         const conflict = await hasTimeConflict(m._id, scheduledDate, startTime, endTime);
-        if (!conflict) availableCount++;
+        if (!conflict) availableCount++; else if (why) why.busy = (why.busy || 0) + 1;
       }
     }
 
@@ -1903,7 +1896,31 @@ async function dispatchWave(request, workers, farmerName, isSubsequentWave = fal
  *  - A Team Leader's member declined making the crew < requiredWorkers
  *  - teamLeaderFallbackAt passes with acceptedWorkersCount < requiredWorkers
  */
-async function fallbackToIndependentWorkers(requestId, { reason = 'fallback' } = {}) {
+/** Plain words for why a team request became an independent one: one for the farmer, a fuller one for the admin. */
+const describeFallback = (fresh, reason, skipped = []) => {
+  const n = fresh.requiredWorkers || 1;
+  const mins = Number(fresh.routingSnapshot?.teamLeaderPriorityMinutes) || 5;
+  const sent = 'so your request was sent to individual workers';
+  switch (reason) {
+    case 'no_eligible_team_leaders':
+      return {
+        farmerNote: `No team was ready for ${n} workers right now, ${sent}.`,
+        adminNote: skipped.length
+          ? `No Team Leader could take it. ${skipped.slice(0, 8).map(x => `${x.name} ${x.reason}`).join('; ')}${skipped.length > 8 ? `; and ${skipped.length - 8} more` : ''}.`
+          : 'No Team Leader found in this area.'
+      };
+    case 'all_team_leaders_declined':
+      return { farmerNote: `The team leaders could not take this job, ${sent}.`, adminNote: 'Every Team Leader who got the request declined it.' };
+    case 'priority_window_elapsed':
+      return { farmerNote: `No team leader accepted within ${mins} minutes, ${sent}.`, adminNote: `No Team Leader accepted within the ${mins} minute priority window.` };
+    case 'team_member_declined':
+      return { farmerNote: `A team member could not make it, ${sent}.`, adminNote: 'A member of the accepted team opted out, so the crew was incomplete.' };
+    default:
+      return { farmerNote: `Your request was sent to individual workers.`, adminNote: String(reason) };
+  }
+};
+
+async function fallbackToIndependentWorkers(requestId, { reason = 'fallback', skipped = [] } = {}) {
   try {
     const fresh = await WorkerBookingRequest.findById(requestId).lean();
     if (!fresh) return false;
@@ -1912,10 +1929,13 @@ async function fallbackToIndependentWorkers(requestId, { reason = 'fallback' } =
     if ((fresh.acceptedWorkersCount || 0) >= (fresh.requiredWorkers || 1)) return false;
     if (isBookingExpired(fresh).isExpired) return false;
 
+    // Everyone who already got the team round is kept out of the independent round for this request: a Team Leader
+    // who had his chance must not come back as a single worker and accept only himself (that left the farmer at 1/3).
     const declinedIds = [
-      ...(fresh.dispatchedTo || []).filter(d => d.status === 'rejected').map(d => d.workerId),
+      ...(fresh.dispatchedTo || []).map(d => d.workerId),
       ...(fresh.memberInvitations || []).filter(m => m.status === 'member_rejected').map(m => m.workerId)
     ].filter(Boolean);
+    const note = describeFallback(fresh, reason, skipped);
 
     const switched = await WorkerBookingRequest.findOneAndUpdate(
       {
@@ -1936,7 +1956,8 @@ async function fallbackToIndependentWorkers(requestId, { reason = 'fallback' } =
           workerOffers:         [],
           acceptedWorkersCount: 0,
           rejectedWorkersCount: 0,
-          status:               'matching'
+          status:               'matching',
+          fallbackInfo:         { reason, farmerNote: note.farmerNote, adminNote: note.adminNote, at: new Date() }
         },
         ...(declinedIds.length ? { $addToSet: { excludeWorkerIds: { $each: declinedIds } } } : {})
       },
@@ -2262,8 +2283,9 @@ exports.redispatchIndependent = redispatchIndependent;
 async function findEligibleTeamLeaders({
   request, requiredSkills, requiredWorkers,
   scheduledDate, startTime, endTime,
-  workerLocation, radiusKm, excludeIds = new Set()
+  workerLocation, radiusKm, excludeIds = new Set(), skipLog = null
 }) {
+  const skip = (leader, reason) => { if (skipLog) skipLog.push({ name: leader.name || 'Team Leader', reason }); };
   const leaderQuery = {
     $or: [
       { approvalStatus: { $in: ['approved', 'APPROVED', 'pending', 'PENDING'] } },
@@ -2295,23 +2317,8 @@ async function findEligibleTeamLeaders({
 
   for (const leader of leaders) {
     if (excludeIds.has(String(leader._id))) continue;
-    if (overdueLeaders.has(String(leader._id))) continue;
-    if (!leader.teamId || leader.teamId.status !== 'ACTIVE') continue;
 
-    // Leader themselves must be online and free of schedule conflicts
-    const leaderStatus = String(leader.status || '').toUpperCase();
-    if (!ONLINE_STATUSES.includes(leaderStatus)) continue;
-
-    const leaderConflict = bType === 'DAILY'
-      ? await hasDailyConflict(leader._id, request.startDate, request.endDate, request._id)
-      : await hasTimeConflict(leader._id, scheduledDate, startTime, endTime, request._id);
-    if (leaderConflict) continue;
-
-    // A3: Live capacity check (free, skill-matched, online/offline deployable members)
-    const liveCapacity    = await getLiveTeamCapacity(leader._id, bType, schedule, requiredSkills);
-    const totalDeployable = liveCapacity + 1;
-    if (totalDeployable < requiredWorkers) continue;
-
+    // Only leaders in this area count: the area check comes first so the reasons below are about nearby leaders
     // Location check: GPS primary (ignores sub-district borders within radiusKm); District/Sub-district fallback if GPS missing
     const lLat = Number(leader.location?.lat);
     const lLng = Number(leader.location?.lng);
@@ -2321,13 +2328,40 @@ async function findEligibleTeamLeaders({
 
     if (farmHasCoords && leaderHasCoords) {
       const dist = calculateDistance({ lat: fLat, lng: fLng }, { lat: lLat, lng: lLng });
-      if (dist > radiusKm) continue;
+      if (dist > radiusKm) continue; // too far: not part of this area, so not listed as a reason
       leader._distKm = dist;
     } else {
       const areaMatch = matchesAdminAreaFallback(leader, reqLocation);
       if (!areaMatch.match) continue;
       leader._isDistrictFallback = true;
       leader._sameSubDistrict = areaMatch.sameSubDistrict;
+    }
+
+    if (overdueLeaders.has(String(leader._id))) { skip(leader, 'has an unfinished overdue job'); continue; }
+    if (!leader.teamId || leader.teamId.status !== 'ACTIVE') { skip(leader, 'has no active team'); continue; }
+
+    // Leader themselves must be online and free of schedule conflicts
+    const leaderStatus = String(leader.status || '').toUpperCase();
+    if (!ONLINE_STATUSES.includes(leaderStatus)) { skip(leader, 'is offline'); continue; }
+
+    const leaderConflict = bType === 'DAILY'
+      ? await hasDailyConflict(leader._id, request.startDate, request.endDate, request._id)
+      : await hasTimeConflict(leader._id, scheduledDate, startTime, endTime, request._id);
+    if (leaderConflict) { skip(leader, 'is busy on these dates'); continue; }
+
+    // A3: Live capacity check (free, skill-matched, online/offline deployable members)
+    const why = {};
+    const liveCapacity    = await getLiveTeamCapacity(leader._id, bType, schedule, requiredSkills, why);
+    const totalDeployable = liveCapacity + 1;
+    if (totalDeployable < requiredWorkers) {
+      const parts = [];
+      if (why.offline) parts.push(`${why.offline} member(s) offline`);
+      if (why.skill) parts.push(`${why.skill} member(s) without the right skill`);
+      if (why.busy) parts.push(`${why.busy} member(s) busy on these dates`);
+      if (why.overdue) parts.push(`${why.overdue} member(s) with an unfinished job`);
+      if (!why.members) parts.push('no members in the team');
+      skip(leader, `team too small: ${totalDeployable} ready of ${requiredWorkers} needed (${parts.join(', ') || 'not enough members'})`);
+      continue;
     }
 
     leader._liveCapacity = totalDeployable;
@@ -2349,7 +2383,7 @@ async function dispatchToTeamLeaders({
   request, requiredSkills, requiredWorkers,
   scheduledDate, startTime, endTime,
   workerLocation, radiusKm,
-  priorityMinutes = 3, wave1RadiusKm = 5, waveDelaySeconds = 60
+  priorityMinutes = 5, wave1RadiusKm = 5, waveDelaySeconds = 60
 }) {
   try {
     if (isBookingExpired(request).isExpired) {
@@ -2358,11 +2392,13 @@ async function dispatchToTeamLeaders({
       return;
     }
 
+    const skipLog = [];
     const eligibleLeaders = await findEligibleTeamLeaders({
       request, requiredSkills, requiredWorkers,
       scheduledDate, startTime, endTime,
       workerLocation, radiusKm,
-      excludeIds: new Set((request.excludeWorkerIds || []).map(String))
+      excludeIds: new Set((request.excludeWorkerIds || []).map(String)),
+      skipLog
     });
 
     console.log(`[TL DISPATCH] Eligible leaders (live capacity >= ${requiredWorkers}): ${eligibleLeaders.length}`);
@@ -2375,7 +2411,7 @@ async function dispatchToTeamLeaders({
 
     if (eligibleLeaders.length === 0) {
       console.warn(`[TL DISPATCH] No eligible Team Leaders found for request ${request._id}. Falling back immediately to independent workers.`);
-      await fallbackToIndependentWorkers(request._id, { reason: 'no_eligible_team_leaders' });
+      await fallbackToIndependentWorkers(request._id, { reason: 'no_eligible_team_leaders', skipped: skipLog });
       return;
     }
 
@@ -2383,7 +2419,7 @@ async function dispatchToTeamLeaders({
     const delaySec = Math.max(0, Number(waveDelaySeconds ?? 60));
 
     const acceptWindowMs = await getAcceptWindowMs();
-    const fallbackDelayMs = Math.min(Math.max(1, Number(priorityMinutes) || 3) * 60 * 1000, Math.floor(acceptWindowMs / 2));
+    const fallbackDelayMs = Math.min(Math.max(1, Number(priorityMinutes) || 5) * 60 * 1000, Math.floor(acceptWindowMs / 2));
 
     const wave0Leaders = eligibleLeaders.filter(l => l._distKm !== undefined && l._distKm <= w1Radius);
     const wave1Leaders = eligibleLeaders.filter(l => l._distKm === undefined || l._distKm > w1Radius);
@@ -2671,7 +2707,7 @@ exports.getFarmerRequestById = async (req, res) => {
       console.warn('[getFarmerRequestById] add-on links skipped:', addOnErr.message);
     }
 
-    return res.json({ success: true, data: requestData });
+    return res.json({ success: true, data: require('../../utils/closedBookingPrivacy').hideContactsIfClosed(requestData) });
   } catch (err) {
     console.error('[getFarmerRequestById]', err);
     return res.status(500).json({ success: false, message: 'Failed to fetch request.' });
@@ -3648,7 +3684,7 @@ exports.workerRespondToFarmerRequest = async (req, res) => {
             // A NEW claim restarts the fallback timer: the leader's members get the full priority window from now to
             // answer (the old timer ran from the dispatch and could wipe an accepted leader while members were still
             // answering). The job is taken, so there is no outer wave of leaders any more.
-            const membersWindowMs = Math.max(1, Number(request.routingSnapshot?.teamLeaderPriorityMinutes) || 3) * 60 * 1000;
+            const membersWindowMs = Math.max(1, Number(request.routingSnapshot?.teamLeaderPriorityMinutes) || 5) * 60 * 1000;
             let claim = await WorkerBookingRequest.updateOne(
                 { _id: request._id, status: { $in: RESPONDABLE }, teamLeaderId: null },
                 { $set: { teamLeaderId: workerId, teamLeaderFallbackAt: new Date(Date.now() + membersWindowMs), teamLeaderWave2At: null } }
@@ -4994,12 +5030,16 @@ exports.getWorkerBookingTrackingData = async (req, res) => {
     requestData.paymentSummary = buildFarmerPaymentSummary(request, assignments, null, confirmedExts);
     requestData.confirmedExtensions = confirmedExts;
 
+    // once the request is over, the farmer no longer gets the workers' phone numbers or exact places
+    const { hideContactsIfClosed, isClosedStatus } = require('../../utils/closedBookingPrivacy');
+    const closed = isClosedStatus(request.status);
+    const plain = (x) => (x && typeof x.toObject === 'function' ? x.toObject() : x);
     return res.json({
       success: true,
       data: {
-        request: requestData,
-        assignments,
-        extensions
+        request: hideContactsIfClosed(requestData),
+        assignments: closed ? (assignments || []).map((a) => hideContactsIfClosed({ ...plain(a), status: request.status })) : assignments,
+        extensions: closed ? (extensions || []).map((e) => hideContactsIfClosed({ ...plain(e), status: request.status })) : extensions
       }
     });
   } catch (err) {

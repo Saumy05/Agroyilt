@@ -148,6 +148,14 @@ const workerBookingRequestSchema = new mongoose.Schema({
   // ════════════════════════════════════════════════════════════════════════
   independentWorkerLimitSnapshot: { type: Number, default: null },
 
+  // Why a team request was turned into an independent one (shown to the farmer and the admin)
+  fallbackInfo: {
+    reason:     { type: String, default: null },
+    farmerNote: { type: String, default: null },
+    adminNote:  { type: String, default: null },
+    at:         { type: Date, default: null }
+  },
+
   // Full routing snapshot (for audit)
   routingSnapshot: {
     workerRoutingMode:           { type: String, default: null },
@@ -421,5 +429,14 @@ workerBookingRequestSchema.statics.dropLegacyTtlIndex = async function () {
     if (err && err.codeName !== 'NamespaceNotFound') console.error('[WorkerBookingRequest] TTL index migration failed:', err.message);
   }
 };
+
+// The admin note on a fallback names other Team Leaders and why they were skipped: it never leaves the server in a
+// serialized request (farmer / worker responses). Admin code reads it from the document itself (doc.fallbackInfo.adminNote).
+const dropAdminNote = (doc, ret) => {
+  if (ret && ret.fallbackInfo) delete ret.fallbackInfo.adminNote;
+  return ret;
+};
+workerBookingRequestSchema.set('toObject', { ...(workerBookingRequestSchema.get('toObject') || {}), transform: dropAdminNote });
+workerBookingRequestSchema.set('toJSON', { ...(workerBookingRequestSchema.get('toJSON') || {}), transform: dropAdminNote });
 
 module.exports = mongoose.model('WorkerBookingRequest', workerBookingRequestSchema);

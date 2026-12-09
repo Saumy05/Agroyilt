@@ -320,6 +320,8 @@ const getBookingById = async (req, res) => {
       cancellationReason: workerRequest.cancellationReason || workerRequest.rejectionReason || null,
       createdAt: workerRequest.createdAt,
       updatedAt: workerRequest.updatedAt,
+      // why a team request became an independent one (Team Leaders skipped, window passed, ...)
+      routingNote: workerRequest.fallbackInfo?.adminNote || null,
       isWorkerRequestOnly: true
     };
 
