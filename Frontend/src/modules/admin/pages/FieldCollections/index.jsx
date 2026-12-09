@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FiArrowLeft, FiCheckCircle, FiClock, FiDollarSign, FiCreditCard, FiUsers, FiMapPin, FiAlertTriangle } from 'react-icons/fi';
 import { toastManager } from '../../../../utils/toastManager';
 import authStorage from '../../../../utils/authStorage';
@@ -41,6 +41,15 @@ const Stat = ({ icon: Icon, label, value, tone = 'gray', hint }) => {
   );
 };
 
+// A date box that says "Select date" while empty (an empty date input looks like a blank dropdown on Android)
+const DateField = ({ value, onChange }) => (
+  <div className="relative">
+    <input type="date" value={value} onChange={onChange}
+      className={`w-full min-w-[9rem] px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white focus:text-gray-900 ${value ? '' : 'text-transparent'}`} />
+    {!value && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">Select date</span>}
+  </div>
+);
+
 // ── One admin's ledger ─────────────────────────────────────────────────────
 const Ledger = ({ adminId, isSuper, onBack }) => {
   const [data, setData] = useState(null);
@@ -53,21 +62,34 @@ const Ledger = ({ adminId, isSuper, onBack }) => {
   const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState(false);
 
-  const load = useCallback(async () => {
+  // silent = a background refresh: no spinner, no error toast, and the ticked rows stay ticked
+  const load = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const params = { page, limit: 25 };
       Object.entries(filters).forEach(([k, v]) => { if (v) params[k] = v; });
       setData(await getCollectionLedger(adminId, params));
-      setPicked([]);
+      if (!silent) setPicked([]);
     } catch (e) {
-      toastManager.error(e?.response?.data?.message || 'Failed to load collections');
+      if (!silent) toastManager.error(e?.response?.data?.message || 'Failed to load collections');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [adminId, filters, page]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Keep the numbers fresh: when the tab comes back into view and every 30 seconds while it is open
+  // (not while a payment or the "mark received" box is open, so nothing changes under the user's hands)
+  const busyRef = useRef(false);
+  busyRef.current = paying || saving || askDeposit;
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden && !busyRef.current) load(true); };
+    const timer = setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); };
+  }, [load]);
   const setFilter = (k, v) => { setPage(1); setFilters((f) => ({ ...f, [k]: v })); };
 
   const isHeld = (r) => r.paymentMethod === 'admin_cash' && r.depositStatus !== 'DEPOSITED';
@@ -191,11 +213,11 @@ const Ledger = ({ adminId, isSuper, onBack }) => {
         </div>
         <div className="min-w-0">
           <label className="block text-[11px] font-semibold text-gray-500 uppercase mb-1">From</label>
-          <input type="date" value={filters.from} onChange={(e) => setFilter('from', e.target.value)} className="w-full min-w-[9rem] px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white" />
+          <DateField value={filters.from} onChange={(e) => setFilter('from', e.target.value)} />
         </div>
         <div className="min-w-0">
           <label className="block text-[11px] font-semibold text-gray-500 uppercase mb-1">To</label>
-          <input type="date" value={filters.to} onChange={(e) => setFilter('to', e.target.value)} className="w-full min-w-[9rem] px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white" />
+          <DateField value={filters.to} onChange={(e) => setFilter('to', e.target.value)} />
         </div>
         {isSuper && t?.cashHeld > 0 && (
           <button onClick={() => setAskDeposit(true)} className="col-span-2 sm:col-span-1 sm:ml-auto px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-semibold rounded-xl">
@@ -309,17 +331,25 @@ export default function FieldCollections() {
   const [loading, setLoading] = useState(isSuper);
   const [openId, setOpenId] = useState(null);
 
-  const loadSummary = useCallback(async () => {
+  const loadSummary = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setSummary(await getCollectionSummary());
     } catch (e) {
-      toastManager.error(e?.response?.data?.message || 'Failed to load collections');
+      if (!silent) toastManager.error(e?.response?.data?.message || 'Failed to load collections');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
   useEffect(() => { if (isSuper && !openId) loadSummary(); }, [isSuper, openId, loadSummary]);
+  useEffect(() => {
+    if (!isSuper || openId) return undefined;
+    const refresh = () => { if (!document.hidden) loadSummary(true); };
+    const timer = setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); };
+  }, [isSuper, openId, loadSummary]);
 
   if (!isSuper) return <Ledger adminId="me" isSuper={false} />;
   if (openId) return <Ledger adminId={openId} isSuper onBack={() => setOpenId(null)} />;
