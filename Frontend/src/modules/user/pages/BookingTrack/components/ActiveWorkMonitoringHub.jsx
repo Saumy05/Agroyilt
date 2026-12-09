@@ -223,7 +223,7 @@ const ActiveWorkMonitoringHub = ({
         </div>
 
         {/* Assigned Worker Quick Contact */}
-        {primaryWorker.workerPhone && (
+        {primaryWorker.workerPhone && primaryWorker.journeyStatus !== 'COMPLETED' && (
           <a
             href={`tel:${primaryWorker.workerPhone}`}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs border border-emerald-200/60 shadow-xs active:scale-95 transition-all shrink-0"

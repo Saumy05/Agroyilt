@@ -1,14 +1,25 @@
 import React from 'react';
 import { FiMapPin, FiPhone, FiNavigation } from 'react-icons/fi';
+import { CONTACT_HIDDEN_NOTE } from '../../../../utils/contactVisibility';
 
 // Farmer, address and the two things a vendor does with them: call and get directions
-const FarmerPlaceRows = ({ name, phone, location, onCall, onOpenMap }) => {
+const FarmerPlaceRows = ({ name, phone, location, onCall, onOpenMap, hidden = false }) => {
   const openDirections = () => {
     const dest = location.lat && location.lng
       ? `${location.lat},${location.lng}`
       : encodeURIComponent(location.address);
     window.location.href = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
   };
+
+  if (hidden) {
+    return (
+      <div className="pt-3 space-y-2">
+        <p className="font-bold text-base text-gray-900">{name}</p>
+        {location?.area && <p className="text-sm text-gray-700 flex items-center gap-1.5"><FiMapPin className="w-4 h-4 shrink-0 text-emerald-700" />{location.area}</p>}
+        <p className="text-xs text-gray-500">{CONTACT_HIDDEN_NOTE}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="pt-3 space-y-3">

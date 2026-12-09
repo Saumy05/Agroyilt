@@ -1435,7 +1435,7 @@ const BookingTrack = () => {
                     </div>
 
                     {/* Quick Phone Call Button */}
-                    {worker.workerPhone && (
+                    {worker.workerPhone && worker.journeyStatus !== 'COMPLETED' && (
                       <a
                         href={`tel:${worker.workerPhone}`}
                         onClick={(e) => e.stopPropagation()}

@@ -4,6 +4,7 @@ import { confirmAction } from '../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
+import { isContactHidden, CONTACT_HIDDEN_NOTE } from '../../../../utils/contactVisibility';
 import { FiMapPin, FiPhone, FiClock, FiUser, FiCheck, FiX, FiArrowRight, FiNavigation, FiTool, FiCheckCircle, FiDollarSign, FiCamera, FiPlus, FiTrash, FiXCircle, FiAward, FiFileText, FiAlertTriangle, FiCreditCard } from 'react-icons/fi';
 import { workerTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
@@ -1346,7 +1347,7 @@ const JobDetails = () => {
                 </button>
               )}
             </div>
-            {job.userId?.phone && (
+            {job.userId?.phone && !isContactHidden(job.status) && (
               <a href={`tel:${job.userId.phone}`} className="w-11 h-11 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 shadow-sm border border-blue-100 active:scale-90 transition-transform">
                 <FiPhone className="w-5 h-5" />
               </a>
@@ -1354,7 +1355,19 @@ const JobDetails = () => {
           </div>
 
           <div className="space-y-4 pt-4 border-t border-gray-50">
-            {/* Address Card with Map */}
+            {/* Address Card with Map: hidden once the job is over */}
+            {isContactHidden(job.status) ? (
+              <div className="mt-4 bg-gray-50 rounded-xl p-3 border border-gray-100">
+                <div className="flex items-start gap-3">
+                  <FiMapPin className="w-5 h-5 mt-0.5 text-gray-400" />
+                  <div className="flex-1">
+                    <p className="text-xs font-bold text-gray-400 uppercase">Service Area</p>
+                    <p className="font-semibold text-gray-800 text-sm">{job.address?.city || '-'}</p>
+                    <p className="text-xs text-gray-500 mt-1">{CONTACT_HIDDEN_NOTE}</p>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="mt-4 bg-blue-50 rounded-xl p-3 border border-blue-100">
               <div className="flex items-start gap-3 mb-3">
                 <FiMapPin className="w-5 h-5 mt-0.5 text-blue-600" />
@@ -1407,6 +1420,7 @@ const JobDetails = () => {
                 View Route
               </button>
             </div>
+            )}
 
             {/* Rich Work Timeline & Scheduled / Completed Block */}
             {(() => {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useBrand } from '../../../../context/BrandContext';
 import { discountLabel } from '../../../../utils/discountLabel';
+import { isContactHidden } from '../../../../utils/contactVisibility';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import WorkerPaymentBill from '../../components/booking/WorkerPaymentBill';
 import { formatINR } from '../../../../utils/workerPayment';
@@ -1118,12 +1119,12 @@ const BookingDetails = () => {
                         </span>
                       </div>
                       <p className="text-xs text-gray-600 font-medium mt-0.5">
-                        {booking.vendorId?.phone || 'Contact Available'}
+                        {isContactHidden(booking.status) ? 'Job completed' : (booking.vendorId?.phone || 'Contact Available')}
                       </p>
                     </div>
                   </div>
 
-                  {booking.vendorId?.phone && (
+                  {booking.vendorId?.phone && !isContactHidden(booking.status) && (
                     <a
                       href={`tel:${booking.vendorId.phone}`}
                       className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm shadow-emerald-600/20 transition-all shrink-0"
@@ -1135,8 +1136,8 @@ const BookingDetails = () => {
                 </div>
               )}
 
-              {/* Pickup Address & Directions */}
-              {(() => {
+              {/* Pickup Address & Directions (hidden once the job is over) */}
+              {!isContactHidden(booking.status) && (() => {
                 const ownerAddr = booking.vendorId?.address?.fullAddress ||
                   booking.vendorId?.address?.addressLine1 ||
                   booking.equipmentId?.pickupLocation?.address ||
@@ -1367,7 +1368,7 @@ const BookingDetails = () => {
                 </div>
 
                 {/* Quick Call Action */}
-                {(booking.workerId?.phone || booking.assignedTo?.phone || booking.vendorId?.phone) && (
+                {!isContactHidden(booking.status) && (booking.workerId?.phone || booking.assignedTo?.phone || booking.vendorId?.phone) && (
                   <a
                     href={`tel:${booking.workerId?.phone || booking.assignedTo?.phone || booking.vendorId?.phone}`}
                     className="w-8 h-8 bg-green-50 text-green-600 rounded-full flex items-center justify-center hover:bg-green-100 transition-colors active:scale-95 border border-green-100 shrink-0"
@@ -1839,8 +1840,8 @@ const BookingDetails = () => {
 
           {/* Location & Time Section */}
           <section className="space-y-4">
-            {/* Map Preview - Improved overlay for better usability */}
-            {booking.address && (
+            {/* Map Preview - Improved overlay for better usability (hidden once the job is over) */}
+            {booking.address && !isContactHidden(booking.status) && (
               <>
                 <div className="group relative rounded-3xl overflow-hidden shadow-sm border border-gray-200 bg-gray-100 h-48">
                   {(() => {

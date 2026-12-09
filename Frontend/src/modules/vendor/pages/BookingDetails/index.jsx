@@ -7,6 +7,7 @@ import { vendorTheme as themeColors } from '../../../../theme';
 import Header from '../../components/layout/Header';
 import StatusCard from './StatusCard';
 import FarmerPlaceRows from './FarmerPlaceRows';
+import { isContactHidden } from '../../../../utils/contactVisibility';
 import FoldSection from './FoldSection';
 import BottomNav from '../../components/layout/BottomNav';
 import {
@@ -209,6 +210,7 @@ export default function BookingDetails() {
             })(),
             lat: apiData.address?.lat || 0,
             lng: apiData.address?.lng || 0,
+            area: [apiData.address?.city, apiData.address?.district || apiData.address?.state].filter(Boolean).join(', '),
             distance: apiData.distance ? `${apiData.distance.toFixed(1)} km` : 'N/A'
           },
           // Price Breakdown
@@ -308,7 +310,8 @@ export default function BookingDetails() {
             ...(prev?.location || {}),
             address: nextAddress,
             lat: apiData.address?.lat || 0,
-            lng: apiData.address?.lng || 0
+            lng: apiData.address?.lng || 0,
+            area: [apiData.address?.city, apiData.address?.district || apiData.address?.state].filter(Boolean).join(', ')
           }
         }));
       }
@@ -985,6 +988,7 @@ export default function BookingDetails() {
             location={booking.location}
             onCall={handleCallUser}
             onOpenMap={() => navigate(`/vendor/booking/${booking.id}/map`)}
+            hidden={isContactHidden(booking.status)}
           />
         </div>
 

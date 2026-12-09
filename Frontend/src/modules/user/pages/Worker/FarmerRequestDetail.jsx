@@ -679,7 +679,7 @@ const FarmerRequestDetail = () => {
                           {w?.rating?.toFixed(1)}
                         </span>
                       )}
-                      {w?.phone && (
+                      {w?.phone && request.status !== 'completed' && (
                         <span className="text-xs text-slate-600 font-bold flex items-center gap-1">
                           <FiPhone size={11} />
                           {w?.phone}
@@ -691,7 +691,7 @@ const FarmerRequestDetail = () => {
                     <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">Agreed Rate</p>
                     <p className="text-lg font-black text-emerald-600">₹{request.workerOffers?.find(o => (o.workerId?._id || o.workerId) ?.toString() === (w?._id || w) ?.toString()) ?.offeredRate || request.maxRate}</p>
                   </div>
-                  {w?.phone && (
+                  {w?.phone && request.status !== 'completed' && (
                     <a
                       href={`tel:${w?.phone}`}
                       className="w-10 h-10 rounded-full bg-emerald-500 text-white shadow-sm shadow-emerald-200 flex items-center justify-center active:scale-95 transition-transform shrink-0"
