@@ -1330,7 +1330,7 @@ export default function BookingDetails() {
         {(Number(booking.advancePaidAmount) > 0 || Number(booking.refundedAmount) > 0) && !['requested', 'pending', 'searching'].includes(booking.status?.toLowerCase()) && (() => {
           const n = (v) => Number(v) || 0;
           const rs = (v) => `₹${n(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-          const earningsVisible = booking.status === 'completed' || booking.status === 'work_done' || booking.cashCollected;
+          const earningsVisible = booking.status === 'completed' || booking.status === 'work_done' || booking.cashCollected || (booking.status === 'cancelled' && Boolean(bill));
           const billed = n(bill ? bill.grandTotal : booking.finalAmount);
           const refunded = n(booking.refundedAmount);
           const noWork = hasBill && billed === 0;

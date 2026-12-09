@@ -1,3 +1,4 @@
+import { isContactHidden } from '../../../../../utils/contactVisibility';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { confirmAction } from '../../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../../utils/languageUtils';
@@ -280,7 +281,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
               <p className="text-[11px] text-slate-500">Day {w.currentDayIndex || 1} of {w.bookedDays || request.numberOfDays || 1} · {w.workedDays || 0} done</p>
             )}
           </div>
-          {w.workerPhone && request.status !== 'completed' && w.journeyStatus !== 'COMPLETED' && (
+          {w.workerPhone && !isContactHidden(request.status) && w.journeyStatus !== 'COMPLETED' && (
             <a href={`tel:${w.workerPhone}`} aria-label={`Call ${w.workerName}`} className="w-11 h-11 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 shrink-0">
               <FiPhone size={17} />
             </a>

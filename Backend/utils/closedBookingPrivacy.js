@@ -3,10 +3,10 @@
 /**
  * Once a booking or job is over (completed, cancelled, refunded) the farmer, vendor and worker no longer see each other's
  * phone number or the exact address: only the area. Support and the dispute flow stay open. The apps hide the same things;
- * this is the part that cannot be bypassed by reading the network response.
+ * this covers the detail responses (booking / job / worker request); list endpoints are not filtered yet.
  */
 
-const CLOSED = ['completed', 'cancelled', 'canceled', 'refunded'];
+const CLOSED = ['completed', 'cancelled', 'canceled', 'refunded', 'rejected'];
 const PHONE_KEYS = new Set(['phone', 'workerPhone', 'customerPhone', 'farmerPhone', 'alternatePhone', 'contactNumber', 'mobile']);
 const ADDRESS_KEEP = ['type', 'city', 'district', 'state', 'subDistrict', 'village', 'area'];
 

@@ -218,7 +218,7 @@ const fetchQrPayments = async (qrCodeId) => {
       const link = await razorpay.paymentLink.fetch(qrCodeId);
       const payments = (link?.payments || [])
         .filter((p) => p.payment_id)
-        .map((p) => ({ id: p.payment_id, amount: p.amount, status: p.status === 'captured' || link.status === 'paid' ? 'captured' : p.status }));
+        .map((p) => ({ id: p.payment_id, amount: p.amount, status: p.status })); // only a really captured payment counts, never a failed try on a paid link
       return { success: true, payments };
     }
     const res = await razorpay.qrCode.fetchAllPayments(qrCodeId, { count: 20 });

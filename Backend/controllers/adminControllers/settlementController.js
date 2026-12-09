@@ -564,7 +564,9 @@ const updateCashLimit = async (req, res) => {
 
     // Auto unblock if new limit covers dues
     let unblockedByLimit = false;
-    if (vendor.wallet.isBlocked && (vendor.wallet.dues || 0) - (vendor.wallet.earnings || 0) <= limit) {
+    // only lift a block the cash limit put on; a block an admin placed by hand stays
+    const limitBlock = /^Cash limit exceeded/.test(String(vendor.wallet.blockReason || ''));
+    if (vendor.wallet.isBlocked && limitBlock && (vendor.wallet.dues || 0) - (vendor.wallet.earnings || 0) <= limit) {
       unblockedByLimit = true;
       vendor.wallet.isBlocked = false;
       vendor.wallet.blockedAt = null;

@@ -1119,7 +1119,7 @@ const BookingDetails = () => {
                         </span>
                       </div>
                       <p className="text-xs text-gray-600 font-medium mt-0.5">
-                        {isContactHidden(booking.status) ? 'Job completed' : (booking.vendorId?.phone || 'Contact Available')}
+                        {isContactHidden(booking.status) ? 'Booking closed' : (booking.vendorId?.phone || 'Contact Available')}
                       </p>
                     </div>
                   </div>
