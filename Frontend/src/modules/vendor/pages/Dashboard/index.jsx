@@ -356,7 +356,41 @@ const Dashboard = memo(() => {
         {/* Stats & Operations Overview */}
         <StatsCards stats={stats} />
 
-        {/* Recent Bookings - Primary Workflow Above the Fold */}
+        {/* Quick Tools 2x2 Grid */}
+        <div className="px-4 py-1.5 pb-4">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+              Quick Tools
+            </h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            {quickActions.map((action) => (
+              <button
+                key={action.path}
+                type="button"
+                onClick={() => navigate(action.path)}
+                className="w-full text-left bg-white p-3 rounded-xl shadow-xs border border-gray-100 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2.5 hover:border-emerald-200 hover:shadow-sm"
+              >
+                <div
+                  className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+                  style={{ backgroundColor: action.bgLight }}
+                >
+                  <action.icon className="w-4 h-4" style={{ color: action.color }} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-gray-800 leading-tight truncate">
+                    {action.title}
+                  </p>
+                  <p className="text-[10px] text-gray-400 font-medium mt-0.5 truncate">
+                    {action.subtitle}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Recent Bookings (below Quick Tools) */}
         <div className="px-4 pt-2 pb-2">
           <div className="flex items-center justify-between mb-2">
             <div>
@@ -476,40 +510,6 @@ const Dashboard = memo(() => {
               </div>
             </div>
           )}
-        </div>
-
-        {/* Quick Tools 2x2 Grid */}
-        <div className="px-4 py-1.5 pb-4">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-              Quick Tools
-            </h2>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            {quickActions.map((action) => (
-              <button
-                key={action.path}
-                type="button"
-                onClick={() => navigate(action.path)}
-                className="w-full text-left bg-white p-3 rounded-xl shadow-xs border border-gray-100 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2.5 hover:border-emerald-200 hover:shadow-sm"
-              >
-                <div
-                  className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
-                  style={{ backgroundColor: action.bgLight }}
-                >
-                  <action.icon className="w-4 h-4" style={{ color: action.color }} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-gray-800 leading-tight truncate">
-                    {action.title}
-                  </p>
-                  <p className="text-[10px] text-gray-400 font-medium mt-0.5 truncate">
-                    {action.subtitle}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
         </div>
       </main>
     </div>

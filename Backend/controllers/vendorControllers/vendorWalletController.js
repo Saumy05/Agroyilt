@@ -86,6 +86,10 @@ const getWallet = async (req, res) => {
         totalSettled,
         pendingSettlements,
         cashLimit: vendor.wallet?.cashLimit || 10000,
+        // What the block rule really checks: cash held minus what the platform owes the vendor
+        netOwed: Math.max(0, Math.round((dues - earnings) * 100) / 100),
+        isBlocked: !!vendor.wallet?.isBlocked,
+        blockReason: vendor.wallet?.blockReason || null,
         vendor: {
           name: vendor.name,
           businessName: vendor.businessName

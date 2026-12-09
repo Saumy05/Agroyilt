@@ -71,6 +71,9 @@ const Wallet = () => {
     }
   };
 
+  // The block rule uses cash held minus earnings, so the gauge shows that, not the raw dues
+  const netOwed = Math.max(0, Number(wallet.dues || 0) - Number(wallet.earnings || 0));
+
   const filteredTransactions = transactions.filter(txn => {
     if (filter === 'all') return true;
     return txn.type === filter;
@@ -260,24 +263,24 @@ const Wallet = () => {
               <div className="flex items-center justify-between text-xs mb-1">
                 <span className="text-[10px] font-semibold text-emerald-100/90 flex items-center gap-1">
                   <span>Cash Limit Buffer</span>
-                  {(wallet.dues / (wallet.cashLimit || 10000)) > 0.8 && (
+                  {(netOwed / (wallet.cashLimit || 10000)) > 0.8 && (
                     <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-rose-500 text-white">Action Needed</span>
                   )}
                 </span>
                 <span className="text-[11px] font-black text-white">
-                  ₹{(wallet.dues || 0).toLocaleString()} <span className="text-emerald-100/70 font-normal">/ ₹{(wallet.cashLimit || 10000).toLocaleString()}</span>
+                  ₹{netOwed.toLocaleString('en-IN')} <span className="text-emerald-100/70 font-normal">/ ₹{(wallet.cashLimit || 10000).toLocaleString()}</span>
                 </span>
               </div>
               <div className="w-full h-1.5 bg-black/20 rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
-                    (wallet.dues / (wallet.cashLimit || 10000)) > 0.8 ? 'bg-rose-400' : 'bg-emerald-300'
+                    (netOwed / (wallet.cashLimit || 10000)) > 0.8 ? 'bg-rose-400' : 'bg-emerald-300'
                   }`}
-                  style={{ width: `${Math.min(100, Math.max(2, ((wallet.dues || 0) / (wallet.cashLimit || 10000)) * 100))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(2, (netOwed / (wallet.cashLimit || 10000)) * 100))}%` }}
                 />
               </div>
               <p className="text-[9.5px] text-emerald-100/80 mt-1">
-                {(wallet.dues / (wallet.cashLimit || 10000)) > 0.8
+                {(netOwed / (wallet.cashLimit || 10000)) > 0.8
                   ? `⚠️ Near limit: auto-block triggers at ₹${(wallet.cashLimit || 10000).toLocaleString()}. Settle dues to stay online.`
                   : `✓ Safe buffer: auto-block at ₹${(wallet.cashLimit || 10000).toLocaleString()}.`}
               </p>
