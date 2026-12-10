@@ -142,7 +142,12 @@ test('Create Admin: a role that needs an area cannot be given all-India access',
   const finance = await AdminRole.findOne({ name: 'Finance' });
   const state = (await mongoose.connection.collection('states').insertOne({ name: 'Gujarat', code: 'GJ', isActive: true })).insertedId;
   const district = (await mongoose.connection.collection('districts').insertOne({ name: 'Surat', stateId: state, isActive: true })).insertedId;
-  const base = { password: 'Passw0rd!x', role: 'admin' };
+  const documents = require('../services/adminDocumentService'); // no real uploads from a test
+  documents.uploadPhoto = async () => ({ url: 'https://img.test/p.jpg' });
+  documents.uploadIdProof = async () => ({ publicId: 'proof', format: 'jpg' });
+  const img = 'data:image/jpeg;base64,AAAA';
+  const personal = { phone: '9876543210', address: 'Surat', idProofType: 'pan', idNumber: 'ABCDE1234F', photoImage: img, idProofImage: img };
+  const base = { password: 'Passw0rd!x', role: 'admin', personal };
   let n = 0;
   const create = (extra) => send('Super admin', 'post', '/api/admin/admins', { ...base, name: `A${n}`, email: `a${n++}@t.in`, ...extra });
 

@@ -55,7 +55,20 @@ PERMISSION_KEYS.forEach(key => {
   permissionsSchema[key] = { type: Boolean, default: false };
 });
 
+// Sensitive personal details: not loaded unless a query asks with select('+kyc')
+const kycSchema = new mongoose.Schema({
+  address: { type: String, default: '' },
+  idProofType: { type: String, enum: ['', 'aadhaar', 'pan'], default: '' },
+  idLast4: { type: String, default: '' }, // only the last 4 characters of the ID number are ever kept
+  idProofFile: { publicId: { type: String, default: '' }, format: { type: String, default: '' } },
+  emergencyName: { type: String, default: '' },
+  emergencyPhone: { type: String, default: '' },
+  joiningDate: { type: Date, default: null }
+}, { _id: false });
+
 const adminSchema = new mongoose.Schema({
+  phone: { type: String, trim: true, default: '' },
+  kyc: { type: kycSchema, select: false },
   name: {
     type: String,
     required: [true, 'Please provide a name'],
@@ -293,6 +306,7 @@ adminSchema.methods.toPublicJSON = function () {
     id: this._id,
     name: this.name,
     email: this.email,
+    phone: this.phone || '',
     role: this.role,
     roleId: this.roleId,
     scopeType: this.scopeType,

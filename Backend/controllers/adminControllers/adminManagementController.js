@@ -11,6 +11,8 @@ const Worker = require('../../models/Worker');
 const { validationResult } = require('express-validator');
 const { PERMISSION_KEYS } = require('../../models/Admin');
 const AdminRole = require('../../models/AdminRole');
+const personal = require('../../utils/adminPersonalDetails');
+const documents = require('../../services/adminDocumentService');
 const RegistrationFeePayment = require('../../models/RegistrationFeePayment');
 
 // Registration-fee cash this admin collected and has not handed over yet
@@ -60,6 +62,30 @@ const areaProblem = (role, scopeType) => {
 };
 const { calculateAdminCombinedIncentives } = require('../../utils/adminIncentiveHelper');
 
+/** Upload whatever new pictures came with the form. Throws if storage refuses. */
+const storePersonalImages = async ({ photoImage, idProofImage }) => ({
+  photoUrl: photoImage ? (await documents.uploadPhoto(photoImage)).url : null,
+  idProofFile: idProofImage ? await documents.uploadIdProof(idProofImage) : null
+});
+
+// GET /admins/:id/id-proof  (Super Admin) → a link to the ID document that works for a few minutes
+const getAdminIdProof = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid admin id' });
+    const admin = await Admin.findById(req.params.id).select('name email +kyc');
+    if (!admin?.kyc?.idProofFile?.publicId) return res.status(404).json({ success: false, message: 'No ID proof uploaded' });
+    await AdminAuditLog.log({
+      ...getActorInfo(req.user), ...getAuditContext(req),
+      action: 'VIEW_ADMIN_ID_PROOF', module: 'ADMIN_MANAGEMENT', targetId: admin._id, targetModel: 'Admin', targetName: admin.name,
+      description: `Opened the ID proof of "${admin.name}" (${admin.email})`
+    });
+    res.json({ success: true, url: documents.idProofLink(admin.kyc.idProofFile), minutes: documents.LINK_MINUTES });
+  } catch (error) {
+    console.error('Get admin ID proof error:', error);
+    res.status(500).json({ success: false, message: 'Failed to open the ID proof' });
+  }
+};
+
 /**
  * Helper: extract request context for audit logs
  */
@@ -91,19 +117,20 @@ const getAllAdmins = async (req, res) => {
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } }
+        { email: { $regex: search, $options: 'i' } },
+        { phone: { $regex: search, $options: 'i' } }
       ];
     }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [admins, total] = await Promise.all([
       Admin.find(query)
-        .select('-password')
+        .select('-password +kyc')
         .populate('cityId', 'name')
         .populate('districtId', 'name')
         .populate('subDistrictId', 'name')
         .populate('createdBy', 'name email role')
-        .populate('roleId', 'name')
+        .populate('roleId', 'name requiresArea')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit))
@@ -113,6 +140,9 @@ const getAllAdmins = async (req, res) => {
 
     // Calculate authoritative scope-aware registrations and threshold incentive stats for all admins
     const enrichedAdmins = await Promise.all(admins.map(async (admin) => {
+      const fieldStaff = personal.isFieldStaff({ role: admin.role, permissions: admin.permissions, areaRole: admin.roleId });
+      admin.detailsMissing = personal.missingDetails(admin, fieldStaff);
+      admin.kyc = personal.publicKyc(admin.kyc);
       try {
         const calc = await calculateAdminCombinedIncentives(admin, { persist: false });
         return {
@@ -252,7 +282,29 @@ const createAdmin = async (req, res) => {
       }
     }
 
+    const details = personal.parsePersonal(req.body.personal);
+    if (details.error) return res.status(400).json({ success: false, message: details.error });
+    if (!details.phone) return res.status(400).json({ success: false, message: 'Mobile number is required' });
+    const fieldStaff = personal.isFieldStaff({ role: role || 'admin', permissions: resolvedPermissions, areaRole: roleInput.role });
+    if (fieldStaff) {
+      const missing = personal.missingDetails({
+        phone: details.phone, profilePhoto: details.photoImage,
+        kyc: { ...details.kyc, idProofFile: { publicId: details.idProofImage } }
+      }, true);
+      if (missing.length) return res.status(400).json({ success: false, message: `This admin can collect cash. Please add: ${missing.join(', ')}` });
+    }
+    let uploaded;
+    try {
+      uploaded = await storePersonalImages(details);
+    } catch (uploadErr) {
+      console.error('Admin photo upload failed:', uploadErr.message);
+      return res.status(502).json({ success: false, message: 'Could not upload the photo. Please try again.' });
+    }
+
     const admin = await Admin.create({
+      phone: details.phone,
+      profilePhoto: uploaded.photoUrl,
+      kyc: { ...details.kyc, ...(uploaded.idProofFile ? { idProofFile: uploaded.idProofFile } : {}) },
       name,
       email,
       password,
@@ -283,6 +335,9 @@ const createAdmin = async (req, res) => {
         bankDetails: req.body.salary.bankDetails || {},
         notes: req.body.salary.notes || ''
       } : undefined
+    }).catch(async (err) => {
+      await documents.removeIdProof(uploaded.idProofFile); // no admin was made: do not leave the document behind
+      throw err;
     });
 
     // Audit log
@@ -331,10 +386,14 @@ const updateAdmin = async (req, res) => {
       permissions
     } = req.body;
 
-    let admin = await Admin.findById(id);
+    let admin = await Admin.findById(id).select('+kyc');
     if (!admin) {
       return res.status(404).json({ success: false, message: 'Admin not found' });
     }
+    const wasFieldStaff = personal.isFieldStaff({
+      role: admin.role, permissions: admin.permissions,
+      areaRole: admin.roleId ? await AdminRole.findById(admin.roleId).lean() : null
+    });
 
     // Prevent self-demotion
     if (id.toString() === req.user._id.toString() && role && role !== 'super_admin' && admin.role === 'super_admin') {
@@ -490,7 +549,36 @@ const updateAdmin = async (req, res) => {
       admin.markModified('salaryHistory');
     }
 
+    // Personal details. Someone already collecting cash is not locked out for missing ones (the list flags them),
+    // but an admin being GIVEN cash work now has to have them all.
+    const details = personal.parsePersonal(req.body.personal, admin.kyc);
+    if (details.error) return res.status(400).json({ success: false, message: details.error });
+    const kycNow = { ...(admin.kyc?.toObject?.() || {}), ...details.kyc };
+    const nowFieldStaff = personal.isFieldStaff({
+      role: admin.role, permissions: admin.permissions,
+      areaRole: admin.roleId ? await AdminRole.findById(admin.roleId).lean() : null
+    });
+    if (nowFieldStaff && !wasFieldStaff) {
+      const missing = personal.missingDetails({
+        phone: details.phone || admin.phone, profilePhoto: details.photoImage || admin.profilePhoto,
+        kyc: details.idProofImage ? { ...kycNow, idProofFile: { publicId: 'new' } } : kycNow
+      }, true);
+      if (missing.length) return res.status(400).json({ success: false, message: `This admin can now collect cash. Please add: ${missing.join(', ')}` });
+    }
+    let uploaded;
+    try {
+      uploaded = await storePersonalImages(details);
+    } catch (uploadErr) {
+      console.error('Admin photo upload failed:', uploadErr.message);
+      return res.status(502).json({ success: false, message: 'Could not upload the photo. Please try again.' });
+    }
+    const replacedProof = uploaded.idProofFile ? admin.kyc?.idProofFile?.toObject?.() || admin.kyc?.idProofFile : null;
+    if (details.phone) admin.phone = details.phone;
+    if (uploaded.photoUrl) admin.profilePhoto = uploaded.photoUrl;
+    admin.kyc = { ...kycNow, ...(uploaded.idProofFile ? { idProofFile: uploaded.idProofFile } : {}) };
+
     await admin.save();
+    await documents.removeIdProof(replacedProof);
     await admin.populate([
       { path: 'cityId', select: 'name' },
       { path: 'districtId', select: 'name' },
@@ -671,7 +759,9 @@ const deleteAdmin = async (req, res) => {
 
     const adminName = admin.name;
     const adminEmail = admin.email;
+    const withKyc = await Admin.findById(id).select('+kyc').lean();
     await Admin.findByIdAndDelete(id);
+    await documents.removeIdProof(withKyc?.kyc?.idProofFile);
 
     await AdminAuditLog.log({
       ...getActorInfo(req.user),
@@ -806,7 +896,7 @@ const getPermissionKeys = async (req, res) => {
 const getAdminById = async (req, res) => {
   try {
     const admin = await Admin.findById(req.params.id)
-      .select('-password')
+      .select('-password +kyc')
       .populate('cityId', 'name')
       .populate('districtId', 'name')
       .populate('subDistrictId', 'name')
@@ -831,6 +921,7 @@ const getAdminById = async (req, res) => {
 
     const enriched = {
       ...admin,
+      kyc: personal.publicKyc(admin.kyc),
       onboardedStats: {
         farmers: farmersCount,
         vendors: vendorsCount,
@@ -1740,6 +1831,7 @@ module.exports = {
   getAllAdmins,
   createAdmin,
   updateAdmin,
+  getAdminIdProof,
   updateAdminRole,
   updatePermissions,
   toggleAdminStatus,

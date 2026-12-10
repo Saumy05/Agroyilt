@@ -26,6 +26,7 @@ import {
 import { toastManager } from '../../../../utils/toastManager';
 import authStorage from '../../../../utils/authStorage';
 import SalaryPayrollView from './SalaryPayrollView';
+import PersonalDetailsFields, { emptyPersonal, personalProblem } from './PersonalDetailsFields';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -297,6 +298,7 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
     name: admin?.name || '',
     email: admin?.email || '',
     password: '',
+    personal: emptyPersonal(admin),
     role: admin?.role || 'admin',
     scopeType: admin?.scopeType || 'STATE',
     stateId: admin?.stateId?._id || admin?.stateId || '',
@@ -340,6 +342,11 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
   }, []);
 
   const roleNeedsArea = savedRoles.some((r) => r._id === form.roleId && r.requiresArea);
+  // someone who can collect cash has to give more personal details
+  const fieldStaff = form.role !== 'super_admin' && Boolean(form.permissions['fees.collectCash'] || roleNeedsArea);
+  const savedRoleId = admin?.roleId?._id || admin?.roleId;
+  const wasFieldStaff = isEdit && admin?.role !== 'super_admin'
+    && Boolean(admin?.permissions?.['fees.collectCash'] || savedRoles.some((r) => r._id === savedRoleId && r.requiresArea));
 
   // One dropdown: Super Admin, a saved role, or custom. A saved role fills the permission ticks (still editable per person).
   const handleRoleSelect = (value) => {
@@ -517,6 +524,8 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
     if (roleNeedsArea && form.scopeType === 'GLOBAL_INDIA') { setActiveTab('basic'); return toastManager.error('This role must be limited to an area'); }
     if (!isEdit && !form.password) return toastManager.error('Password is required');
     if (!isEdit && form.password.length < 6) return toastManager.error('Password must be at least 6 characters');
+    const detailsProblem = personalProblem(form.personal, { admin, isEdit, fieldStaff, wasFieldStaff });
+    if (detailsProblem) { setActiveTab('basic'); return toastManager.error(detailsProblem); }
 
     setLoading(true);
     try {
@@ -680,6 +689,13 @@ export const AdminFormModal = ({ admin, states, cities, onClose, onSave, default
                     </p>
                   )}
                 </div>
+
+                <PersonalDetailsFields
+                  value={form.personal}
+                  onChange={(change) => setForm((p) => ({ ...p, personal: change(p.personal) }))}
+                  admin={admin}
+                  fieldStaff={fieldStaff}
+                />
 
                 {/* Scope (only for admin role) */}
                 {form.role === 'admin' && (
@@ -2712,7 +2728,15 @@ const AdminManagement = ({ defaultTab }) => {
                               {isSelf && <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full">You</span>}
                               {isPrimary && <span className="text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">Primary</span>}
                             </p>
-                            <p className="text-xs text-gray-400">{admin.email}</p>
+                            <p className="text-xs text-gray-400">{admin.email}{admin.phone ? ` · ${admin.phone}` : ''}</p>
+                            {admin.detailsMissing?.length > 0 && (
+                              <span
+                                title={`Missing: ${admin.detailsMissing.join(', ')}`}
+                                className="inline-block mt-1 text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded-full"
+                              >
+                                Details incomplete
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>

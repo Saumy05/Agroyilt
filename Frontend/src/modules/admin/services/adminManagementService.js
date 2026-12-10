@@ -22,6 +22,12 @@ export const updateAdmin = async (id, data) => {
   return response.data;
 };
 
+// Link to the admin's ID document; it works for a few minutes only
+export const getAdminIdProof = async (id) => {
+  const response = await api.get(`/admin/admins/${id}/id-proof`);
+  return response.data;
+};
+
 export const deleteAdmin = async (id, reason = '') => {
   const response = await api.delete(`/admin/admins/${id}`, { data: { reason } });
   return response.data;

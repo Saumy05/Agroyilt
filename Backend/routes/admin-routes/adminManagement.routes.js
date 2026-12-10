@@ -13,6 +13,7 @@ const {
   getAuditLogs,
   getPermissionKeys,
   getAdminById,
+  getAdminIdProof,
   getAdminOnboardedPeoples,
   getAttributionSummary,
   exportAttributionData,
@@ -82,6 +83,7 @@ router.delete('/geo/sub-districts/:id', isSuperAdmin, deleteSubDistrict);
 // People registered by this admin: Super admin can view any, admin can view their own (enforced in controller)
 router.get('/:id/registrations', getAdminOnboardedPeoples);
 
+router.get('/:id/id-proof', isSuperAdmin, getAdminIdProof);
 router.get('/:id/cash-held', isSuperAdmin, getAdminCashHeld);
 router.get('/:id', isSuperAdmin, getAdminById);
 router.put('/:id/salary', isSuperAdmin, updateAdminSalary);
