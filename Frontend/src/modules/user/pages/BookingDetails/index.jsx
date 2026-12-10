@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import usePaymentMethods from '../../../../hooks/usePaymentMethods';
 import { useBrand } from '../../../../context/BrandContext';
 import { discountLabel } from '../../../../utils/discountLabel';
 import { isContactHidden } from '../../../../utils/contactVisibility';
@@ -93,6 +94,7 @@ const BookingDetails = () => {
   const [showDisputeModal, setShowDisputeModal] = useState(false); // NEW
   const [showReselectModal, setShowReselectModal] = useState(false);
   const [paying, setPaying] = useState(false);
+  const { walletEnabled } = usePaymentMethods('machinery'); // admin's wallet switch
   const [confirmDialog, setConfirmDialog] = useState({
     isOpen: false,
     title: '',
@@ -2728,6 +2730,7 @@ const BookingDetails = () => {
                   ).toLocaleString('en-IN')}
                 </button>
 
+                {walletEnabled && (
                 <button
                   onClick={handleWalletPayment}
                   disabled={paying}
@@ -2736,6 +2739,7 @@ const BookingDetails = () => {
                   <FiCheckSquare className="w-5 h-5 text-emerald-600" />
                   Pay with AgroYilt Wallet
                 </button>
+                )}
 
                 <button
                   onClick={handlePayAtHome}

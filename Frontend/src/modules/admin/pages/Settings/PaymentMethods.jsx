@@ -68,6 +68,12 @@ const PaymentMethods = () => {
   const setGlobal = (type, method, value) =>
     save(() => api.put('/admin/payment-rules/global', { [type]: { [method]: value } }), `g-${type}-${method}`);
 
+  const setWallet = (value) =>
+    save(() => api.put('/admin/payment-rules/global', { walletEnabled: value }), 'g-wallet');
+
+  const setQr = (value) =>
+    save(() => api.put('/admin/payment-rules/global', { qrEnabled: value }), 'g-qr');
+
   const setArea = (child, type, method, value) =>
     save(() => api.put('/admin/payment-rules/area', { level: data.childLevel, areaId: child.id, [type]: { [method]: value } }), `${child.id}-${type}-${method}`);
 
@@ -119,6 +125,20 @@ const PaymentMethods = () => {
               </div>
             </div>
           ))}
+        </div>
+        <div className="rounded-lg border border-gray-200 p-4 mt-4">
+          <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+            <Switch checked={data.walletEnabled !== false} disabled={busy === 'g-wallet'} onChange={setWallet} />
+            Pay from wallet
+          </label>
+          <p className="text-xs text-gray-400 mt-2">Farmers can pay worker and machinery bookings from their app wallet. For a new booking, online payment must also be allowed in that area.</p>
+        </div>
+        <div className="rounded-lg border border-gray-200 p-4 mt-4">
+          <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+            <Switch checked={data.qrEnabled !== false} disabled={busy === 'g-qr'} onChange={setQr} />
+            QR payment
+          </label>
+          <p className="text-xs text-gray-400 mt-2">Vendors and workers can show a UPI QR so the farmer pays AgroYilt online. When off, they collect cash only. Registration fee QRs are not affected.</p>
         </div>
       </div>
 

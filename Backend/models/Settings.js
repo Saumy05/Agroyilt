@@ -427,6 +427,10 @@ const settingsSchema = new mongoose.Schema({
   // PAYMENT METHODS: global default (area rules in PaymentMethodRule can only restrict these)
   // Worker cash keeps using `workerCashPaymentEnabled` above.
   // ==========================================
+  // Farmers may pay bookings from the in-app wallet (needs online payment to be allowed in the area too)
+  farmerWalletPaymentEnabled: { type: Boolean, default: true },
+  // Vendors / workers may collect a booking payment by UPI QR (registration-fee QRs are not affected)
+  bookingQrPaymentEnabled: { type: Boolean, default: true },
   paymentMethods: {
     worker:    { online: { type: Boolean, default: true } },
     machinery: { cash: { type: Boolean, default: true }, online: { type: Boolean, default: true } }

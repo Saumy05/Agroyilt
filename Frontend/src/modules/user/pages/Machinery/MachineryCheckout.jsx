@@ -18,6 +18,7 @@ import SavedAddressChooser from '../../components/common/SavedAddressChooser';
 import { MAX_SAVED_ADDRESSES, usableAddresses, pickDefaultAddress, addressKey, toBookingAddress, withNewDefault } from '../../../../utils/savedAddresses';
 import AddressSelectionModal from '../Checkout/components/AddressSelectionModal';
 import usePaymentMethods from '../../../../hooks/usePaymentMethods';
+import { walletService } from '../../../../services/walletService';
 import { estimateDistanceBill } from '../../../../utils/distanceFare';
 import { formatAppDateTime } from '../../../../utils/rentalReturn';
 import CouponInput from '../../components/common/CouponInput';
@@ -59,6 +60,7 @@ const MachineryCheckout = () => {
     const addressBookFull = allAddresses.length >= MAX_SAVED_ADDRESSES;
     const [paymentMethod, setPaymentMethod] = useState('cash'); // Defaulting to COD for agriculture
     const [submitting, setSubmitting] = useState(false);
+    const [walletBalance, setWalletBalance] = useState(null); // null = not loaded
     const [showPaymentConfirmModal, setShowPaymentConfirmModal] = useState(false);
     const [adminRentalGst, setAdminRentalGst] = useState(null);
     const [adminPlatformFeePct, setAdminPlatformFeePct] = useState(0);
@@ -108,10 +110,16 @@ const MachineryCheckout = () => {
     // Cash / online can be switched off per area by the admin (the server enforces it; this only hides the option)
     const allowed = usePaymentMethods('machinery', selectedAddress);
     useEffect(() => {
+        walletService.getBalance()
+            .then(r => setWalletBalance(Number(r?.data?.balance) || 0))
+            .catch(() => setWalletBalance(null));
+    }, []);
+    useEffect(() => {
         if (!allowed.loaded) return;
-        if (paymentMethod === 'cash' && !allowed.cash && allowed.online) setPaymentMethod('online');
+        if (paymentMethod === 'wallet' && !allowed.wallet) setPaymentMethod(allowed.online ? 'online' : 'cash');
+        else if (paymentMethod === 'cash' && !allowed.cash && allowed.online) setPaymentMethod('online');
         else if (paymentMethod === 'online' && !allowed.online && allowed.cash) setPaymentMethod('cash');
-    }, [allowed.loaded, allowed.cash, allowed.online, paymentMethod]);
+    }, [allowed.loaded, allowed.cash, allowed.online, allowed.wallet, paymentMethod]);
 
     // Travel charge (set by the admin): previewed once an address is picked. The booking recomputes it on the server.
     const travelVendorId = equipment?.vendorId?._id || equipment?.vendorId;
@@ -238,6 +246,11 @@ const MachineryCheckout = () => {
     const payAfterTrip = rateType === 'distance_based';
     const effectivePaymentMethod = payAfterTrip ? 'cash' : paymentMethod;
     const total = payableTotal;
+    // The whole amount comes from the wallet (no wallet + online split)
+    const walletShort = effectivePaymentMethod === 'wallet' && (walletBalance === null || walletBalance < payableTotal);
+    const walletNote = walletBalance === null
+        ? 'Balance unavailable'
+        : walletBalance < payableTotal ? `Balance ₹${walletBalance.toLocaleString('en-IN')} · not enough` : `Balance ₹${walletBalance.toLocaleString('en-IN')}`;
     const tax = shownTax;
     const basePrice = calculatedBasePrice;
 
@@ -315,6 +328,11 @@ const MachineryCheckout = () => {
             return;
         }
 
+        if (walletShort) {
+            toastManager.error('Not enough wallet balance. Add money or choose another payment method.');
+            return;
+        }
+
         try {
             setSubmitting(true);
 
@@ -350,7 +368,8 @@ const MachineryCheckout = () => {
                     lat: selectedAddress.lat,
                     lng: selectedAddress.lng
                 },
-                paymentMethod: effectivePaymentMethod,
+                // a wallet booking is created as pay-online, so the vendor is alerted only after the wallet is debited
+                paymentMethod: effectivePaymentMethod === 'wallet' ? 'online' : effectivePaymentMethod,
                 amount: payableTotal,
                 basePrice: calculatedBasePrice,
                 discount: couponDiscount,
@@ -411,6 +430,19 @@ const MachineryCheckout = () => {
             }
 
             const newBookingId = res.booking?._id || res.data?._id || res.data?.booking?._id || res._id || res.booking?.id || res.data?.id;
+
+            if (effectivePaymentMethod === 'wallet' && newBookingId) {
+                try {
+                    await paymentService.processWalletPayment(newBookingId);
+                    toastManager.success('Paid from wallet. Booking sent to the vendor.');
+                } catch (wErr) {
+                    toastManager.error(wErr.response?.data?.message || 'Wallet payment failed');
+                    toastManager.warning('Payment was not completed. You can pay anytime from Booking Details.');
+                }
+                sessionStorage.removeItem(`machinery_booking_${equipment._id}`);
+                goToConfirmation(newBookingId);
+                return;
+            }
 
             if (effectivePaymentMethod === 'online' && newBookingId) {
                 try {
@@ -973,6 +1005,28 @@ const MachineryCheckout = () => {
                             {paymentMethod === 'online' && <FiCheckCircle className="text-emerald-600 shrink-0" size={16} />}
                         </button>
 )}
+
+                        {allowed.wallet && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod('wallet')}
+                          className={`p-2.5 rounded-xl border flex items-center justify-between transition-all text-left cursor-pointer
+                            ${paymentMethod === 'wallet' ? 'border-emerald-600 bg-emerald-50/60 shadow-xs ring-2 ring-emerald-500/10' : 'border-slate-100 hover:border-slate-200 bg-white'}`}
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs ${paymentMethod === 'wallet' ? 'bg-gradient-to-br from-emerald-600 to-green-700 text-white shadow-2xs' : 'bg-slate-100 text-slate-400'}`}>
+                                    ₹
+                                </div>
+                                <div>
+                                  <span className={`text-xs font-black block ${paymentMethod === 'wallet' ? 'text-emerald-950' : 'text-slate-700'}`}>
+                                    Pay from Wallet
+                                  </span>
+                                  <p className="text-[9.5px] font-medium text-slate-400 mt-0.5">{walletNote}</p>
+                                </div>
+                            </div>
+                            {paymentMethod === 'wallet' && <FiCheckCircle className="text-emerald-600 shrink-0" size={16} />}
+                        </button>
+                        )}
                         </>)}
                     </div>
                 </div>
@@ -1011,7 +1065,7 @@ const MachineryCheckout = () => {
                         <p className="text-[9px] font-black text-slate-400 uppercase tracking-wider leading-none mb-0.5">{payAfterTrip ? 'Approx. bill' : 'Total Payable'}</p>
                         <h4 className="text-xl font-black text-slate-900 leading-none">{payAfterTrip ? `~₹${approxTotal ?? payableTotal}` : `₹${payableTotal}`}</h4>
                         <span className="text-[9.5px] font-bold text-emerald-700 mt-0.5 block">
-                          {payAfterTrip ? 'Pay after the trip' : (!allowed.loaded ? 'Checking payment options...' : (paymentMethod === 'cash' ? 'Pay on field after work' : 'Online payment'))}
+                          {payAfterTrip ? 'Pay after the trip' : (!allowed.loaded ? 'Checking payment options...' : (paymentMethod === 'cash' ? 'Pay on field after work' : paymentMethod === 'wallet' ? 'Pay from Wallet' : 'Online payment'))}
                         </span>
                     </div>
                     <button
@@ -1167,6 +1221,35 @@ const MachineryCheckout = () => {
                         </div>
                       </button>
 )}
+
+                      {allowed.wallet && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('wallet')}
+                        className={`p-4 rounded-2xl border-2 flex items-center justify-between transition-all text-left cursor-pointer ${
+                          paymentMethod === 'wallet' ? 'border-emerald-600 bg-emerald-50/70 shadow-sm' : 'border-slate-100 hover:border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black transition-all ${
+                            paymentMethod === 'wallet' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-slate-100 text-slate-400'
+                          }`}>
+                            ₹
+                          </div>
+                          <div>
+                            <span className={`text-xs font-black block ${ paymentMethod === 'wallet' ? 'text-emerald-950' : 'text-slate-700'}`}>
+                              Pay from Wallet
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-400">{walletNote}</span>
+                          </div>
+                        </div>
+                        <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${
+                          paymentMethod === 'wallet' ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300'
+                        }`}>
+                          {paymentMethod === 'wallet' && <div className="w-2 h-2 bg-white rounded-full" />}
+                        </div>
+                      </button>
+                      )}
                       </>)}
                     </div>
                     </>)}
@@ -1177,7 +1260,7 @@ const MachineryCheckout = () => {
                         setShowPaymentConfirmModal(false);
                         setTimeout(() => handleConfirmBooking(), 150);
                       }}
-                      disabled={submitting || (!payAfterTrip && !allowed.loaded)}
+                      disabled={submitting || (!payAfterTrip && !allowed.loaded) || walletShort}
                       className="w-full py-4 rounded-2xl text-white font-black text-xs uppercase tracking-wider bg-gradient-to-r from-emerald-600 via-emerald-700 to-green-800 hover:from-emerald-700 hover:to-green-900 transition-all active:scale-95 shadow-lg shadow-emerald-700/25 cursor-pointer disabled:opacity-60"
                     >
                       {submitting ? 'Dispatching...' : (payAfterTrip ? 'Confirm & Dispatch ➔' : `Confirm & Dispatch (₹${payableTotal}) ➔`)}

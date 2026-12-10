@@ -1873,7 +1873,7 @@ exports.payGroupBookingFromWallet = async (req, res) => {
   try {
     const reqLoc = await WorkerGroupRequest.findOne({ _id: groupId, farmerId }).select('location').lean();
     // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId, address: reqLoc?.location || null });
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'wallet', userId: farmerId, address: reqLoc?.location || null });
     if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const ledger = require('../../services/ledgerService');

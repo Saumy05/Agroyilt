@@ -4893,7 +4893,7 @@ exports.payWorkerBookingFromWallet = async (req, res) => {
     const farmerId = req.user._id;
     const reqLoc = await WorkerBookingRequest.findOne({ _id: req.params.id, farmerId }).select('location').lean();
     // Admin-controlled: is this payment method allowed in the booking's area? (Settings > Payment Methods)
-    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'online', userId: farmerId, address: reqLoc?.location || null });
+    const gate = await require('../../services/paymentMethodService').checkMethod({ type: 'worker', method: 'wallet', userId: farmerId, address: reqLoc?.location || null });
     if (!gate.ok) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: gate.message, allowed: gate.allowed });
 
     const result = await confirmSvc.payFromWallet({ requestId: req.params.id, farmerId });

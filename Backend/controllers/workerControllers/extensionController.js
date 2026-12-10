@@ -542,6 +542,12 @@ exports.payExtensionFromWallet = async (req, res) => {
   try {
     const { id, extensionId } = req.params;
     if (!oidOk(id) || !oidOk(extensionId)) return res.status(404).json({ success: false, message: 'Extension not found' });
+    // Admin switch. A payment already in progress may still be resumed, so money taken is never left unapplied.
+    const pm = require('../../services/paymentMethodService');
+    if (!(await pm.isWalletEnabled())
+        && !(await require('../../models/IndWorkerExtension').exists({ _id: extensionId, paymentStatus: 'processing' }))) {
+      return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: pm.WALLET_OFF_MESSAGE });
+    }
     const result = await extSvc.payFromWallet({ extensionId, parentRequestId: id, farmerId: req.user._id });
     if (!result.ok) {
       return res.status(result.code || 400).json({

@@ -135,6 +135,8 @@ exports.getOverview = async (req, res) => {
     res.json({
       success: true,
       global: globalsToApi(globals),
+      walletEnabled: await pm.isWalletEnabled(),
+      qrEnabled: await pm.isQrEnabled(),
       path: parents.map(p => ({ level: p.level, id: p.areaId, name: p.name })),
       childLevel,
       parentEffective: { worker: { cash: parentEffective.worker.cash, online: parentEffective.worker.online }, machinery: { cash: parentEffective.machinery.cash, online: parentEffective.machinery.online } },
@@ -155,7 +157,7 @@ exports.getOverview = async (req, res) => {
   }
 };
 
-/** PUT /api/admin/payment-rules/global  { worker:{cash,online}, machinery:{cash,online} } */
+/** PUT /api/admin/payment-rules/global  { worker:{cash,online}, machinery:{cash,online}, walletEnabled, qrEnabled } */
 exports.saveGlobal = async (req, res) => {
   try {
     const current = await pm.getGlobalDefaults();
@@ -172,8 +174,10 @@ exports.saveGlobal = async (req, res) => {
       worker: { online: next.worker.online },
       machinery: { cash: next.machinery.cash, online: next.machinery.online }
     };
+    if (req.body?.walletEnabled !== undefined) settings.farmerWalletPaymentEnabled = Boolean(req.body.walletEnabled);
+    if (req.body?.qrEnabled !== undefined) settings.bookingQrPaymentEnabled = Boolean(req.body.qrEnabled);
     await settings.save();
-    res.json({ success: true, global: globalsToApi(next) });
+    res.json({ success: true, qrEnabled: pm.bool(settings.bookingQrPaymentEnabled), global: globalsToApi(next), walletEnabled: pm.bool(settings.farmerWalletPaymentEnabled) });
   } catch (err) {
     console.error('[paymentRules.saveGlobal]', err);
     res.status(500).json({ success: false, message: 'Failed to save' });
@@ -239,7 +243,7 @@ exports.getMyAvailability = async (req, res) => {
     const geo = await pm.geoForFarmer(req.user?._id || req.user?.id, hasAddressInput ? q : null);
     const a = await pm.getAvailability(geo);
     const pick = (t) => ({ cash: a[t].cash, online: a[t].online });
-    res.json({ success: true, worker: pick('worker'), machinery: pick('machinery') });
+    res.json({ success: true, worker: pick('worker'), machinery: pick('machinery'), walletEnabled: await pm.isWalletEnabled() });
   } catch (err) {
     console.error('[paymentRules.getMyAvailability]', err);
     // fail open: the booking endpoints still enforce the rules

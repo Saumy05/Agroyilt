@@ -3,6 +3,7 @@ import { workClock, fmtClock } from '../../../../utils/workClock';
 import { confirmAction } from '../../../../utils/confirmAction';
 import { getAppLocale } from '../../../../utils/languageUtils';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import useQrPaymentEnabled from '../../../../hooks/useQrPaymentEnabled';
 import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
 import { isContactHidden, CONTACT_HIDDEN_NOTE } from '../../../../utils/contactVisibility';
 import { FiMapPin, FiPhone, FiClock, FiUser, FiCheck, FiX, FiArrowRight, FiNavigation, FiTool, FiCheckCircle, FiDollarSign, FiCamera, FiPlus, FiTrash, FiXCircle, FiAward, FiFileText, FiAlertTriangle, FiCreditCard } from 'react-icons/fi';
@@ -360,6 +361,7 @@ const JobDetails = () => {
   const [actionLoading, setActionLoading] = useState(false);
   const [isCompletionModalOpen, setIsCompletionModalOpen] = useState(false);
   const [isVisitModalOpen, setIsVisitModalOpen] = useState(false);
+  const qrEnabled = useQrPaymentEnabled(); // admin switch
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isOtpReportOpen, setIsOtpReportOpen] = useState(false);
   const [otpInput, setOtpInput] = useState(['', '', '', '']); 
@@ -1045,7 +1047,7 @@ const JobDetails = () => {
           >
             {actionLoading ? 'Loading...' : <>{teamContract?.isLeader ? 'ENTER TEAM END OTP' : (isCashJob ? 'ENTER END OTP (CASH)' : 'ENTER END OTP')} <FiCheckCircle className="w-5 h-5" /></>}
           </button>
-          {isCashJob && !qrNotToday && (
+          {qrEnabled && isCashJob && !qrNotToday && (
             <button
               type="button"
               onClick={() => {
@@ -1058,7 +1060,7 @@ const JobDetails = () => {
               <span>📲 SHOW ADMIN QR (ONLINE / ZERO DUES)</span>
             </button>
           )}
-          {isCashJob && qrNotToday && (
+          {qrEnabled && isCashJob && qrNotToday && (
             <p className="text-[11px] text-center text-slate-500 font-medium">
               UPI QR is available on the last day only. Collect today's pay in cash.
             </p>

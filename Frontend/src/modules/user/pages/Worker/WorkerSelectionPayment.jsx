@@ -396,7 +396,7 @@ const WorkerSelectionPayment = () => {
                   {!allowed.cash ? 'Cash on service is not available in this area. Please pay online.' : 'Online payment is not available in this area. Please pay cash on service.'}
                 </p>
               )}
-          {allowed.online && (
+          {allowed.wallet && (
           <button
             type="button"
             onClick={() => canPayWallet && setPaymentMethod('wallet')}

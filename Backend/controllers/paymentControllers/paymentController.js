@@ -239,6 +239,9 @@ const processWalletPayment = async (req, res) => {
     const userId = req.user.id;
     const { bookingId } = req.body;
 
+    const pm = require('../../services/paymentMethodService');
+    if (!(await pm.isWalletEnabled())) return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: pm.WALLET_OFF_MESSAGE });
+
     const pre = await Booking.findOne({ _id: bookingId, userId });
     if (!pre) return res.status(404).json({ success: false, message: 'Booking not found' });
     if (TERMINAL_STATUSES.includes(pre.status)) {

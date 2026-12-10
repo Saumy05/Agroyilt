@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import usePaymentMethods from '../../../../hooks/usePaymentMethods';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -544,6 +545,7 @@ const BookingTrack = () => {
 
   // wallet balance, only fetched while an extension is waiting for payment
   const [walletBalance, setWalletBalance] = useState(null);
+  const { walletEnabled } = usePaymentMethods('worker'); // admin's wallet switch
   const pendingPayExtId = trackingData?.extensions?.find(e => e.status === 'PAYMENT_PENDING')?._id || null;
   useEffect(() => {
     if (!pendingPayExtId) return;
@@ -1009,6 +1011,7 @@ const BookingTrack = () => {
 
               {isPendingPay ? (
                 <div className="flex flex-col items-stretch gap-1.5">
+                  {walletEnabled && (<>
                   <button
                     type="button"
                     id="pay-extension-wallet-btn"
@@ -1024,6 +1027,7 @@ const BookingTrack = () => {
                       Wallet ₹{walletBalance.toLocaleString('en-IN')}{walletBalance < Number(payableAmt) ? ` · ₹${(Number(payableAmt) - walletBalance).toLocaleString('en-IN')} more needed` : ''}
                     </span>
                   )}
+                  </>)}
                   <button
                     type="button"
                     id="pay-extension-now-btn"

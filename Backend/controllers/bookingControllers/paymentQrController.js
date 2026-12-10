@@ -216,6 +216,10 @@ exports.generateAdminPaymentQr = async (req, res) => {
     if (!id || !/^[0-9a-fA-F]{24}$/.test(String(id))) {
       return res.status(400).json({ success: false, message: 'Valid target ID is required' });
     }
+    // Admin switch. Only making a QR is blocked: a payment on a QR made earlier is still confirmed and settled.
+    if (!(await require('../../services/paymentMethodService').isQrEnabled())) {
+      return res.status(403).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: 'QR payment is switched off. Please collect cash.' });
+    }
     const team = await teamQrTarget(id);
     if (team.refuse) return res.status(409).json({ success: false, message: team.refuse });
 
@@ -400,6 +404,8 @@ exports.generateAdminPaymentQr = async (req, res) => {
         refId,
         upiUri: null,
         qrCodeDataUrl,
+        // a payment-link QR (used when Razorpay has no QR Codes feature) is a web link: a phone camera opens it, a UPI app's scanner may not
+        isPaymentLink: String(qrSession.razorpayQrId || '').startsWith('plink_'),
         expiresAt,
         referenceNumber
       }

@@ -28,7 +28,7 @@ const GroupPaymentActions = ({ req, snap, walletBalance, processingPaymentId, on
         </p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {allowedPay.online && (() => {
+        {allowedPay.wallet && (() => {
           const need = Number(snap.totalPayable) || 0;
           const enough = walletBalance !== null && need > 0 && walletBalance >= need;
           return (

@@ -42,6 +42,20 @@ const getGlobalDefaults = async () => {
   };
 };
 
+/** The admin's switch for paying bookings from the wallet (on unless switched off). */
+const isWalletEnabled = async () => {
+  const s = await Settings.findOne({ type: 'global' }).select('farmerWalletPaymentEnabled').lean();
+  return bool(s?.farmerWalletPaymentEnabled);
+};
+
+/** The admin's switch for collecting booking payments by UPI QR (on unless switched off). */
+const isQrEnabled = async () => {
+  const s = await Settings.findOne({ type: 'global' }).select('bookingQrPaymentEnabled').lean();
+  return bool(s?.bookingQrPaymentEnabled);
+};
+
+const WALLET_OFF_MESSAGE = 'Wallet payment is not available right now.';
+
 /**
  * Walk up from the most specific id we have: [{level, areaId, name?}] ordered state -> district -> sub-district.
  * Missing parents are looked up (a sub-district knows its district and state).
@@ -156,6 +170,9 @@ const checkMethod = async ({ type, method, userId = null, address = null, geo = 
   const cls = methodClass(method);
   if (!cls) return { ok: true };
   try {
+    if (String(method).toLowerCase() === 'wallet' && !(await isWalletEnabled())) {
+      return { ok: false, message: WALLET_OFF_MESSAGE };
+    }
     const avail = await getAvailability(geo || await geoForFarmer(userId, address));
     const t = avail[type];
     if (t[cls]) return { ok: true, allowed: { cash: t.cash, online: t.online } };
@@ -170,5 +187,5 @@ const checkMethod = async ({ type, method, userId = null, address = null, geo = 
 };
 
 module.exports = {
-  TYPES, methodClass, getGlobalDefaults, resolveChain, combine, loadRulesFor, getAvailability, resolveGeoFromText, geoForFarmer, checkMethod, LEVEL_LABEL, isId, bool
+  TYPES, methodClass, getGlobalDefaults, resolveChain, combine, loadRulesFor, getAvailability, resolveGeoFromText, geoForFarmer, checkMethod, LEVEL_LABEL, isId, bool, isWalletEnabled, WALLET_OFF_MESSAGE, isQrEnabled
 };

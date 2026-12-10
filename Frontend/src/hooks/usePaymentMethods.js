@@ -5,8 +5,8 @@ import api from '../services/api';
 // `type` is 'worker' (labour hiring) or 'machinery'. Starts with `loaded: false` and methods hidden
 // so Cash never flashes before the area rule arrives; on network failure falls back to ALL_ON (the
 // server still enforces the area rule on submit).
-const ALL_ON = { cash: true, online: true };
-const LOADING = { cash: false, online: false, loaded: false };
+const ALL_ON = { cash: true, online: true, wallet: true, walletEnabled: true };
+const LOADING = { cash: false, online: false, wallet: false, walletEnabled: false, loaded: false };
 
 const locationParams = (loc) => {
   if (!loc || typeof loc !== 'object') return {};
@@ -35,7 +35,9 @@ export function usePaymentMethods(type, location = null, { enabled = true } = {}
     api.get('/users/payment-methods', { params: JSON.parse(paramKey) })
       .then(res => {
         const t = res.data?.[type];
-        if (alive && t) setState({ cash: t.cash !== false, online: t.online !== false, loaded: true });
+        // walletEnabled = the admin's wallet switch; wallet = may be offered for a new payment here (online allowed too)
+        const walletEnabled = res.data?.walletEnabled !== false;
+        if (alive && t) setState({ cash: t.cash !== false, online: t.online !== false, wallet: walletEnabled && t.online !== false, walletEnabled, loaded: true });
         else if (alive) setState({ ...ALL_ON, loaded: true });
       })
       .catch(() => { if (alive) setState({ ...ALL_ON, loaded: true }); });

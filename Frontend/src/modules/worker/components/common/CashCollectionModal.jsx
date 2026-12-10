@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import useQrPaymentEnabled from '../../../../hooks/useQrPaymentEnabled';
 import { createPortal } from 'react-dom';
 import {
   FiX, FiCreditCard, FiClock, FiCheck,
@@ -22,6 +23,7 @@ const CashCollectionModal = ({
   defaultMode = 'cash'
 }) => {
   const [paymentMode, setPaymentMode] = useState(defaultMode || 'cash'); // 'cash' or 'qr'
+  const qrEnabled = useQrPaymentEnabled(); // admin switch
   const [step, setStep] = useState('summary'); // 'summary' or 'otp'
   const [otp, setOtp] = useState(['', '', '', '']);
   const [submitting, setSubmitting] = useState(false);
@@ -92,10 +94,14 @@ const CashCollectionModal = ({
 
   // Handle switching to QR payment mode
   useEffect(() => {
-    if (isOpen && paymentMode === 'qr' && bookingId && !qrData && !qrLoading) {
+    if (isOpen && qrEnabled && paymentMode === 'qr' && bookingId && !qrData && !qrLoading) {
       fetchAdminQr();
     }
-  }, [isOpen, paymentMode, bookingId]);
+  }, [isOpen, paymentMode, bookingId, qrEnabled]);
+
+  useEffect(() => {
+    if (qrEnabled === false && paymentMode === 'qr') setPaymentMode('cash');
+  }, [qrEnabled, paymentMode, isOpen]);
 
   // Polling for QR payment completion while QR mode is open
   useEffect(() => {
@@ -279,6 +285,7 @@ const CashCollectionModal = ({
         </div>
 
         {/* Payment Mode Selector Tabs */}
+        {qrEnabled !== false && (
         <div className="px-6 pt-4 pb-2 bg-white flex-shrink-0">
           <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-2xl gap-1">
             <button
@@ -310,6 +317,7 @@ const CashCollectionModal = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* Modal Scrollable Body */}
         <div className="p-6 overflow-y-auto flex-1">
@@ -376,6 +384,11 @@ const CashCollectionModal = ({
                           <p className="text-2xl font-black text-slate-900 tracking-tight">
                             ₹{Number(qrData?.amount ?? finalTotal).toLocaleString()}
                           </p>
+                          {qrData.isPaymentLink && (
+                            <p className="text-[11px] font-bold text-amber-700">
+                              Scan with the phone camera. A UPI app scanner may not read this QR.
+                            </p>
+                          )}
                           {qrData.adminUpiId && (
                             <p className="text-[11px] font-bold text-slate-500">
                               UPI ID: <span className="font-mono text-slate-800">{qrData.adminUpiId}</span>

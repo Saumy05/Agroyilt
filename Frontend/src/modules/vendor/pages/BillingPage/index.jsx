@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import useQrPaymentEnabled from '../../../../hooks/useQrPaymentEnabled';
 import { useParams, useNavigate } from 'react-router-dom';
 import { FiCheck, FiTool, FiArrowLeft, FiClock, FiKey, FiCheckCircle, FiShield, FiTag, FiTruck } from 'react-icons/fi';
 import { FaRupeeSign } from 'react-icons/fa';
@@ -21,6 +22,7 @@ const BillingPage = () => {
   // OTP & QR State
   const [isOtpSent, setIsOtpSent] = useState(false);
   const [showOtpModal, setShowOtpModal] = useState(false);
+  const qrEnabled = useQrPaymentEnabled(); // admin switch
   const [showQrModal, setShowQrModal] = useState(false);
   const [otpLoading, setOtpLoading] = useState(false);
 
@@ -590,6 +592,7 @@ const BillingPage = () => {
           {booking.vendorBillId || booking.paymentMethod === 'cash' || booking.paymentMethod === 'pay_at_home' || booking.paymentMethod === 'plan_benefit' ? (
             <>
               {/* Primary Online Dynamic QR Option */}
+              {qrEnabled && (
               <button
                 type="button"
                 id="show-admin-qr-btn"
@@ -599,6 +602,7 @@ const BillingPage = () => {
                 <FiCheckCircle className="w-4 h-4 text-emerald-200" />
                 <span>📲 Show AgroYilt Admin QR to Farmer (UPI)</span>
               </button>
+              )}
 
               {/* Secondary Cash Collection Option */}
               {isOtpSent ? (

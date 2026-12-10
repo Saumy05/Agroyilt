@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import useQrPaymentEnabled from '../../../../hooks/useQrPaymentEnabled';
 import { useNavigate, useParams } from 'react-router-dom';
 import { FiMapPin, FiClock, FiDollarSign, FiUser, FiPhone, FiNavigation, FiArrowRight, FiChevronRight, FiEdit, FiCheckCircle, FiCreditCard, FiX, FiCheck, FiTool, FiXCircle, FiAward, FiPackage, FiAlertCircle, FiDownload, FiAlertTriangle, FiLoader, FiKey, FiCalendar, FiCompass, FiTruck, FiInfo } from 'react-icons/fi';
 import { FaSeedling } from 'react-icons/fa';
@@ -147,6 +148,7 @@ export default function BookingDetails() {
   const [isCashModalOpen, setIsCashModalOpen] = useState(false);
   const [showNonPaymentModal, setShowNonPaymentModal] = useState(false);
   const [cashModalMode, setCashModalMode] = useState('qr');
+  const qrEnabled = useQrPaymentEnabled(); // admin switch
   // ─────────────────────────────────────────────────────────────
   const [confirmDialog, setConfirmDialog] = useState({
     isOpen: false,
@@ -1995,7 +1997,8 @@ export default function BookingDetails() {
           </div>
         )}
         {canCollectCash(booking) && (
-          <div className="grid grid-cols-2 gap-2">
+          <div className={`grid gap-2 ${qrEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {qrEnabled && (
             <button
               type="button"
               id="vendor-scan-admin-qr-btn"
@@ -2009,6 +2012,7 @@ export default function BookingDetails() {
               <FiCheckCircle className="w-4 h-4 shrink-0" />
               <span>Scan Admin QR (Online)</span>
             </button>
+            )}
             <button
               type="button"
               onClick={handleCollectCashClick}
