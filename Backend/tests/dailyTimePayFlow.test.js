@@ -119,3 +119,36 @@ test('the admin rules are frozen on a new job, and a worker added later gets the
   const [later] = await IndWorkerAssignment.insertMany([{ ...base, workerId: oid() }]);
   assert.deepEqual([later.dailyPayMode, later.fullPayAllowed, later.workDurationHours], ['time', false, 7]);
 });
+
+const openQr = (s) => IndWorkerAssignment.collection.updateOne({ _id: s.id },
+  { $set: { qrPayment: { status: 'PENDING', amount: 440, razorpayQrId: 'plink_test', expiresAt: new Date(Date.now() + HOURS) } } });
+const withRazorpay = async (close, payments, fn) => {
+  const rzp = require('../services/razorpayService');
+  const real = [rzp.closeQr, rzp.fetchQrPayments];
+  rzp.closeQr = async () => ({ success: close });
+  rzp.fetchQrPayments = async () => ({ success: true, payments });
+  try { await fn(); } finally { [rzp.closeQr, rzp.fetchQrPayments] = real; }
+};
+
+test('pay full: an unpaid open QR is closed and the pay is raised', async () => {
+  const s = await seed({ cash: true });
+  await stop(s);
+  await openQr(s);
+  await withRazorpay(true, [], async () => {
+    const r = await payFull(s);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+  });
+  const a = await get(s.id);
+  assert.deepEqual([a.grossAmount, a.qrPayment.status], [800, 'FAILED']);
+});
+
+test('pay full: refused when the open QR was paid or cannot be closed', async () => {
+  for (const [close, payments] of [[true, [{ id: 'pay_1', status: 'captured' }]], [false, []]]) {
+    const s = await seed({ cash: true });
+    await stop(s);
+    await openQr(s);
+    await withRazorpay(close, payments, async () => assert.equal((await payFull(s)).code, 409));
+    const a = await get(s.id);
+    assert.deepEqual([a.grossAmount, a.qrPayment.status], [400, 'PENDING']);
+  }
+});

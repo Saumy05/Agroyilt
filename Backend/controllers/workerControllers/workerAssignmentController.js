@@ -1345,9 +1345,24 @@ exports.setPayFullTime = async (req, res) => {
     if (!opt.available) {
       return res.status(409).json({ success: false, message: 'This can no longer be changed (the worker worked the full time, or the job is already finished or in a dispute).', data: opt });
     }
-    // an open UPI QR was made for the old amount: changing the amount now would leave that payment for review
+    // An open UPI QR was made for the old amount. If nobody has paid it, close it (the next QR carries the new amount);
+    // if it was paid, or Razorpay cannot confirm that it was not, leave the pay as it is.
     if (a.qrPayment?.status === 'PENDING' && a.qrPayment.expiresAt && new Date(a.qrPayment.expiresAt) > new Date()) {
-      return res.status(409).json({ success: false, message: `A UPI QR for ₹${a.qrPayment.amount} is already open. Pay that, or wait until it expires, then try again.` });
+      const rzp = require('../../services/razorpayService');
+      const qrId = a.qrPayment.razorpayQrId;
+      let unpaid = true;
+      if (qrId) {
+        // close first, then look for money: nothing new can be paid once it is closed
+        unpaid = (await rzp.closeQr(qrId)).success;
+        if (unpaid) {
+          const seen = await rzp.fetchQrPayments(qrId);
+          unpaid = seen.success && !seen.payments.some(p => ['captured', 'authorized'].includes(p.status));
+        }
+      }
+      if (!unpaid) {
+        return res.status(409).json({ success: false, message: `A UPI QR for ₹${a.qrPayment.amount} is already open. Pay that, or wait until it expires, then try again.` });
+      }
+      await IndWorkerAssignment.updateOne({ _id: a._id, 'qrPayment.status': 'PENDING' }, { $set: { 'qrPayment.status': 'FAILED' } });
     }
 
     const flag = isDaily
