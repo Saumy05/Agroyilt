@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FiX, FiStar, FiUser, FiTool } from 'react-icons/fi';
 import { MdStorefront } from 'react-icons/md';
@@ -53,7 +54,8 @@ const ReviewBottomSheet = ({
   const iconConfig = ICON_MAP[iconType] || ICON_MAP.default;
   const HeaderIcon = iconConfig.Icon;
 
-  return (
+  // Drawn on <body>: inside a page it can sit under the bottom menu, which hides the Submit button
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -145,7 +147,8 @@ const ReviewBottomSheet = ({
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };
 

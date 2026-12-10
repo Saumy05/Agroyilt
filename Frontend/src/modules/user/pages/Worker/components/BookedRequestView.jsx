@@ -349,7 +349,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
             isWorkerRated(w)
               ? <span className="px-3 py-2 rounded-xl bg-slate-50 text-slate-500 text-xs font-bold flex items-center gap-1"><FiCheck size={13} /> Rated</span>
               : <button type="button" onClick={() => setModal({ rate: w })}
-                  className="px-3 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"><FiStar size={13} /> Rate {w.workerName}</button>
+                  className="px-3 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"><FiStar size={13} /> Give rating</button>
           )}
         </div>
       </div>
@@ -417,7 +417,7 @@ const BookedRequestView = ({ request, onRefresh }) => {
             <button type="button"
               onClick={() => setModal(unrated.length === 1 ? { rate: unrated[0] } : { rateAll: true })}
               className="px-4 py-2.5 rounded-xl bg-amber-500 text-white text-sm font-black shrink-0">
-              {unrated.length === 1 ? 'Rate' : `Rate all ${unrated.length}`}
+              {unrated.length === 1 ? 'Give rating' : `Rate all ${unrated.length}`}
             </button>
           </div>
         )}
@@ -484,8 +484,10 @@ const BookedRequestView = ({ request, onRefresh }) => {
         <div className={card}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-black text-slate-900">Workers</h2>
-            <button type="button" onClick={() => navigate(`/user/booking/${id}/track`, { state: { fromHistory: true } })}
-              className="text-xs font-black text-emerald-700 flex items-center gap-1"><FiNavigation size={13} /> Live map</button>
+            {!allDone && !isContactHidden(request.status) && (
+              <button type="button" onClick={() => navigate(`/user/booking/${id}/track`, { state: { fromHistory: true } })}
+                className="text-xs font-black text-emerald-700 flex items-center gap-1"><FiNavigation size={13} /> Live map</button>
+            )}
           </div>
           {!tracking ? (
             <div className="space-y-3">{[1, 2].map(i => <div key={i} className="h-16 rounded-2xl bg-slate-100 animate-pulse" />)}</div>

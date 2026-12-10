@@ -434,14 +434,20 @@ const ActiveWorkMonitoringHub = ({
             type="button"
             onClick={extensionOpen ? onOpenExtensionModal : undefined}
             disabled={!extensionOpen}
-            className={`w-full py-3 font-black text-xs uppercase tracking-wider rounded-2xl transition-all flex items-center justify-center gap-2 ${
+            className={`w-full px-4 py-3 rounded-2xl transition-all flex items-center gap-3 text-left ${
               extensionOpen
                 ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-md shadow-emerald-600/20 active:scale-98'
                 : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
             }`}
           >
-            <FiClock className="w-4 h-4" />
-            <span>Need More Time? Extend Booking (+30 min / +1 hr)</span>
+            <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${extensionOpen ? 'bg-white/20' : 'bg-white'}`}>
+              <FiClock className="w-4 h-4" />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-black leading-snug">Extend Booking</span>
+              <span className="block text-[11px] font-semibold leading-snug opacity-80">Need more time? Add 30 min or 1 hour</span>
+            </span>
+            <FiChevronRight className="w-4 h-4 shrink-0" />
           </button>
           {!extensionOpen && (
             <p className="text-[11px] text-slate-500 font-medium text-center mt-1.5">
