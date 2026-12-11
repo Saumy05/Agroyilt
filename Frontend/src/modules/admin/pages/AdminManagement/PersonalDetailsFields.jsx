@@ -16,7 +16,8 @@ export const emptyPersonal = (admin) => ({
   emergencyPhone: admin?.kyc?.emergencyPhone || '',
   joiningDate: admin?.kyc?.joiningDate ? new Date(admin.kyc.joiningDate).toISOString().split('T')[0] : '',
   photoImage: '',
-  idProofImage: ''
+  idProofImage: '',
+  idProofBackImage: ''
 });
 
 const isMobile = (v) => /^(\+?91|0)?[6-9]\d{9}$/.test(String(v).replace(/[\s-]/g, ''));
@@ -43,8 +44,8 @@ export const personalProblem = (p, { admin, isEdit, fieldStaff, wasFieldStaff })
   return missing.length ? `This admin can collect cash. Please add: ${missing.join(', ')}` : '';
 };
 
-// Small enough to travel with the form (two photos must stay under the web server's 1 MB request limit)
-const MAX_CHARS = 400 * 1024;
+// Small enough to travel with the form (three photos must stay under the web server's 1 MB request limit)
+const MAX_CHARS = 300 * 1024;
 const readImage = async (file) => {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Choose a JPG, PNG or WEBP photo');
   let data = '';
@@ -57,7 +58,7 @@ const readImage = async (file) => {
 };
 
 const PersonalDetailsFields = ({ value, onChange, admin, fieldStaff }) => {
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState(''); // which side is being opened
   // always change the latest values: a photo finishes processing after the person may have typed more
   const put = (key, v) => onChange((latest) => ({ ...latest, [key]: v }));
   const set = (key) => (e) => put(key, e.target.value);
@@ -70,18 +71,18 @@ const PersonalDetailsFields = ({ value, onChange, admin, fieldStaff }) => {
       toastManager.error(err.message || 'Could not read that photo');
     }
   };
-  const openProof = async () => {
+  const openProof = async (side) => {
     // opened before the request so the browser does not treat it as a pop-up
     const tab = window.open('', '_blank');
-    setOpening(true);
+    setOpening(side);
     try {
-      const res = await getAdminIdProof(admin.id || admin._id);
+      const res = await getAdminIdProof(admin.id || admin._id, side);
       if (tab) tab.location.href = res.url; else window.location.assign(res.url);
     } catch (err) {
       tab?.close();
       toastManager.error(err.response?.data?.message || 'Could not open the ID proof');
     } finally {
-      setOpening(false);
+      setOpening('');
     }
   };
 
@@ -145,17 +146,26 @@ const PersonalDetailsFields = ({ value, onChange, admin, fieldStaff }) => {
       </div>
 
       <div>
-        <label className={LABEL}>ID Proof Photo{star}</label>
-        <div className="flex flex-wrap items-center gap-3">
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pick('idProofImage')} className="text-xs text-gray-500 min-w-0" />
-          {value.idProofImage && <span className="text-xs font-semibold text-emerald-700">Ready to upload</span>}
-          {admin?.kyc?.hasIdProof && !value.idProofImage && (
-            <button type="button" onClick={openProof} disabled={opening} className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1">
-              <FiExternalLink className="w-3 h-3" /> {opening ? 'Opening…' : 'View uploaded ID'}
-            </button>
-          )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {[
+            { side: 'front', key: 'idProofImage', has: admin?.kyc?.hasIdProof, label: `ID Proof Photo (Front)${star}` },
+            { side: 'back', key: 'idProofBackImage', has: admin?.kyc?.hasIdProofBack, label: 'ID Proof Photo (Back)' }
+          ].map(({ side, key, has, label }) => (
+            <div key={side} className="min-w-0">
+              <label className={LABEL}>{label}</label>
+              <div className="flex flex-wrap items-center gap-3">
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pick(key)} className="text-xs text-gray-500 min-w-0 max-w-full" />
+                {value[key] && <span className="text-xs font-semibold text-emerald-700">Ready to upload</span>}
+                {has && !value[key] && (
+                  <button type="button" onClick={() => openProof(side)} disabled={Boolean(opening)} className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1">
+                    <FiExternalLink className="w-3 h-3" /> {opening === side ? 'Opening…' : `View uploaded ${side}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
-        <p className="text-[11px] text-gray-400 mt-1">Stored privately. Only a Super Admin can open it.</p>
+        <p className="text-[11px] text-gray-400 mt-1">Stored privately. Only a Super Admin can open them.</p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

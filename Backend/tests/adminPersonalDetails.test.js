@@ -98,3 +98,33 @@ test('ID proof link, and the document is removed with the admin', async () => {
   assert.equal(gone.code, 200, JSON.stringify(gone.body));
   assert.ok(removed.includes('proof-2'));
 });
+
+test('ID back side: optional, saved and opened separately, dropped when the ID type changes, removed with the admin', async () => {
+  const made = await call(c.createAdmin, { body: body('c@a.com', { roleId: String(manager._id), personal: { ...full, idProofBackImage: IMG } }) });
+  assert.equal(made.code, 201, JSON.stringify(made.body));
+  const id = String((await Admin.findOne({ email: 'c@a.com' }))._id);
+  const kyc = async () => (await Admin.findById(id).select('+kyc').lean()).kyc;
+  const first = await kyc();
+  const [front, back] = [first.idProofFile.publicId, first.idProofBackFile.publicId];
+  assert.notEqual(front, back);
+  assert.equal((await call(c.getAdminIdProof, { params: { id }, query: { side: 'back' } })).body.url, `https://signed.test/${back}`);
+  const listed = (await call(c.getAllAdmins)).body.data.find((a) => a.email === 'c@a.com');
+  assert.equal(listed.kyc.hasIdProofBack, true);
+  assert.ok(!JSON.stringify(listed).includes(back));
+
+  await call(c.updateAdmin, { params: { id }, body: { personal: { idProofBackImage: IMG } } });
+  const second = (await kyc()).idProofBackFile.publicId;
+  assert.notEqual(second, back);
+  assert.equal((await kyc()).idProofFile.publicId, front);
+  assert.ok(removed.includes(back) && !removed.includes(front));
+
+  const pan = await call(c.updateAdmin, { params: { id }, body: { personal: { idProofType: 'pan', idNumber: 'ABCDE1234F', idProofImage: IMG } } });
+  assert.equal(pan.code, 200, JSON.stringify(pan.body));
+  assert.equal((await kyc()).idProofBackFile.publicId, '');
+  assert.ok(removed.includes(second) && removed.includes(front));
+
+  await call(c.updateAdmin, { params: { id }, body: { personal: { idProofBackImage: IMG } } });
+  const last = await kyc();
+  await call(c.deleteAdmin, { params: { id }, body: { reason: 'left the company' } });
+  assert.ok(removed.includes(last.idProofFile.publicId) && removed.includes(last.idProofBackFile.publicId));
+});

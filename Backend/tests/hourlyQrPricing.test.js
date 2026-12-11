@@ -93,3 +93,21 @@ test('end to end: confirming a QR on a mid-work HOURLY job is refused and nothin
   assert.equal(saved.settlementStatus, 'PENDING');
   assert.equal(saved.completionStatus, 'PENDING');
 });
+
+test('a bill under Rs 1 gets a clear answer, and Razorpay is not asked for a QR', async () => {
+  const a = await seed({ assignment: { workStatus: 'SUBMITTED', workSubmittedAt: new Date(), workedMinutes: 1, agreedRate: 16, grossAmount: 0.27, commissionAmount: 0.03, netEarning: 0.24 } });
+  const rzp = require('../services/razorpayService');
+  const real = rzp.createUpiQr;
+  let asked = false;
+  rzp.createUpiQr = async () => { asked = true; return { success: false }; };
+  const out = { code: 200 };
+  try {
+    await qr.generateAdminPaymentQr({ params: { id: String(a._id) }, body: {}, user: { _id: oid(), role: 'admin' }, userRole: 'ADMIN' },
+      { status(c) { out.code = c; return this; }, json(b) { out.body = b; return this; } });
+  } finally {
+    rzp.createUpiQr = real;
+  }
+  assert.equal(out.code, 400, JSON.stringify(out.body));
+  assert.match(out.body.message, /at least ₹1/);
+  assert.equal(asked, false);
+});

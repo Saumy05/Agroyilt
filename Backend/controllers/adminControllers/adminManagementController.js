@@ -63,23 +63,37 @@ const areaProblem = (role, scopeType) => {
 const { calculateAdminCombinedIncentives } = require('../../utils/adminIncentiveHelper');
 
 /** Upload whatever new pictures came with the form. Throws if storage refuses. */
-const storePersonalImages = async ({ photoImage, idProofImage }) => ({
-  photoUrl: photoImage ? (await documents.uploadPhoto(photoImage)).url : null,
-  idProofFile: idProofImage ? await documents.uploadIdProof(idProofImage) : null
-});
+const storePersonalImages = async ({ photoImage, idProofImage, idProofBackImage }) => {
+  const out = { photoUrl: photoImage ? (await documents.uploadPhoto(photoImage)).url : null, files: {} };
+  try {
+    if (idProofImage) out.files.idProofFile = await documents.uploadIdProof(idProofImage);
+    if (idProofBackImage) out.files.idProofBackFile = await documents.uploadIdProof(idProofBackImage);
+  } catch (err) {
+    await removeIdFiles(out.files); // the other side failed: do not leave this one behind
+    throw err;
+  }
+  return out;
+};
 
-// GET /admins/:id/id-proof  (Super Admin) → a link to the ID document that works for a few minutes
+const removeIdFiles = async (files) => {
+  await documents.removeIdProof(files?.idProofFile);
+  await documents.removeIdProof(files?.idProofBackFile);
+};
+
+// GET /admins/:id/id-proof?side=back  (Super Admin) → a link to the ID document that works for a few minutes
 const getAdminIdProof = async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid admin id' });
     const admin = await Admin.findById(req.params.id).select('name email +kyc');
-    if (!admin?.kyc?.idProofFile?.publicId) return res.status(404).json({ success: false, message: 'No ID proof uploaded' });
+    const back = req.query?.side === 'back';
+    const file = back ? admin?.kyc?.idProofBackFile : admin?.kyc?.idProofFile;
+    if (!file?.publicId) return res.status(404).json({ success: false, message: 'No ID proof uploaded' });
     await AdminAuditLog.log({
       ...getActorInfo(req.user), ...getAuditContext(req),
       action: 'VIEW_ADMIN_ID_PROOF', module: 'ADMIN_MANAGEMENT', targetId: admin._id, targetModel: 'Admin', targetName: admin.name,
-      description: `Opened the ID proof of "${admin.name}" (${admin.email})`
+      description: `Opened the ID proof${back ? ' (back side)' : ''} of "${admin.name}" (${admin.email})`
     });
-    res.json({ success: true, url: documents.idProofLink(admin.kyc.idProofFile), minutes: documents.LINK_MINUTES });
+    res.json({ success: true, url: documents.idProofLink(file), minutes: documents.LINK_MINUTES });
   } catch (error) {
     console.error('Get admin ID proof error:', error);
     res.status(500).json({ success: false, message: 'Failed to open the ID proof' });
@@ -304,7 +318,7 @@ const createAdmin = async (req, res) => {
     const admin = await Admin.create({
       phone: details.phone,
       profilePhoto: uploaded.photoUrl,
-      kyc: { ...details.kyc, ...(uploaded.idProofFile ? { idProofFile: uploaded.idProofFile } : {}) },
+      kyc: { ...details.kyc, ...uploaded.files },
       name,
       email,
       password,
@@ -336,7 +350,7 @@ const createAdmin = async (req, res) => {
         notes: req.body.salary.notes || ''
       } : undefined
     }).catch(async (err) => {
-      await documents.removeIdProof(uploaded.idProofFile); // no admin was made: do not leave the document behind
+      await removeIdFiles(uploaded.files); // no admin was made: do not leave the documents behind
       throw err;
     });
 
@@ -572,13 +586,19 @@ const updateAdmin = async (req, res) => {
       console.error('Admin photo upload failed:', uploadErr.message);
       return res.status(502).json({ success: false, message: 'Could not upload the photo. Please try again.' });
     }
-    const replacedProof = uploaded.idProofFile ? admin.kyc?.idProofFile?.toObject?.() || admin.kyc?.idProofFile : null;
+    // old documents to delete after the save. A new ID type makes the old back side meaningless.
+    const oldKyc = admin.kyc?.toObject?.() || {};
+    const typeChanged = Boolean(oldKyc.idProofType && details.kyc.idProofType && details.kyc.idProofType !== oldKyc.idProofType);
+    const replaced = {
+      idProofFile: uploaded.files.idProofFile ? oldKyc.idProofFile : null,
+      idProofBackFile: uploaded.files.idProofBackFile || typeChanged ? oldKyc.idProofBackFile : null
+    };
     if (details.phone) admin.phone = details.phone;
     if (uploaded.photoUrl) admin.profilePhoto = uploaded.photoUrl;
-    admin.kyc = { ...kycNow, ...(uploaded.idProofFile ? { idProofFile: uploaded.idProofFile } : {}) };
+    admin.kyc = { ...kycNow, ...(typeChanged ? { idProofBackFile: { publicId: '', format: '' } } : {}), ...uploaded.files };
 
     await admin.save();
-    await documents.removeIdProof(replacedProof);
+    await removeIdFiles(replaced);
     await admin.populate([
       { path: 'cityId', select: 'name' },
       { path: 'districtId', select: 'name' },
@@ -761,7 +781,7 @@ const deleteAdmin = async (req, res) => {
     const adminEmail = admin.email;
     const withKyc = await Admin.findById(id).select('+kyc').lean();
     await Admin.findByIdAndDelete(id);
-    await documents.removeIdProof(withKyc?.kyc?.idProofFile);
+    await removeIdFiles(withKyc?.kyc);
 
     await AdminAuditLog.log({
       ...getActorInfo(req.user),

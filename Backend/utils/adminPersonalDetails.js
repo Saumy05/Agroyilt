@@ -25,10 +25,10 @@ const text = (v, max) => String(v ?? '').trim().slice(0, max);
 
 /**
  * Check what the form sent. A field that was not sent (or sent empty) is left as it is, so a saved detail is never wiped.
- * @returns {{ error: string } | { phone?: string, kyc: object, photoImage: string|null, idProofImage: string|null }}
+ * @returns {{ error: string } | { phone?: string, kyc: object, photoImage: string|null, idProofImage: string|null, idProofBackImage: string|null }}
  */
 const parsePersonal = (input = {}, existingKyc = {}) => {
-  const out = { kyc: {}, photoImage: null, idProofImage: null };
+  const out = { kyc: {}, photoImage: null, idProofImage: null, idProofBackImage: null };
 
   if (text(input.phone, 20)) {
     const phone = cleanPhone(input.phone);
@@ -61,8 +61,8 @@ const parsePersonal = (input = {}, existingKyc = {}) => {
     return { error: 'Enter the ID number' };
   }
 
-  for (const [field, key] of [['photoImage', 'photoImage'], ['idProofImage', 'idProofImage']]) {
-    const image = input[key];
+  for (const field of ['photoImage', 'idProofImage', 'idProofBackImage']) {
+    const image = input[field];
     if (!image) continue;
     if (typeof image !== 'string' || !IMAGE_URI.test(image)) return { error: 'Photos must be JPG, PNG or WEBP images' };
     if (image.length > MAX_IMAGE_CHARS) return { error: 'Photo is too large. Choose one under 2 MB.' };
@@ -89,6 +89,7 @@ const publicKyc = (kyc) => ({
   idProofType: kyc?.idProofType || '',
   idLast4: kyc?.idLast4 || '',
   hasIdProof: Boolean(kyc?.idProofFile?.publicId),
+  hasIdProofBack: Boolean(kyc?.idProofBackFile?.publicId),
   emergencyName: kyc?.emergencyName || '',
   emergencyPhone: kyc?.emergencyPhone || '',
   joiningDate: kyc?.joiningDate || null

@@ -60,7 +60,8 @@ const kycSchema = new mongoose.Schema({
   address: { type: String, default: '' },
   idProofType: { type: String, enum: ['', 'aadhaar', 'pan'], default: '' },
   idLast4: { type: String, default: '' }, // only the last 4 characters of the ID number are ever kept
-  idProofFile: { publicId: { type: String, default: '' }, format: { type: String, default: '' } },
+  idProofFile: { publicId: { type: String, default: '' }, format: { type: String, default: '' } }, // front side
+  idProofBackFile: { publicId: { type: String, default: '' }, format: { type: String, default: '' } }, // optional
   emergencyName: { type: String, default: '' },
   emergencyPhone: { type: String, default: '' },
   joiningDate: { type: Date, default: null }

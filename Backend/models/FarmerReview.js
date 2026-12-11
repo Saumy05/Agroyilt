@@ -30,4 +30,21 @@ farmerReviewSchema.index(
   { unique: true, partialFilterExpression: { bookingId: { $type: 'objectId' } } }
 );
 
+/**
+ * The first version made the request index a plain unique one. Vendor reviews have no request, so a vendor could save
+ * only one review ever. Mongoose never changes an index that exists, so replace it here. Safe to run on every start.
+ */
+farmerReviewSchema.statics.fixLegacyRequestIndex = async function () {
+  const name = 'parentRequestId_1_reviewerId_1';
+  try {
+    const old = (await this.collection.indexes()).find((i) => i.name === name);
+    if (!old || old.partialFilterExpression) return;
+    await this.collection.dropIndex(name);
+    await this.collection.createIndex({ parentRequestId: 1, reviewerId: 1 }, { name, unique: true, partialFilterExpression: { parentRequestId: { $type: 'objectId' } } });
+    console.warn(`[FarmerReview] replaced legacy index ${name}`);
+  } catch (err) {
+    if (err && err.codeName !== 'NamespaceNotFound') console.error('[FarmerReview] index migration failed:', err.message);
+  }
+};
+
 module.exports = mongoose.model('FarmerReview', farmerReviewSchema);

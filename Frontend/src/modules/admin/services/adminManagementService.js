@@ -23,8 +23,8 @@ export const updateAdmin = async (id, data) => {
 };
 
 // Link to the admin's ID document; it works for a few minutes only
-export const getAdminIdProof = async (id) => {
-  const response = await api.get(`/admin/admins/${id}/id-proof`);
+export const getAdminIdProof = async (id, side = 'front') => {
+  const response = await api.get(`/admin/admins/${id}/id-proof`, { params: { side } });
   return response.data;
 };
 

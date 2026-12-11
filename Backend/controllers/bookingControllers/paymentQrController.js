@@ -339,6 +339,10 @@ exports.generateAdminPaymentQr = async (req, res) => {
     if (payableAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid payable amount for QR generation' });
     }
+    // Razorpay takes no payment under ₹1, so say that instead of asking the person to retry
+    if (payableAmount < 1) {
+      return res.status(400).json({ success: false, message: 'A UPI QR needs at least ₹1. This bill is smaller, so please take it in cash.' });
+    }
 
     const { merchantName } = await getAdminUpiConfig();
     const rzp = require('../../services/razorpayService');

@@ -122,7 +122,7 @@ const CashCollectionModal = ({
     } catch (err) {
       console.error('[Generate Admin QR error]', err);
       setQrError(err?.response?.data?.message || err.message || 'Failed to generate Admin QR');
-      toastManager.error('Could not generate dynamic QR. Please retry.');
+      toastManager.error(err?.response?.data?.message || 'Could not generate dynamic QR. Please retry.');
     } finally {
       setQrLoading(false);
     }
