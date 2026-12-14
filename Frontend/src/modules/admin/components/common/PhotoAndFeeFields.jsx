@@ -3,6 +3,7 @@ import { FiCamera, FiX, FiCheckCircle, FiRefreshCw } from 'react-icons/fi';
 import { useRegistrationFees } from './FeeAndLocation';
 import api from '../../../../services/api';
 import authStorage from '../../../../utils/authStorage';
+import { useAdminAccessVersion } from '../../hooks/useAdminAccess';
 
 // Shrink the picked photo so the add request stays small (profile photos never need full camera size).
 const toResizedDataUrl = (file, max = 800) =>
@@ -137,6 +138,7 @@ const FeeQrPanel = ({ role, value, onChange, amount, onError }) => {
 };
 
 const PhotoAndFeeFields = ({ role, value, onChange, onError }) => {
+  useAdminAccessVersion(); // Cash switches on or off in an open form
   const fees = useRegistrationFees();
   const fileRef = useRef(null);
   const amount = Number(fees[role]) || 0;

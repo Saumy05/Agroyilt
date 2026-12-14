@@ -4,10 +4,12 @@ import AdminSidebar from './AdminSidebar';
 import AdminHeader from './AdminHeader';
 import AdminBottomNav from './AdminBottomNav';
 import useAdminHeaderHeight from '../../hooks/useAdminHeaderHeight';
+import { useAdminAccessRefresh } from '../../hooks/useAdminAccess';
 
 const AdminLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const headerHeight = useAdminHeaderHeight();
+  useAdminAccessRefresh();
 
   // Bottom nav height is 64px (h-16)
   const bottomNavHeight = 64;

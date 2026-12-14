@@ -41,6 +41,7 @@ import authStorage from "../../../../utils/authStorage";
 import { useBrand } from "../../../../context/BrandContext";
 import { getChildRoute, filterMenuForAdmin } from "../../utils/adminNavigation";
 import { ADMIN_COUNTS_REFRESH } from "../../utils/adminCounts";
+import { useAdminAccessVersion } from "../../hooks/useAdminAccess";
 
 // Icon mapping for menu items
 const iconMap = {
@@ -85,6 +86,7 @@ const AdminSidebar = ({ isOpen, onClose }) => {
   const [query, setQuery] = useState("");
   const [adminUser, setAdminUser] = useState({ name: 'Admin', email: '', role: 'admin' });
   const [counts, setCounts] = useState({});
+  const accessVersion = useAdminAccessVersion();
 
   // Load admin user from storage
   useEffect(() => {
@@ -105,7 +107,7 @@ const AdminSidebar = ({ isOpen, onClose }) => {
     } catch (e) {
       console.error('Failed to parse admin data:', e);
     }
-  }, []);
+  }, [accessVersion]);
 
   // Filter menu items by role and granular permissions
   const filteredMenu = useMemo(

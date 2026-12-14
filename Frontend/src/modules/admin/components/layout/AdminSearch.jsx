@@ -5,6 +5,7 @@ import adminMenu from '../../config/adminMenu.json';
 import authStorage from '../../../../utils/authStorage';
 import { getChildRoute, filterMenuForAdmin } from '../../utils/adminNavigation';
 import { ADMIN_SETTINGS_INDEX, settingRoute } from '../../utils/adminSettingsIndex';
+import { useAdminAccessVersion } from '../../hooks/useAdminAccess';
 
 const MAX_RESULTS = 8;
 
@@ -15,6 +16,7 @@ const AdminSearch = () => {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const accessVersion = useAdminAccessVersion();
 
   // Flat list of every page the current admin may open
   const entries = useMemo(() => {
@@ -38,7 +40,8 @@ const AdminSearch = () => {
         }))
       : [];
     return [...pages, ...settings];
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuilt when the saved permissions change
+  }, [accessVersion]);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
