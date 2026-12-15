@@ -560,7 +560,7 @@ const WorkerTeam = () => {
               </p>
               <div className="flex gap-2">
                 <button 
-                  onClick={() => setIsOfflineModalOpen(true)}
+                  onClick={openAddOfflineModal}
                   className="flex-1 py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-sm hover:bg-emerald-700 transition-colors flex items-center justify-center gap-1.5"
                 >
                   <FiUserPlus size={14} /> Add Offline Member
@@ -575,6 +575,22 @@ const WorkerTeam = () => {
             </div>
           )}
         </div>
+
+        {/* Team Leader whose team is not created yet: adding the first member creates it */}
+        {isTeamLeader && !team && (
+          <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl border border-blue-100">
+            <h3 className="font-black text-blue-900 mb-1 text-sm">Add your first team member</h3>
+            <p className="text-xs text-blue-700 mb-3">
+              Add a laborer without a smartphone, or invite a worker below. Your team is created when you add the first member.
+            </p>
+            <button
+              onClick={openAddOfflineModal}
+              className="w-full py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-sm hover:bg-emerald-700 transition-colors flex items-center justify-center gap-1.5"
+            >
+              <FiUserPlus size={14} /> Add Offline Member
+            </button>
+          </div>
+        )}
 
         {/* Incoming Team Requests (Join / Merge / Migration) */}
         {incomingRequests.length > 0 && (
