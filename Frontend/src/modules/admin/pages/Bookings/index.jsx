@@ -78,6 +78,15 @@ const STATUS_CARDS = [
 ];
 const ALL_STATUS = 'All Status';
 
+// "2h 10m" / "3d 4h" since a booking was created
+const waitingText = (since) => {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 60000));
+  if (mins < 60) return `${mins}m`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  return `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
+};
+const LATE_AFTER_MINS = 30;
+
 const Bookings = () => {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -392,6 +401,11 @@ const Bookings = () => {
                           year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
                         })}
                       </span>
+                      {(groups.awaiting || []).includes(booking.status) && (
+                        <span className={`block text-[10px] font-bold mt-0.5 ${(Date.now() - new Date(booking.createdAt).getTime()) / 60000 > LATE_AFTER_MINS ? 'text-red-600' : 'text-amber-600'}`}>
+                          Waiting {waitingText(booking.createdAt)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button

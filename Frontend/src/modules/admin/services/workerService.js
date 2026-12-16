@@ -122,6 +122,21 @@ export const workerService = {
     return response.data;
   },
 
+  /** Workers an admin can ask to take an open request (free + nearest first) */
+  getAssignCandidates: async (id, { all = false, search = '' } = {}) => {
+    const qp = new URLSearchParams();
+    if (all) qp.append('all', '1');
+    if (search) qp.append('search', search);
+    const response = await api.get(`/admin/workers/requests/${id}/assign-candidates${qp.toString() ? `?${qp.toString()}` : ''}`);
+    return response.data;
+  },
+
+  /** Ask one worker to take an open request (they still accept it themselves) */
+  assignWorkerToRequest: async (id, workerId) => {
+    const response = await api.post(`/admin/workers/requests/${id}/assign`, { workerId });
+    return response.data;
+  },
+
   /**
    * Cancel an open / unconfirmed farmer worker request by admin
    */

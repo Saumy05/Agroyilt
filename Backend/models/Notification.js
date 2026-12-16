@@ -149,6 +149,8 @@ const notificationSchema = new mongoose.Schema({
       'worker_selection_changed',  // worker: farmer dropped you from the current selection
       'worker_not_selected',       // worker: booking confirmed with other workers
       'worker_request_expired',
+      'admin_worker_request_unaccepted', // admin: nobody accepted a farmer request within the accept window
+      'admin_worker_request_closed',     // admin: a farmer request closed with no worker
       'worker_decreased',
       'worker_withdrew',
       'worker_decrease_refund',

@@ -178,6 +178,7 @@ class BookingScheduler {
     try {
       const { processIndependentRedispatches } = require('../controllers/workerControllers/farmerWorkerRequestController');
       await processIndependentRedispatches();
+      await require('./adminWorkerAssignService').alertUnacceptedRequests();
     } catch (rdErr) {
       console.error('[BookingScheduler] Independent redispatch error:', rdErr.message);
     }

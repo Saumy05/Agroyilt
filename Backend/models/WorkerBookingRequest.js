@@ -171,6 +171,10 @@ const workerBookingRequestSchema = new mongoose.Schema({
   // Open (independent) requests: when to ask more workers next — farther rings, and workers who came online since.
   // Kept on the request (not a server timer) so a restart or deploy never drops it.
   nextDispatchAt: { type: Date, default: null },
+  // set once admins were told nobody accepted within the accept window (never alert twice)
+  adminUnacceptedAlertAt: { type: Date, default: null },
+  // admin who asked a worker to take this request by hand (last one)
+  adminAssignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null },
   // Persisted deadline after which an unfilled TEAM_LEADER request falls back to independent workers
   teamLeaderFallbackAt: { type: Date, default: null },
 

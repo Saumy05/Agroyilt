@@ -1255,7 +1255,7 @@ const getOpenWorkerRequests = async (req, res) => {
 
     const [requests, total] = await Promise.all([
       WorkerBookingRequest.find(query)
-        .select('farmerId workCategory workTitle bookingType bookingMode rateUnit scheduledDate startTime endTime startDate endDate numberOfDays location requiredWorkers minRate maxRate minDailyRate maxDailyRate status eligibleWorkersCount dispatchedWorkersCount acceptedWorkersCount rejectedWorkersCount bookingNumber addOnOfRequestId createdAt updatedAt cancelledAt cancelledBy rejectionReason expiresAt')
+        .select('farmerId workCategory workTitle bookingType bookingMode rateUnit scheduledDate startTime endTime startDate endDate numberOfDays location requiredWorkers minRate maxRate minDailyRate maxDailyRate status eligibleWorkersCount dispatchedWorkersCount acceptedWorkersCount rejectedWorkersCount bookingNumber addOnOfRequestId createdAt updatedAt cancelledAt cancelledBy rejectionReason expiresAt adminUnacceptedAlertAt requestType workerId')
         .populate('farmerId', 'name phone')
         .sort(closed ? { updatedAt: -1 } : { createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
@@ -1345,6 +1345,55 @@ const cancelWorkerRequest = async (req, res) => {
   } catch (error) {
     console.error('Admin cancel worker request error:', error);
     res.status(500).json({ success: false, message: 'Failed to cancel worker request' });
+  }
+};
+
+/** Workers an admin can ask to take an open farmer request (free + nearest first). */
+const getAssignCandidates = async (req, res) => {
+  try {
+    const mongoose = require('mongoose');
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid worker request ID' });
+    const svc = require('../../services/adminWorkerAssignService');
+    const request = await WorkerBookingRequest.findById(req.params.id).lean();
+    if (!request) return res.status(404).json({ success: false, message: 'Worker request not found' });
+    const locObj = request.location || {};
+    if (!verifyResourceScope(req.user, { ...locObj, address: locObj }, 'booking')) {
+      return res.status(403).json({ success: false, message: 'Access denied. This request is outside your assigned geographic scope.' });
+    }
+    const blocked = svc.whyNotAssignable(request);
+    if (blocked) return res.status(200).json({ success: true, assignable: false, message: blocked, data: [] });
+    const data = await svc.listCandidates(request, { all: req.query.all === '1' || req.query.all === 'true', search: req.query.search });
+    res.status(200).json({ success: true, assignable: true, data });
+  } catch (error) {
+    console.error('Admin assign candidates error:', error);
+    res.status(500).json({ success: false, message: 'Failed to load workers' });
+  }
+};
+
+/** Ask one worker to take an open farmer request. The worker still accepts; the farmer still pays. */
+const assignWorkerToRequest = async (req, res) => {
+  try {
+    const mongoose = require('mongoose');
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid worker request ID' });
+    const request = await WorkerBookingRequest.findById(req.params.id).select('location bookingNumber workTitle workCategory').lean();
+    if (!request) return res.status(404).json({ success: false, message: 'Worker request not found' });
+    const locObj = request.location || {};
+    if (!verifyResourceScope(req.user, { ...locObj, address: locObj }, 'booking')) {
+      return res.status(403).json({ success: false, message: 'Access denied. This request is outside your assigned geographic scope.' });
+    }
+    const result = await require('../../services/adminWorkerAssignService').assignWorker(req.params.id, req.body?.workerId, req.user?.id || req.user?._id);
+    if (!result.ok) return res.status(result.code || 400).json({ success: false, message: result.reason });
+
+    await auditAdminAction(
+      req, 'ASSIGN_WORKER_REQUEST', 'WORKER_MANAGEMENT',
+      `Asked ${result.worker.name} to take worker request ${request.bookingNumber || request._id}`,
+      request._id, 'WorkerBookingRequest', request.workTitle || request.workCategory || null,
+      { workerId: String(result.worker._id) }
+    );
+    res.status(200).json({ success: true, message: `Request sent to ${result.worker.name}. They need to accept it in their app.` });
+  } catch (error) {
+    console.error('Admin assign worker error:', error);
+    res.status(500).json({ success: false, message: 'Failed to assign worker' });
   }
 };
 
@@ -1672,6 +1721,8 @@ module.exports = {
   getWorkerDetails,
   getOpenWorkerRequests,
   cancelWorkerRequest,
+  getAssignCandidates,
+  assignWorkerToRequest,
   approveWorker,
   rejectWorker,
   suspendWorker,

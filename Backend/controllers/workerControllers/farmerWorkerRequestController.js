@@ -5534,6 +5534,11 @@ exports.generateDailyCompletionOtp = async (req, res) => {
 };
 
 
+exports.dispatchWave = dispatchWave;
+exports.buildSkillQuery = buildSkillQuery;
+exports.normalizeSkills = normalizeSkills;
+exports.computeWorkerDistanceKm = computeWorkerDistanceKm;
+exports.getAcceptWindowMs = getAcceptWindowMs;
 exports.hasTimeConflict = hasTimeConflict;
 exports.hasDailyConflict = hasDailyConflict;
 exports.parseTimeToMinutes = parseTimeToMinutes;

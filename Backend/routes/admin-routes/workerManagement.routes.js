@@ -15,6 +15,8 @@ const {
   getAllWorkerJobs,
   getOpenWorkerRequests,
   cancelWorkerRequest,
+  getAssignCandidates,
+  assignWorkerToRequest,
   getWorkerAnalytics,
   getWorkerPaymentsSummary,
   toggleWorkerStatus,
@@ -44,6 +46,8 @@ router.post('/workers', authenticate, isAdmin, requireAnyPermission('workers.cre
 router.get('/workers/analytics', authenticate, isAdmin, requireAnyPermission('workers.view'), getWorkerAnalytics);
 router.get('/workers/jobs', authenticate, isAdmin, requireAnyPermission('workers.view'), getAllWorkerJobs);
 router.get('/workers/requests', authenticate, isAdmin, requireAnyPermission('workers.view'), getOpenWorkerRequests);
+router.get('/workers/requests/:id/assign-candidates', authenticate, isAdmin, requireAnyPermission('bookings.edit'), getAssignCandidates);
+router.post('/workers/requests/:id/assign', authenticate, isAdmin, requireAnyPermission('bookings.edit'), assignWorkerToRequest);
 router.post('/workers/requests/:id/cancel', authenticate, isAdmin, requireAnyPermission('bookings.cancel'), cancelWorkerRequest);
 router.get('/workers/payments', authenticate, isAdmin, requireAnyPermission('workers.view', 'payments.view'), getWorkerPaymentsSummary);
 router.get('/workers/:id', authenticate, isAdmin, requireAnyPermission('workers.view'), getWorkerDetails);

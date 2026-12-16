@@ -403,6 +403,11 @@ const expireWorkerBookingRequest = async (requestOrId, reason = 'Booking request
       } catch (e) { /* push is best effort */ }
     }
 
+    // admins hear when a search ends with nobody (they can see the farmer will post again / follow up)
+    if (isUnfilledBroadcast) {
+      require('./adminWorkerAssignService').notifyAdminsRequestClosed(request).catch(() => {});
+    }
+
     // 9. Broadcast to shared booking request rooms
     emitSafe(`booking_req:${request._id}`, 'worker_booking_cancelled', cancelPayload);
     emitSafe(`farmer_worker_request_${request._id}`, 'worker_booking_cancelled', cancelPayload);

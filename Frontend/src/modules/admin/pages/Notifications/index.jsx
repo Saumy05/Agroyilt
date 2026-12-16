@@ -320,7 +320,9 @@ const Notifications = () => {
     const relatedType = (notification.relatedType || '').toLowerCase();
     const title = (notification.title || '').toLowerCase();
 
-    if (relatedType === 'vendoroffer' || type.startsWith('vendor_offer_')) {
+    if (type.startsWith('admin_worker_request_')) {
+      navigate('/admin/workers/bookings?status=open_requests');
+    } else if (relatedType === 'vendoroffer' || type.startsWith('vendor_offer_')) {
       navigate('/admin/vendor-offers');
     } else if (relatedType === 'booking' || type.includes('booking')) {
       navigate('/admin/bookings');

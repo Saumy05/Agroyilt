@@ -30,6 +30,7 @@ import { toastManager } from '../../../../utils/toastManager';
 import { to12HourText } from '../../../../utils/bookingDisplay';
 import { hourlyPayText } from '../../../../utils/workerPayment';
 import CancelBookingModal from '../../components/CancelBookingModal';
+import AssignWorkerModal from '../../components/AssignWorkerModal';
 import { canCancelAdminBooking, hasAdminPermission } from '../../utils/adminHelpers';
 
 // What a farmer's open request is waiting on
@@ -45,6 +46,14 @@ const OPEN_REQUEST_STATUS = {
 
 // Both request tabs show requests, not bookings
 const REQUEST_TABS = ['open_requests', 'cancelled_requests'];
+
+// "2h 10m" since a request was posted
+const waitingText = (since) => {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 60000));
+  if (mins < 60) return `${mins}m`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  return `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
+};
 
 const formatDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : null);
 
@@ -91,6 +100,8 @@ const WorkerBookings = () => {
   const [cancelTarget, setCancelTarget] = useState(null); // { kind: 'request' | 'booking', item }
   const [cancelling, setCancelling] = useState(false);
   const canCancelPerm = hasAdminPermission('bookings.cancel');
+  const canAssignPerm = hasAdminPermission('bookings.edit');
+  const [assignTarget, setAssignTarget] = useState(null); // open request an admin is picking a worker for
 
   const handleConfirmCancel = async (reason) => {
     if (!cancelTarget?.item?._id) return;
@@ -407,6 +418,11 @@ const WorkerBookings = () => {
                       <p className="text-[11px] text-slate-400 font-medium">
                         Requested {r.createdAt ? new Date(r.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'N/A'}
                       </p>
+                      {filterStatus === 'open_requests' && ['pending', 'matching'].includes(r.status) && !r.acceptedWorkersCount && r.createdAt && (
+                        <p className={`text-[11px] font-bold ${r.adminUnacceptedAlertAt ? 'text-red-600' : 'text-amber-600'}`}>
+                          {r.adminUnacceptedAlertAt ? '⚠ No one has accepted · ' : 'Waiting · '}{waitingText(r.createdAt)}
+                        </p>
+                      )}
                     </div>
                     <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border text-right ${st.bg}`}>
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`}></span>
@@ -472,6 +488,16 @@ const WorkerBookings = () => {
                       <FiEye className="w-3.5 h-3.5" />
                       Open Details
                     </button>
+                    {filterStatus === 'open_requests' && canAssignPerm && ['pending', 'matching', 'awaiting_farmer_confirmation'].includes(r.status) && r.requestType === 'independent_broadcast' && !r.workerId && (
+                      <button
+                        type="button"
+                        onClick={() => setAssignTarget(r)}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <FiUser className="w-3.5 h-3.5" />
+                        Assign Worker
+                      </button>
+                    )}
                     {filterStatus === 'open_requests' && canCancelPerm && canCancelAdminBooking(r, { isWorker: true }) && (
                       <button
                         type="button"
@@ -1015,6 +1041,19 @@ const WorkerBookings = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {assignTarget && (
+        <AssignWorkerModal
+          request={assignTarget}
+          onClose={() => setAssignTarget(null)}
+          onAssigned={() => {
+            setAssignTarget(null);
+            workerBookingsCache.data = {};
+            workerBookingsCache.lastStats = null;
+            fetchBookings(pagination.page || 1);
+          }}
+        />
+      )}
 
       <CancelBookingModal
         isOpen={Boolean(cancelTarget)}
