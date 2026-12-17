@@ -12,6 +12,7 @@ const {
   getWorkerJobs,
   getWorkerEarnings,
   payWorker,
+  getWorkerReport,
   getAllWorkerJobs,
   getOpenWorkerRequests,
   cancelWorkerRequest,
@@ -61,6 +62,7 @@ router.delete('/workers/:id', authenticate, isAdmin, requireAnyPermission('worke
 router.patch('/workers/:id/restore', authenticate, isAdmin, requireAnyPermission('workers.delete'), restoreWorker);
 router.put('/workers/:id/restore', authenticate, isAdmin, requireAnyPermission('workers.delete'), restoreWorker);
 router.get('/workers/:id/jobs', authenticate, isAdmin, requireAnyPermission('workers.view'), getWorkerJobs);
+router.get('/workers/:id/report', authenticate, isAdmin, requireAnyPermission('workers.view', 'payments.view'), getWorkerReport);
 router.get('/workers/:id/earnings', authenticate, isAdmin, requireAnyPermission('workers.view'), getWorkerEarnings);
 
 module.exports = router;

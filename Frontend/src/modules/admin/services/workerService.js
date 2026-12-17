@@ -180,6 +180,18 @@ export const workerService = {
   },
 
   /**
+   * Full statement of one worker (optional from / to dates, YYYY-MM-DD)
+   */
+  getWorkerReport: async (id, range = {}) => {
+    const qp = new URLSearchParams();
+    if (range.from) qp.append('from', range.from);
+    if (range.to) qp.append('to', range.to);
+
+    const response = await api.get(`/admin/workers/${id}/report${qp.toString() ? `?${qp.toString()}` : ''}`);
+    return response.data;
+  },
+
+  /**
    * Get earnings for a specific worker
    */
   getWorkerEarnings: async (id) => {

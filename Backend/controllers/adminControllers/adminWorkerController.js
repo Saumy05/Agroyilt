@@ -593,54 +593,66 @@ const getWorkerEarnings = async (req, res) => {
 };
 
 /**
- * Pay worker manually
+ * Record money the admin paid a worker outside the app: it comes out of the worker's wallet
  */
 const payWorker = async (req, res) => {
   try {
     const { id } = req.params;
-    const { amount, reference, notes } = req.body;
+    const { amount, paymentMethod, reference, notes, requestId } = req.body;
 
-    if (!amount || isNaN(amount) || amount <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide a valid amount'
-      });
-    }
-
-    const worker = await Worker.findById(id);
+    const worker = await Worker.findById(id).select('-password').lean();
     if (!worker) {
-      return res.status(404).json({
-        success: false,
-        message: 'Worker not found'
-      });
+      return res.status(404).json({ success: false, message: 'Worker not found' });
+    }
+    if (!verifyResourceScope(req.user, worker, 'worker')) {
+      return res.status(403).json({ success: false, message: 'Access denied. This worker is outside your assigned geographic scope.' });
     }
 
-    // Update wallet balance
-    // Assuming balance is amount owed to Admin? 
-    // Usually admin pays worker, so worker balance increases or decreases?
-    // In this system, vendor owes admin (negative balance).
-    // For workers, positive balance probably means earnings they can withdraw.
-    // If admin pays them, it should reduce their pending balance or just reflect as a transaction.
-    // If the user says "pay worker", it usually means adding money to their wallet or clearing dues.
+    const { recordAdminPayout } = require('../../services/workerPayoutService');
+    const result = await recordAdminPayout({
+      workerId: worker._id, amount, paymentMethod, reference, notes, requestId, adminId: req.user._id
+    });
 
-    if (!worker.wallet) worker.wallet = { balance: 0 };
-    worker.wallet.balance += parseFloat(amount);
-
-    await worker.save();
+    if (!result.duplicate) {
+      await auditAdminAction(
+        req, 'PAY_WORKER', 'WORKER_MANAGEMENT',
+        `Recorded payment of ₹${Number(amount)} to worker "${worker.name}" (${worker.phone})`,
+        worker._id, 'Worker', worker.name, { amount: Number(amount), paymentMethod, reference: reference || null }
+      );
+    }
 
     res.status(200).json({
       success: true,
-      message: `Successfully recorded payment of ₹${amount} to ${worker.name}`,
-      data: {
-        balance: worker.wallet.balance
-      }
+      message: result.duplicate ? 'This payment was already recorded' : `Recorded payment of ₹${Number(amount)} to ${worker.name}`,
+      data: { balance: result.balance.walletBalance, summary: result.balance }
     });
   } catch (error) {
-    console.error('Pay worker error:', error);
-    res.status(500).json({
+    if (!error.status) console.error('Pay worker error:', error);
+    res.status(error.status || 500).json({
       success: false,
-      message: 'Failed to process payment. Please try again.'
+      message: error.status ? error.message : 'Failed to process payment. Please try again.'
     });
+  }
+};
+
+/**
+ * Full statement of one worker: registration fee, jobs, money history and who owes whom
+ */
+const getWorkerReport = async (req, res) => {
+  try {
+    const { getWorkerReport: build } = require('../../services/workerReportService');
+    const report = await build(req.params.id, { from: req.query.from, to: req.query.to });
+    if (!report) {
+      return res.status(404).json({ success: false, message: 'Worker not found' });
+    }
+    const { scopeDoc, ...data } = report;
+    if (!verifyResourceScope(req.user, scopeDoc, 'worker')) {
+      return res.status(403).json({ success: false, message: 'Access denied. This worker is outside your assigned geographic scope.' });
+    }
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    console.error('Get worker report error:', error);
+    res.status(500).json({ success: false, message: 'Failed to load the worker report.' });
   }
 };
 
@@ -1729,6 +1741,7 @@ module.exports = {
   getWorkerJobs,
   getWorkerEarnings,
   payWorker,
+  getWorkerReport,
   getAllWorkerJobs,
   getWorkerAnalytics,
   getWorkerPaymentsSummary,

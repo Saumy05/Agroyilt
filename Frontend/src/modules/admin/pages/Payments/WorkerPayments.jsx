@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FiSearch,
@@ -67,6 +67,21 @@ const WorkerPayments = () => {
     paymentMethod: 'bank_transfer'
   });
   const [submittingPay, setSubmittingPay] = useState(false);
+  const [payable, setPayable] = useState(null);
+  // one id per payment being entered, so a double click or a retry after a lost connection records it once
+  const payRequestId = useRef(null);
+  const newRequestId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  useEffect(() => {
+    payRequestId.current = newRequestId();
+    setPayable(null);
+    if (!isPayModalOpen || !payFormData.workerId) return undefined;
+    let active = true;
+    workerService.getWorkerReport(payFormData.workerId)
+      .then(res => { if (active) setPayable(res.data.balance.payable); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isPayModalOpen, payFormData.workerId]);
 
   // Debounce search
   useEffect(() => {
@@ -145,8 +160,10 @@ const WorkerPayments = () => {
       setSubmittingPay(true);
       const res = await workerService.payWorker(payFormData.workerId, {
         amount: Number(payFormData.amount),
+        paymentMethod: payFormData.paymentMethod,
         reference: payFormData.reference || `ADMIN-PAY-${Date.now().toString().slice(-6)}`,
-        notes: payFormData.notes || `Manual payout by admin (${payFormData.paymentMethod})`
+        notes: payFormData.notes,
+        requestId: payRequestId.current
       });
 
       if (res.success) {
@@ -157,6 +174,8 @@ const WorkerPayments = () => {
       }
     } catch (err) {
       console.error('Pay worker error:', err);
+      // the server answered, so nothing is in doubt: the next try is a new request
+      if (err.response) payRequestId.current = newRequestId();
       toast.error(err.response?.data?.message || 'Failed to record payment');
     } finally {
       setSubmittingPay(false);
@@ -606,7 +625,7 @@ const WorkerPayments = () => {
                   </div>
                   <div>
                     <h3 className="font-black text-base text-slate-900">Record Worker Payout</h3>
-                    <p className="text-xs text-slate-500">Credit payment directly to a worker's account</p>
+                    <p className="text-xs text-slate-500">Money already paid to the worker. It is taken out of their wallet.</p>
                   </div>
                 </div>
                 <button
@@ -634,6 +653,9 @@ const WorkerPayments = () => {
                       </option>
                     ))}
                   </select>
+                  {payable !== null && (
+                    <p className="mt-1 text-slate-500">Can be recorded as paid: <b>{formatCurrency(payable)}</b></p>
+                  )}
                 </div>
 
                 {/* Amount */}
@@ -660,10 +682,9 @@ const WorkerPayments = () => {
                     onChange={(e) => setPayFormData(prev => ({ ...prev, paymentMethod: e.target.value }))}
                     className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    <option value="bank_transfer">Bank Transfer (NEFT / IMPS / UPI)</option>
+                    <option value="bank_transfer">Bank Transfer (NEFT / IMPS)</option>
                     <option value="cash">Cash Settlement</option>
-                    <option value="wallet">Wallet Balance Credit</option>
-                    <option value="razorpay">Online Payment Gateway</option>
+                    <option value="upi">UPI</option>
                   </select>
                 </div>
 

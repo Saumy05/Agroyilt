@@ -8,6 +8,7 @@ import WorkerBookings from './WorkerBookings';
 import WorkerAnalytics from './WorkerAnalytics';
 import WorkerRegistrationFees from './WorkerRegistrationFees';
 import WorkCategories from './WorkCategories';
+import WorkerReport from './WorkerReport';
 import VendorWallets from '../Vendors/VendorWallets';
 import VendorIncentives from '../Vendors/VendorIncentives';
 
@@ -65,6 +66,7 @@ const Workers = () => {
         <Routes>
           <Route path="/" element={<Navigate to="all" replace />} />
           <Route path="all" element={<AllWorkers />} />
+          <Route path=":id/report" element={<WorkerReport />} />
           <Route path="bookings" element={<WorkerBookings />} />
           <Route path="analytics" element={<WorkerAnalytics />} />
           <Route path="registration-fees" element={<WorkerRegistrationFees />} />
