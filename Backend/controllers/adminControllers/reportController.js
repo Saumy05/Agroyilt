@@ -19,61 +19,40 @@ const getFinanceOverview = async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
 
+    const period = startDate && endDate ? { timeFilter: 'custom', startDate, endDate } : {};
     const bookingDateFilter = {};
-    const regFeeDateFilter = {};
     if (startDate && endDate) {
       const start = new Date(startDate);
       start.setHours(0, 0, 0, 0);
       const end = new Date(endDate);
       end.setHours(23, 59, 59, 999);
       bookingDateFilter.createdAt = { $gte: start, $lte: end };
-      regFeeDateFilter.paidAt = { $gte: start, $lte: end };
     }
 
-    // 1. Fetch live metrics directly from Primary Source of Truth Models
-    const [completedBookings, paidRegFees, settlements, withdrawals, vendors] = await Promise.all([
-      Booking.find({
-        ...bookingDateFilter,
-        status: { $in: ['completed', 'COMPLETED'] }
-      }).lean(),
-      RegistrationFeePayment.find({
-        ...regFeeDateFilter,
-        status: 'PAID'
-      }).lean(),
-      Settlement.find({}).lean(),
-      Withdrawal.find({}).lean(),
-      Vendor.find({}, 'wallet').lean()
+    // Every figure is the total of the rows its card sheet shows (services/moneySheetService.js)
+    const t = await require('../../services/moneySheetService').getTotals([
+      'grossCustomerPayments', 'totalRevenue', 'vendorBillEarnings', 'gst', 'tds', 'settlementsReceived',
+      'vendorsOwe', 'vendorsOwed', 'totalWithdrawals', 'platformDiscounts', 'vendorDiscounts'
+    ], period);
+    const payouts = await require('../../services/moneySheetService').getTotals(['totalWithdrawals'], { ...period, role: 'vendor' });
+
+    const revenueStats = {
+      totalTransactionValue: t.grossCustomerPayments.total,
+      totalPlatformRevenue: t.totalRevenue.total,
+      totalVendorEarnings: t.vendorBillEarnings.total,
+      totalTaxCollected: t.gst.total,
+      totalTDSCollected: t.tds.total,
+      count: t.grossCustomerPayments.count,
+      totalSettlementReceived: t.settlementsReceived.total,
+      totalPendingSettlement: t.vendorsOwe.total,
+      totalAmountPaidToVendors: payouts.totalWithdrawals.total,
+      totalPendingPayout: t.vendorsOwed.total
+    };
+
+    const [completedBookings, settings] = await Promise.all([
+      Booking.find({ ...bookingDateFilter, status: { $in: ['completed', 'COMPLETED'] } }).lean(),
+      Settings.findOne({ type: 'global' }).lean()
     ]);
-
-    let totalBookingGMV = 0;
-    let totalPlatformCommission = 0;
-    let totalVendorEarnings = 0;
-    let totalGST = 0;
-    let totalTDS = 0;
-
-    // Money split comes from each booking's bill (the single source of truth); a booking with no bill falls back to the
-    // current Vendor Commission, exactly like the dashboard. GST is collected for the government, not platform revenue.
-    const bills = await VendorBill.find({ bookingId: { $in: completedBookings.map((b) => b._id) } }).lean();
-    const billByBooking = new Map(bills.map((bl) => [String(bl.bookingId), bl]));
-    const settings = await Settings.findOne({ type: 'global' }).lean();
-
-    completedBookings.forEach(b => {
-      const amount = Number(b.finalAmount || b.totalAmount || 0);
-      totalBookingGMV += amount;
-      const bill = billByBooking.get(String(b._id));
-      if (bill || b.vendorId) {
-        totalPlatformCommission += getPlatformEarning(bill, b, settings);
-        totalVendorEarnings += getVendorEarning(bill, b, settings);
-        totalGST += Number(bill?.totalGST) || 0;
-      } else {
-        // independent-worker booking: no vendor bill
-        totalPlatformCommission += Number(b.commissionAmount || b.platformFee || 0);
-        totalVendorEarnings += Number(b.vendorEarnings || (amount - (b.platformFee || 0)));
-      }
-    });
-    totalPlatformCommission = Math.round(totalPlatformCommission * 100) / 100;
-    totalVendorEarnings = Math.round(totalVendorEarnings * 100) / 100;
-    totalGST = Math.round(totalGST * 100) / 100;
 
     // Discounts on completed bookings, by who paid for them (never both on one booking — no stacking):
     //  platform: coupons (couponCode) and plan benefits — the platform's promo cost; vendor: vendors' own offers
@@ -86,44 +65,8 @@ const getFinanceOverview = async (req, res) => {
       bucket.amount += d; bucket.count += 1;
     });
     Object.values(discounts).forEach(x => { x.amount = r2(x.amount); });
-    discounts.platformTotal = r2(discounts.platformCoupons.amount + discounts.platformPlans.amount);
-    discounts.vendorTotal = discounts.vendorOffers.amount;
-
-    const totalRegFeeRevenue = paidRegFees.reduce((sum, r) => sum + (r.amount || 0), 0);
-    const regFeeGST = paidRegFees.reduce((sum, r) => sum + (r.gstAmount || 0), 0);
-    totalGST += regFeeGST;
-
-    // Net position per vendor: earnings (the platform owes them) minus dues (cash they hold for the platform)
-    let vendorNegativeBalances = 0;
-    let vendorPositiveBalances = 0;
-    vendors.forEach(v => {
-      const bal = (Number(v.wallet?.earnings) || 0) - (Number(v.wallet?.dues) || 0);
-      if (bal < 0) vendorNegativeBalances += Math.abs(bal);
-      else if (bal > 0) vendorPositiveBalances += bal;
-    });
-
-    const completedSettlements = settlements.filter(s => s.status === 'COMPLETED' || s.status === 'completed');
-    const pendingSettlementsDocs = settlements.filter(s => s.status === 'PENDING' || s.status === 'pending');
-    const totalSettlementReceived = completedSettlements.reduce((sum, s) => sum + (s.amount || 0), 0);
-    const totalPendingSettlement = vendorNegativeBalances + pendingSettlementsDocs.reduce((sum, s) => sum + (s.amount || 0), 0);
-
-    const completedWithdrawals = withdrawals.filter(w => w.status === 'COMPLETED' || w.status === 'completed');
-    const pendingWithdrawals = withdrawals.filter(w => w.status === 'PENDING' || w.status === 'pending');
-    const totalAmountPaidToVendors = completedWithdrawals.reduce((sum, w) => sum + (w.amount || 0), 0);
-    const totalPendingPayout = vendorPositiveBalances + pendingWithdrawals.reduce((sum, w) => sum + (w.amount || 0), 0);
-
-    const revenueStats = {
-      totalTransactionValue: totalBookingGMV + totalRegFeeRevenue,
-      totalPlatformRevenue: totalPlatformCommission + totalRegFeeRevenue,
-      totalVendorEarnings,
-      totalTaxCollected: totalGST,
-      totalTDSCollected: totalTDS,
-      count: completedBookings.length + paidRegFees.length,
-      totalSettlementReceived,
-      totalPendingSettlement,
-      totalAmountPaidToVendors,
-      totalPendingPayout
-    };
+    discounts.platformTotal = t.platformDiscounts.total;
+    discounts.vendorTotal = t.vendorDiscounts.total;
 
     // 2. Pending Settlements
     const pendingSettlements = await Settlement.aggregate([

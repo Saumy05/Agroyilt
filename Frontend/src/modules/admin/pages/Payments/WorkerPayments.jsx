@@ -29,8 +29,10 @@ import toast from 'react-hot-toast';
 import { exportToCSV } from '../../../../utils/csvExport';
 import { formatCurrency } from '../../utils/adminHelpers';
 import { useNavigate } from 'react-router-dom';
+import { useCardSheet } from '../../components/common/CardSheet';
 
 const WorkerPayments = () => {
+  const [sheetProps, cardSheet] = useCardSheet();
   const navigate = useNavigate();
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -333,42 +335,42 @@ const WorkerPayments = () => {
       {/* Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Total Earnings */}
-        <div className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white p-5 rounded-3xl shadow-lg shadow-emerald-500/10 relative overflow-hidden">
+        <div {...sheetProps('totalWorkerEarningsCredited', { role: 'worker' })} className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white p-5 rounded-3xl shadow-lg shadow-emerald-500/10 relative overflow-hidden">
           <div className="absolute right-0 top-0 w-24 h-24 bg-white/10 rounded-full -mr-8 -mt-8" />
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-emerald-100 uppercase tracking-wider">Total Worker Earnings</span>
+            <span className="text-xs font-bold text-emerald-100 uppercase tracking-wider">Earnings Credited to Wallets</span>
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
               <FiDollarSign size={18} />
             </div>
           </div>
-          <h3 className="text-2xl sm:text-3xl font-black">{formatCurrency(stats.totalRevenue || 0)}</h3>
-          <p className="text-[11px] text-emerald-100 mt-2 font-medium">Credited to farm workers & team leaders</p>
+          <h3 className="text-2xl sm:text-3xl font-black">{formatCurrency(stats.totalWorkerEarningsCredited || 0)}</h3>
+          <p className="text-[11px] text-emerald-100 mt-2 font-medium">Cash kept by workers is not included</p>
         </div>
 
         {/* Payouts Disbursed */}
-        <div className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white p-5 rounded-3xl shadow-lg shadow-blue-500/10 relative overflow-hidden">
+        <div {...sheetProps('totalWithdrawals', { role: 'worker' })} className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white p-5 rounded-3xl shadow-lg shadow-blue-500/10 relative overflow-hidden">
           <div className="absolute right-0 top-0 w-24 h-24 bg-white/10 rounded-full -mr-8 -mt-8" />
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-blue-100 uppercase tracking-wider">Disbursed / Payouts</span>
+            <span className="text-xs font-bold text-blue-100 uppercase tracking-wider">Paid Out to Workers</span>
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
               <FiArrowUpRight size={18} />
             </div>
           </div>
-          <h3 className="text-2xl sm:text-3xl font-black">{formatCurrency(stats.totalRefunds || 0)}</h3>
-          <p className="text-[11px] text-blue-100 mt-2 font-medium">Bank transfers & manual settlements</p>
+          <h3 className="text-2xl sm:text-3xl font-black">{formatCurrency(stats.totalWithdrawals || 0)}</h3>
+          <p className="text-[11px] text-blue-100 mt-2 font-medium">Withdrawals & payments recorded by admin</p>
         </div>
 
         {/* Net Balance / Volume */}
-        <div className="bg-gradient-to-br from-purple-500 to-violet-600 text-white p-5 rounded-3xl shadow-lg shadow-purple-500/10 relative overflow-hidden">
+        <div {...sheetProps('workersOwed', { role: 'worker' })} className="bg-gradient-to-br from-purple-500 to-violet-600 text-white p-5 rounded-3xl shadow-lg shadow-purple-500/10 relative overflow-hidden">
           <div className="absolute right-0 top-0 w-24 h-24 bg-white/10 rounded-full -mr-8 -mt-8" />
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-purple-100 uppercase tracking-wider">Net Transaction Value</span>
+            <span className="text-xs font-bold text-purple-100 uppercase tracking-wider">Still Owed to Workers (today)</span>
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
               <FiCheckCircle size={18} />
             </div>
           </div>
-          <h3 className="text-2xl sm:text-3xl font-black">{formatCurrency(stats.netRevenue || stats.totalRevenue || 0)}</h3>
-          <p className="text-[11px] text-purple-100 mt-2 font-medium">Total processed worker transactions</p>
+          <h3 className="text-2xl sm:text-3xl font-black">{formatCurrency(stats.workersOwed || 0)}</h3>
+          <p className="text-[11px] text-purple-100 mt-2 font-medium">Wallet + requested withdrawals − dues</p>
         </div>
       </div>
 
@@ -837,6 +839,7 @@ const WorkerPayments = () => {
           </div>
         )}
       </AnimatePresence>
+      {cardSheet}
     </motion.div>
   );
 };

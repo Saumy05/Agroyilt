@@ -15,8 +15,10 @@ import {
 import { adminTransactionService } from '../../../../services/adminTransactionService';
 import toast from 'react-hot-toast';
 import { exportToCSV } from '../../../../utils/csvExport';
+import { useCardSheet } from '../../components/common/CardSheet';
 
 const OwnerPayments = () => {
+  const [sheetProps, cardSheet] = useCardSheet();
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
@@ -173,7 +175,7 @@ const OwnerPayments = () => {
     >
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <motion.div
+        <motion.div {...sheetProps('totalRevenue', { role: 'vendor' })}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100"
@@ -183,7 +185,7 @@ const OwnerPayments = () => {
               <FiDollarSign className="w-6 h-6 text-green-600" />
             </div>
           </div>
-          <p className="text-gray-500 text-sm font-medium">Total Revenue</p>
+          <p className="text-gray-500 text-sm font-medium">Company Revenue from Vendors</p>
           <h3 className="text-2xl font-bold text-gray-900 mt-1">
             {loading ? (
               <div className="h-8 w-24 bg-gray-100 animate-pulse rounded"></div>
@@ -193,7 +195,7 @@ const OwnerPayments = () => {
           </h3>
         </motion.div>
 
-        <motion.div
+        <motion.div {...sheetProps('totalWithdrawals', { role: 'vendor' })}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
@@ -204,17 +206,17 @@ const OwnerPayments = () => {
               <FiRefreshCcw className="w-6 h-6 text-red-600" />
             </div>
           </div>
-          <p className="text-gray-500 text-sm font-medium">Total Payouts</p>
+          <p className="text-gray-500 text-sm font-medium">Paid Out to Vendors</p>
           <h3 className="text-2xl font-bold text-red-600 mt-1">
             {loading ? (
               <div className="h-8 w-24 bg-gray-100 animate-pulse rounded"></div>
             ) : (
-              formatCurrency(stats.totalPayouts || stats.totalRefunds) // Fallback if API returns different key
+              formatCurrency(stats.totalPayouts)
             )}
           </h3>
         </motion.div>
 
-        <motion.div
+        <motion.div {...sheetProps('vendorsOwed', { role: 'vendor' })}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
@@ -225,12 +227,12 @@ const OwnerPayments = () => {
               <FiDollarSign className="w-6 h-6 text-primary-600" />
             </div>
           </div>
-          <p className="text-gray-500 text-sm font-medium">Net Due</p>
+          <p className="text-gray-500 text-sm font-medium">Still Owed to Vendors (today)</p>
           <h3 className="text-2xl font-bold text-gray-900 mt-1">
             {loading ? (
               <div className="h-8 w-24 bg-gray-100 animate-pulse rounded"></div>
             ) : (
-              formatCurrency(stats.netDue ?? 0)
+              formatCurrency(stats.vendorsOwed ?? 0)
             )}
           </h3>
         </motion.div>
@@ -382,6 +384,7 @@ const OwnerPayments = () => {
           </div>
         )}
       </div>
+      {cardSheet}
     </motion.div>
   );
 };

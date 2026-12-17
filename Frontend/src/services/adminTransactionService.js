@@ -21,6 +21,11 @@ export const adminTransactionService = {
     }
   },
 
+  getCardSheet: async (card, params) => {
+    const response = await api.get(`/admin/transactions/card/${card}`, { params });
+    return response.data;
+  },
+
   getReconciliationReport: async () => {
     try {
       const response = await api.get('/admin/transactions/reconciliation');

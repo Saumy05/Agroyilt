@@ -22,8 +22,10 @@ import {
 } from 'react-icons/fi';
 import { adminTransactionService } from '../../../../services/adminTransactionService';
 import toast from 'react-hot-toast';
+import { useCardSheet } from '../../components/common/CardSheet';
 
 const PaymentOverview = () => {
+  const [sheetProps, cardSheet] = useCardSheet();
   // Financial Cards State
   const [stats, setStats] = useState({
     totalRevenue: 0,
@@ -464,7 +466,7 @@ const PaymentOverview = () => {
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Card 1: Total Revenue */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-emerald-100 relative overflow-hidden group hover:shadow-md transition-all">
+          <div {...sheetProps('totalRevenue', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-5 rounded-2xl shadow-sm border border-emerald-100 relative overflow-hidden group hover:shadow-md transition-all">
             <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/10 rounded-full blur-2xl group-hover:scale-125 transition-transform" />
             <div className="flex items-start justify-between relative z-10">
               <div>
@@ -485,7 +487,7 @@ const PaymentOverview = () => {
           </div>
 
           {/* Card 2: Total Refunds */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-rose-100 relative overflow-hidden group hover:shadow-md transition-all">
+          <div {...sheetProps('totalRefunds', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-5 rounded-2xl shadow-sm border border-rose-100 relative overflow-hidden group hover:shadow-md transition-all">
             <div className="absolute top-0 right-0 w-24 h-24 bg-rose-500/10 rounded-full blur-2xl group-hover:scale-125 transition-transform" />
             <div className="flex items-start justify-between relative z-10">
               <div>
@@ -496,7 +498,7 @@ const PaymentOverview = () => {
                   {formatCurrency(stats.totalRefunds)}
                 </h2>
                 <p className="text-xs text-gray-500 mt-1.5 font-medium">
-                  Processed customer returns affecting revenue
+                  Money returned to customers
                 </p>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-rose-100 flex items-center justify-center text-rose-600 shadow-sm">
@@ -506,7 +508,7 @@ const PaymentOverview = () => {
           </div>
 
           {/* Card 3: Net Revenue */}
-          <div className="bg-gradient-to-br from-emerald-900 to-teal-950 p-5 rounded-2xl shadow-sm text-white relative overflow-hidden group hover:shadow-md transition-all">
+          <div {...sheetProps('netRevenue', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-gradient-to-br from-emerald-900 to-teal-950 p-5 rounded-2xl shadow-sm text-white relative overflow-hidden group hover:shadow-md transition-all">
             <div className="absolute right-0 top-0 w-32 h-32 bg-white/10 rounded-full blur-2xl" />
             <div className="flex items-start justify-between relative z-10">
               <div>
@@ -517,7 +519,7 @@ const PaymentOverview = () => {
                   {formatCurrency(stats.netRevenue)}
                 </h2>
                 <p className="text-xs text-emerald-200/80 mt-1.5 font-medium">
-                  Recognized Revenue − Recognized Refunds
+                  Recognized Revenue − Refunds
                 </p>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur flex items-center justify-center text-emerald-300 shadow-sm">
@@ -535,7 +537,7 @@ const PaymentOverview = () => {
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Card 4: Gross Customer Payments */}
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-blue-100 flex flex-col justify-between">
+          <div {...sheetProps('grossCustomerPayments', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-blue-100 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">
                 Gross Customer Payments
@@ -553,7 +555,7 @@ const PaymentOverview = () => {
           </div>
 
           {/* Card 5: Total Platform Fees */}
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-indigo-100 flex flex-col justify-between">
+          <div {...sheetProps('totalPlatformFees', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-indigo-100 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">
                 Total Platform Fees
@@ -566,12 +568,12 @@ const PaymentOverview = () => {
               {formatCurrency(stats.totalPlatformFees)}
             </h3>
             <p className="text-[11px] text-gray-500 mt-1 leading-snug">
-              Direct registration fees, visiting charges & platform service fees
+              Registration fees, platform fees, penalties & land lease commission
             </p>
           </div>
 
           {/* Card 6: Total Vendor Commission */}
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-amber-100 flex flex-col justify-between">
+          <div {...sheetProps('vendorCommission', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-amber-100 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">
                 Vendor Commission
@@ -589,7 +591,7 @@ const PaymentOverview = () => {
           </div>
 
           {/* Card 7: Total Worker Commission */}
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-teal-100 flex flex-col justify-between">
+          <div {...sheetProps('workerCommission', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-teal-100 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[11px] font-bold text-teal-700 uppercase tracking-wider">
                 Worker Commission
@@ -614,7 +616,7 @@ const PaymentOverview = () => {
           Revenue Attributed by Counterparty Role
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex items-center justify-between">
+          <div {...sheetProps('userFarmerPlatformFees', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-blue-700 uppercase tracking-wider">
                 Farmer / User Revenue
@@ -623,7 +625,7 @@ const PaymentOverview = () => {
                 {formatCurrency(stats.userFarmerPlatformFees)}
               </h3>
               <p className="text-[11px] text-gray-500 mt-0.5">
-                Farmer onboarding fees, convenience fees & penalties
+                Farmer registration fees, platform fees & penalties
               </p>
             </div>
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -631,7 +633,7 @@ const PaymentOverview = () => {
             </div>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex items-center justify-between">
+          <div {...sheetProps('vendorPlatformFees', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-amber-700 uppercase tracking-wider">
                 Vendor Platform Revenue
@@ -648,7 +650,7 @@ const PaymentOverview = () => {
             </div>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex items-center justify-between">
+          <div {...sheetProps('workerPlatformFees', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-teal-700 uppercase tracking-wider">
                 Worker Platform Revenue
@@ -681,19 +683,19 @@ const PaymentOverview = () => {
           </span>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-white p-3 rounded-xl border border-slate-200/80">
+          <div {...sheetProps('totalWithdrawals', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-3 rounded-xl border border-slate-200/80">
             <span className="text-[10px] font-bold text-gray-400 uppercase">Withdrawals Completed</span>
             <p className="text-sm font-black text-gray-800 mt-0.5">{formatCurrency(stats.totalWithdrawals)}</p>
           </div>
-          <div className="bg-white p-3 rounded-xl border border-slate-200/80">
+          <div {...sheetProps('totalVendorEarningsCredited', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-3 rounded-xl border border-slate-200/80">
             <span className="text-[10px] font-bold text-gray-400 uppercase">Vendor Earnings Credited</span>
             <p className="text-sm font-black text-gray-800 mt-0.5">{formatCurrency(stats.totalVendorEarningsCredited)}</p>
           </div>
-          <div className="bg-white p-3 rounded-xl border border-slate-200/80">
-            <span className="text-[10px] font-bold text-gray-400 uppercase">Worker Wages Credited</span>
+          <div {...sheetProps('totalWorkerEarningsCredited', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-3 rounded-xl border border-slate-200/80">
+            <span className="text-[10px] font-bold text-gray-400 uppercase">Credited to Worker Wallets</span>
             <p className="text-sm font-black text-gray-800 mt-0.5">{formatCurrency(stats.totalWorkerEarningsCredited)}</p>
           </div>
-          <div className="bg-white p-3 rounded-xl border border-slate-200/80">
+          <div {...sheetProps('totalReferralRewards', { timeFilter, startDate: customStartDate, endDate: customEndDate, role: roleFilter })} className="bg-white p-3 rounded-xl border border-slate-200/80">
             <span className="text-[10px] font-bold text-gray-400 uppercase">Referral Rewards Distributed</span>
             <p className="text-sm font-black text-gray-800 mt-0.5">{formatCurrency(stats.totalReferralRewards)}</p>
           </div>
@@ -917,6 +919,7 @@ const PaymentOverview = () => {
           </div>
         )}
       </AnimatePresence>
+      {cardSheet}
     </motion.div>
   );
 };

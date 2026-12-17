@@ -29,6 +29,23 @@ const getTransactionStats = async (req, res) => {
 };
 
 /**
+ * The sheet behind one card: every row that makes up its figure
+ */
+const getCardSheet = async (req, res) => {
+  try {
+    const { timeFilter, timeRange, startDate, endDate, role, entity } = req.query;
+    const sheet = await require('../../services/moneySheetService').getSheet(req.params.card, {
+      timeFilter: timeFilter || timeRange || 'all', startDate, endDate, role: role || entity || 'all'
+    });
+    if (!sheet) return res.status(404).json({ success: false, message: 'Unknown card' });
+    return res.status(200).json({ success: true, data: sheet });
+  } catch (error) {
+    console.error('[adminTransactionController.getCardSheet] Error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load the sheet' });
+  }
+};
+
+/**
  * Get all transactions with pagination, filtering & normalized financial classification
  */
 const getAllTransactions = async (req, res) => {
@@ -185,6 +202,7 @@ const exportTransactionsCSV = async (req, res) => {
 
 module.exports = {
   getTransactionStats,
+  getCardSheet,
   getAllTransactions,
   getReconciliationReport,
   exportTransactionsCSV

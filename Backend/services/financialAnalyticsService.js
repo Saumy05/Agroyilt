@@ -2,8 +2,6 @@
 
 const mongoose = require('mongoose');
 const Transaction = require('../models/Transaction');
-const VendorBill = require('../models/VendorBill');
-const WorkerSettlement = require('../models/WorkerSettlement');
 const RegistrationFeePayment = require('../models/RegistrationFeePayment');
 const Withdrawal = require('../models/Withdrawal');
 const Booking = require('../models/Booking');
@@ -260,8 +258,7 @@ const classifyTransaction = (tx) => {
 };
 
 /**
- * Calculate Production-Ready Financial Revenue Analytics
- * Completely de-duplicated, paise-safe, and backed by immutable records.
+ * Figures for the payment pages' cards. Each one is the total of the rows its sheet shows (services/moneySheetService.js).
  */
 const getFinancialOverview = async ({
   timeFilter = 'all',
@@ -270,321 +267,22 @@ const getFinancialOverview = async ({
   role = 'all',
   status = 'all'
 } = {}) => {
-  const { dateQuery, startDate: start, endDate: end } = getDateRangeFilter(timeFilter, startDate, endDate);
-
-  // Base Match Query for Transactions
-  const txMatch = {};
-  if (dateQuery) {
-    txMatch.createdAt = dateQuery;
-  }
-  if (status && status !== 'all') {
-    txMatch.status = status;
-  }
-
-  // Role filter on transaction
-  if (role && role !== 'all') {
-    if (role === 'user' || role === 'farmer') {
-      txMatch.userId = { $ne: null };
-    } else if (role === 'vendor') {
-      txMatch.vendorId = { $ne: null };
-    } else if (role === 'worker') {
-      txMatch.workerId = { $ne: null };
-    } else if (role === 'admin') {
-      txMatch.$or = [
-        { type: { $in: ['commission', 'platform_fee', 'convenience_fee', 'penalty'] } },
-        { userId: null, vendorId: null, workerId: null }
-      ];
-    }
-  }
-
-  // 1. Transaction Model Aggregation
-  // Calculate completed metrics using strict paise condition checks
-  const txAggregation = await Transaction.aggregate([
-    { $match: { ...txMatch, status: 'completed' } },
-    {
-      $group: {
-        _id: null,
-        // Gross Customer Payments (GMV - NOT REVENUE)
-        grossCustomerPaymentsPaise: {
-          $sum: {
-            $cond: [
-              { $in: ['$type', ['payment', 'cash_collected', 'ecommerce_full_payment']] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Direct Platform Fees (ecommerce fees, convenience fees, penalties)
-        directPlatformFeesPaise: {
-          $sum: {
-            $cond: [
-              { $in: ['$type', ['platform_fee', 'convenience_fee', 'penalty']] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Explicit Vendor Commissions logged in ledger
-        explicitVendorCommissionPaise: {
-          $sum: {
-            $cond: [
-              {
-                $and: [
-                  { $eq: ['$type', 'commission'] },
-                  { $ne: ['$vendorId', null] }
-                ]
-              },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Explicit Worker Commissions logged in ledger
-        explicitWorkerCommissionPaise: {
-          $sum: {
-            $cond: [
-              {
-                $and: [
-                  { $eq: ['$type', 'commission'] },
-                  { $ne: ['$workerId', null] }
-                ]
-              },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Explicit Platform / Land Lease Commissions logged in ledger (no vendor or worker attached)
-        explicitPlatformCommissionPaise: {
-          $sum: {
-            $cond: [
-              {
-                $and: [
-                  { $eq: ['$type', 'commission'] },
-                  { $eq: ['$vendorId', null] },
-                  { $eq: ['$workerId', null] }
-                ]
-              },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // User/Farmer Convenience Fees & Penalties
-        userFarmerConvenienceFeesPaise: {
-          $sum: {
-            $cond: [
-              {
-                $and: [
-                  { $in: ['$type', ['convenience_fee', 'penalty']] },
-                  { $ne: ['$userId', null] }
-                ]
-              },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Recognized Refunds (ONLY actual completed refunds)
-        recognizedRefundsPaise: {
-          $sum: {
-            $cond: [
-              { $eq: ['$type', 'refund'] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Completed Withdrawals (Liability outflow - NOT REVENUE / NOT REFUND)
-        totalWithdrawalsPaise: {
-          $sum: {
-            $cond: [
-              { $eq: ['$type', 'withdrawal'] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Referral Rewards (Marketing expense - NOT REVENUE)
-        totalReferralRewardsPaise: {
-          $sum: {
-            $cond: [
-              { $eq: ['$type', 'referral_reward'] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Vendor Earnings Credited (Liability credit - NOT REVENUE)
-        vendorEarningsCreditedPaise: {
-          $sum: {
-            $cond: [
-              { $eq: ['$type', 'earnings_credit'] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        },
-        // Worker Earnings Credited (Liability credit - NOT REVENUE)
-        workerEarningsCreditedPaise: {
-          $sum: {
-            $cond: [
-              { $eq: ['$type', 'worker_payment'] },
-              { $round: [{ $multiply: ['$amount', 100] }, 0] },
-              0
-            ]
-          }
-        }
-      }
-    }
-  ]);
-
-  const txData = txAggregation[0] || {};
-
-  // 2. VendorBill Canonical Platform Revenue (Single Source of Truth for Vendor Commissions)
-  const billMatch = { status: 'paid' };
-  if (dateQuery) {
-    billMatch.paidAt = dateQuery;
-  }
-  const billAggregation = await VendorBill.aggregate([
-    { $match: billMatch },
-    {
-      $group: {
-        _id: null,
-        // Platform's earning excludes the GST it collects for the government
-        companyRevenuePaise: { $sum: { $round: [{ $multiply: [{ $subtract: ['$companyRevenue', { $ifNull: ['$totalGST', 0] }] }, 100] }, 0] } },
-        visitingChargesPaise: { $sum: { $round: [{ $multiply: ['$visitingCharges', 100] }, 0] } },
-        totalGSTPaise: { $sum: { $round: [{ $multiply: ['$totalGST', 100] }, 0] } }
-      }
-    }
-  ]);
-  const billData = billAggregation[0] || {};
-
-  // 3. WorkerSettlement Canonical Platform Revenue (Single Source of Truth for Worker Commissions)
-  const workerSettlementMatch = { status: 'completed' };
-  if (dateQuery) {
-    workerSettlementMatch.createdAt = dateQuery;
-  }
-  const workerSettlementAggregation = await WorkerSettlement.aggregate([
-    { $match: workerSettlementMatch },
-    {
-      $group: {
-        _id: null,
-        commissionAmountPaise: { $sum: { $round: [{ $multiply: ['$commissionAmount', 100] }, 0] } }
-      }
-    }
-  ]);
-  const workerData = workerSettlementAggregation[0] || {};
-
-  // 4. RegistrationFeePayment (Platform fees for farmer/vendor/worker onboarding)
-  const regFeeMatch = { status: 'PAID' };
-  if (dateQuery) {
-    regFeeMatch.paidAt = dateQuery;
-  }
-  if (role && role !== 'all') {
-    const roleUpper = role.toUpperCase();
-    if (roleUpper === 'FARMER' || roleUpper === 'USER') regFeeMatch.role = 'USER';
-    else if (roleUpper === 'VENDOR') regFeeMatch.role = 'VENDOR';
-    else if (roleUpper === 'WORKER') regFeeMatch.role = 'WORKER';
-  }
-
-  const regFeeAggregation = await RegistrationFeePayment.aggregate([
-    { $match: regFeeMatch },
-    {
-      $group: {
-        _id: '$role',
-        totalPaise: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } }
-      }
-    }
-  ]);
-
-  let userRegistrationPaise = 0;
-  let vendorRegistrationPaise = 0;
-  let workerRegistrationPaise = 0;
-
-  regFeeAggregation.forEach(item => {
-    if (item._id === 'USER') userRegistrationPaise = item.totalPaise;
-    else if (item._id === 'VENDOR') vendorRegistrationPaise = item.totalPaise;
-    else if (item._id === 'WORKER') workerRegistrationPaise = item.totalPaise;
-  });
-
-  const totalRegistrationFeesPaise = userRegistrationPaise + vendorRegistrationPaise + workerRegistrationPaise;
-
-  // 5. Canonical Multi-Source Normalization & Non-Overlapping Commission Consolidation
-  // Use canonical bill totals or explicit ledger commission without double counting
-  const vendorCommissionPaise = billData.companyRevenuePaise && billData.companyRevenuePaise > 0
-    ? billData.companyRevenuePaise
-    : (txData.explicitVendorCommissionPaise || 0);
-
-  const workerCommissionPaise = workerData.commissionAmountPaise && workerData.commissionAmountPaise > 0
-    ? workerData.commissionAmountPaise
-    : (txData.explicitWorkerCommissionPaise || 0);
-
-  const platformCommissionPaise = txData.explicitPlatformCommissionPaise || 0;
-
-  // Platform Fees: direct platform fees + registration fees + platform direct commission
-  const totalPlatformFeesPaise = (txData.directPlatformFeesPaise || 0) + totalRegistrationFeesPaise + platformCommissionPaise;
-
-  // Role Breakdown
-  const userFarmerPlatformFeesPaise = (txData.userFarmerConvenienceFeesPaise || 0) + userRegistrationPaise;
-  const vendorPlatformFeesPaise = vendorCommissionPaise + vendorRegistrationPaise;
-  const workerPlatformFeesPaise = workerCommissionPaise + workerRegistrationPaise;
-
-  // Recognized Platform Revenue = Vendor Commission + Worker Commission + Total Platform Fees
-  const totalRecognizedRevenuePaise = vendorCommissionPaise + workerCommissionPaise + totalPlatformFeesPaise;
-
-  // Recognized Refunds (Never includes withdrawals)
-  const totalRefundsPaise = txData.recognizedRefundsPaise || 0;
-
-  // 6. Vendor Wallet Balances & Pending Payouts for Net Due
-  let vendorPendingPayoutsPaise = 0;
-  if (role === 'vendor' || role === 'all') {
-    const vendors = await Vendor.find({}, 'walletBalance').lean();
-    vendors.forEach(v => {
-      const bal = Number(v.walletBalance || 0);
-      if (bal > 0) vendorPendingPayoutsPaise += Math.round(bal * 100);
-    });
-  }
-
-  // Net Revenue = Total Recognized Revenue - Recognized Refunds
-  const netRevenuePaise = totalRecognizedRevenuePaise - totalRefundsPaise;
-
-  // Gross Customer Payments (GMV - NOT REVENUE)
-  const grossCustomerPaymentsPaise = (txData.grossCustomerPaymentsPaise || 0) + totalRegistrationFeesPaise;
+  const { getTotals } = require('./moneySheetService');
+  const keys = [
+    'totalRevenue', 'totalRefunds', 'netRevenue', 'grossCustomerPayments', 'totalPlatformFees', 'totalCommission',
+    'vendorCommission', 'workerCommission', 'userFarmerPlatformFees', 'vendorPlatformFees', 'workerPlatformFees',
+    'totalWithdrawals', 'totalVendorEarningsCredited', 'totalWorkerEarningsCredited', 'totalReferralRewards',
+    'workersOwed', 'vendorsOwed'
+  ];
+  const t = await getTotals(keys, { timeFilter, startDate, endDate, role });
+  const data = Object.fromEntries(keys.map(k => [k, t[k].total]));
+  const { startDate: start, endDate: end } = getDateRangeFilter(timeFilter, startDate, endDate);
 
   return {
     success: true,
     data: {
-      // Row 1: Core Recognition
-      totalRevenue: toINR(totalRecognizedRevenuePaise),
-      totalRefunds: toINR(totalRefundsPaise),
-      netRevenue: toINR(netRevenuePaise),
-
-      // Payouts & Dues
-      totalPayouts: toINR(txData.totalWithdrawalsPaise || 0),
-      netDue: role === 'vendor' ? toINR(vendorPendingPayoutsPaise) : toINR(netRevenuePaise),
-      pendingPayouts: toINR(vendorPendingPayoutsPaise),
-
-      // Row 2: Breakdown & Gross Payments
-      grossCustomerPayments: toINR(grossCustomerPaymentsPaise),
-      totalPlatformFees: toINR(totalPlatformFeesPaise),
-      totalCommission: toINR(vendorCommissionPaise + workerCommissionPaise + platformCommissionPaise),
-      platformCommission: toINR(platformCommissionPaise),
-      vendorCommission: toINR(vendorCommissionPaise),
-      workerCommission: toINR(workerCommissionPaise),
-
-      // Row 3: Role-Specific Platform Fees
-      userFarmerPlatformFees: toINR(userFarmerPlatformFeesPaise),
-      vendorPlatformFees: toINR(vendorPlatformFeesPaise),
-      workerPlatformFees: toINR(workerPlatformFeesPaise),
-
-      // Non-Revenue Liability / Expense Totals (Strictly Segregated)
-      totalWithdrawals: toINR(txData.totalWithdrawalsPaise || 0),
-      totalReferralRewards: toINR(txData.totalReferralRewardsPaise || 0),
-      totalVendorEarningsCredited: toINR(txData.vendorEarningsCreditedPaise || 0),
-      totalWorkerEarningsCredited: toINR(txData.workerEarningsCreditedPaise || 0),
-
-      // Metadata
+      ...data,
+      totalPayouts: data.totalWithdrawals,
       filterMetadata: {
         timeFilter,
         startDate: start ? start.toISOString() : null,

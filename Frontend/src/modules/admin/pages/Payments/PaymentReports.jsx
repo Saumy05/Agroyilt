@@ -18,6 +18,7 @@ import {
 import { Link } from 'react-router-dom';
 import api from '../../../../services/api';
 import { toastManager } from '../../../../utils/toastManager';
+import { useCardSheet } from '../../components/common/CardSheet';
 
 // Report Card Component
 const ReportCard = ({ title, description, icon: Icon, color, status, onGenerate, loading }) => {
@@ -97,7 +98,7 @@ const ReportCard = ({ title, description, icon: Icon, color, status, onGenerate,
 };
 
 // Stats Card Component
-const StatsCard = ({ title, value, subtitle, icon: Icon, color, trend }) => {
+const StatsCard = ({ title, value, subtitle, icon: Icon, color, trend, ...rest }) => {
   const colorMap = {
     blue: 'from-blue-500 to-blue-600',
     green: 'from-green-500 to-green-600',
@@ -110,7 +111,7 @@ const StatsCard = ({ title, value, subtitle, icon: Icon, color, trend }) => {
   };
 
   return (
-    <div className="bg-white rounded-xl p-5 border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
+    <div {...rest} className="bg-white rounded-xl p-5 border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
       <div className="flex items-center justify-between mb-3">
         <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${colorMap[color] || 'from-gray-500 to-gray-600'} flex items-center justify-center`}>
           <Icon className="w-5 h-5 text-white" />
@@ -181,6 +182,7 @@ const DataTable = ({ data, columns, loading }) => {
 };
 
 const PaymentReports = () => {
+  const [sheetProps, cardSheet] = useCardSheet();
   const [loading, setLoading] = useState(false);
   const [overview, setOverview] = useState(null);
   const [activeReport, setActiveReport] = useState('transactions');
@@ -420,20 +422,23 @@ const PaymentReports = () => {
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-4">
         {/* Row 1: Revenue Core */}
         <StatsCard
-          title="Total Revenue"
+          {...sheetProps('grossCustomerPayments', { timeFilter: 'custom', startDate, endDate })}
+          title="Customer Payments"
           value={`₹${(overview?.revenue?.totalTransactionValue || 0).toLocaleString('en-IN')}`}
-          subtitle={`${overview?.revenue?.count || 0} Transactions`}
+          subtitle={`${overview?.revenue?.count || 0} payments · not company revenue`}
           icon={FiTrendingUp}
           color="blue"
         />
         <StatsCard
+          {...sheetProps('totalRevenue', { timeFilter: 'custom', startDate, endDate })}
           title="Platform Earnings"
           value={`₹${(overview?.revenue?.totalPlatformRevenue || 0).toLocaleString('en-IN')}`}
-          subtitle="Commission Earned"
+          subtitle="Company revenue (before refunds)"
           icon={FiDollarSign}
           color="green"
         />
         <StatsCard
+          {...sheetProps('gst', { timeFilter: 'custom', startDate, endDate })}
           title="GST Collected"
           value={`₹${(overview?.revenue?.totalTaxCollected || 0).toLocaleString('en-IN')}`}
           subtitle="Tax Liability"
@@ -441,6 +446,7 @@ const PaymentReports = () => {
           color="purple"
         />
         <StatsCard
+          {...sheetProps('tds', { timeFilter: 'custom', startDate, endDate })}
           title="TDS Deducted"
           value={`₹${(overview?.revenue?.totalTDSCollected || 0).toLocaleString('en-IN')}`}
           subtitle="From Payouts"
@@ -448,15 +454,17 @@ const PaymentReports = () => {
           color="indigo"
         />
         <StatsCard
+          {...sheetProps('vendorBillEarnings', { timeFilter: 'custom', startDate, endDate })}
           title="Vendor Earnings"
           value={`₹${(overview?.revenue?.totalVendorEarnings || 0).toLocaleString('en-IN')}`}
-          subtitle="Total Vendors Gross"
+          subtitle="Vendors' share of bills"
           icon={FiDollarSign}
           color="teal"
         />
 
         {/* Row 2: Settlements & Payouts */}
         <StatsCard
+          {...sheetProps('settlementsReceived', { timeFilter: 'custom', startDate, endDate })}
           title="Settlements Received"
           value={`₹${(overview?.revenue?.totalSettlementReceived || 0).toLocaleString('en-IN')}`}
           subtitle="Vendors paid Platform"
@@ -464,6 +472,7 @@ const PaymentReports = () => {
           color="emerald"
         />
         <StatsCard
+          {...sheetProps('vendorsOwe', { timeFilter: 'custom', startDate, endDate })}
           title="Pending Settlements (Owed)"
           value={`₹${(overview?.revenue?.totalPendingSettlement || 0).toLocaleString('en-IN')}`}
           subtitle="Vendors negative balance"
@@ -471,6 +480,7 @@ const PaymentReports = () => {
           color="orange"
         />
         <StatsCard
+          {...sheetProps('totalWithdrawals', { timeFilter: 'custom', startDate, endDate, role: 'vendor' })}
           title="Payouts Completed"
           value={`₹${(overview?.revenue?.totalAmountPaidToVendors || 0).toLocaleString('en-IN')}`}
           subtitle="Platform paid Vendors"
@@ -478,6 +488,7 @@ const PaymentReports = () => {
           color="blue"
         />
         <StatsCard
+          {...sheetProps('vendorsOwed', { timeFilter: 'custom', startDate, endDate })}
           title="Pending Payouts"
           value={`₹${(overview?.revenue?.totalPendingPayout || 0).toLocaleString('en-IN')}`}
           subtitle="Vendors awaiting withdrawal"
@@ -497,7 +508,7 @@ const PaymentReports = () => {
             <Link to="/admin/vendor-offers" className="text-sm font-semibold text-orange-600 hover:underline">Manage vendor offers →</Link>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+            <div {...sheetProps('platformDiscounts', { timeFilter: 'custom', startDate, endDate })} className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
               <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide">Paid by the platform</p>
               <p className="text-2xl font-bold text-gray-900 mt-1">₹{(overview.discounts.platformTotal || 0).toLocaleString('en-IN')}</p>
               <p className="text-xs text-gray-500 mb-3">Your promo cost: vendors were paid on the full price</p>
@@ -506,7 +517,7 @@ const PaymentReports = () => {
                 <div className="flex justify-between"><span className="text-gray-600">Plan benefits</span><span className="font-semibold">₹{(overview.discounts.platformPlans?.amount || 0).toLocaleString('en-IN')} <span className="text-gray-400 font-normal">· {overview.discounts.platformPlans?.count || 0} bookings</span></span></div>
               </div>
             </div>
-            <div className="rounded-xl border border-orange-100 bg-orange-50/50 p-4">
+            <div {...sheetProps('vendorDiscounts', { timeFilter: 'custom', startDate, endDate })} className="rounded-xl border border-orange-100 bg-orange-50/50 p-4">
               <p className="text-xs font-semibold text-orange-700 uppercase tracking-wide">Paid by vendors</p>
               <p className="text-2xl font-bold text-gray-900 mt-1">₹{(overview.discounts.vendorTotal || 0).toLocaleString('en-IN')}</p>
               <p className="text-xs text-gray-500 mb-3">Vendors' own offers: taken from the vendors' earnings, no cost to you</p>
@@ -666,6 +677,7 @@ const PaymentReports = () => {
           </div>
         </div>
       </div>
+      {cardSheet}
     </motion.div>
   );
 };

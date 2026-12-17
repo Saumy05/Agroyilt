@@ -14,8 +14,10 @@ import { adminTransactionService } from '../../../../services/adminTransactionSe
 import toast from 'react-hot-toast';
 import { exportToCSV } from '../../../../utils/csvExport';
 import { formatCurrency } from '../../utils/adminHelpers';
+import { useCardSheet } from '../../components/common/CardSheet';
 
 const AdminRevenue = () => {
+  const [sheetProps, cardSheet] = useCardSheet();
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
@@ -141,7 +143,7 @@ const AdminRevenue = () => {
     >
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <motion.div
+        <motion.div {...sheetProps('totalRevenue', { role: 'admin' })}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100"
@@ -161,7 +163,7 @@ const AdminRevenue = () => {
           </h3>
         </motion.div>
 
-        <motion.div
+        <motion.div {...sheetProps('totalCommission', { role: 'admin' })}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
@@ -182,7 +184,7 @@ const AdminRevenue = () => {
           </h3>
         </motion.div>
 
-        <motion.div
+        <motion.div {...sheetProps('netRevenue', { role: 'admin' })}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
@@ -198,7 +200,7 @@ const AdminRevenue = () => {
             {loading ? (
               <div className="h-8 w-24 bg-gray-100 animate-pulse rounded"></div>
             ) : (
-              formatCurrency(stats.netRevenue || stats.totalRevenue)
+              formatCurrency(stats.netRevenue)
             )}
           </h3>
         </motion.div>
@@ -356,6 +358,7 @@ const AdminRevenue = () => {
           </div>
         )}
       </div>
+      {cardSheet}
     </motion.div>
   );
 };

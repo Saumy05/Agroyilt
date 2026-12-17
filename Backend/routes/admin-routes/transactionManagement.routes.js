@@ -5,6 +5,7 @@ const { isAdmin } = require('../../middleware/roleMiddleware');
 const {
   getAllTransactions,
   getTransactionStats,
+  getCardSheet,
   getReconciliationReport,
   exportTransactionsCSV
 } = require('../../controllers/adminControllers/adminTransactionController');
@@ -13,6 +14,7 @@ const {
 router.use('/transactions', authenticate, isAdmin);
 
 router.get('/transactions/stats', getTransactionStats);
+router.get('/transactions/card/:card', getCardSheet);
 router.get('/transactions/reconciliation', getReconciliationReport);
 router.get('/transactions/export', exportTransactionsCSV);
 router.get('/transactions', getAllTransactions);
