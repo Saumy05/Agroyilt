@@ -142,6 +142,18 @@ const { issueOtp } = require('../../utils/otpUtil');
 const VISIT_OTP_TTL_MS = 6 * 60 * 60 * 1000;
 
 /** Booked start / journey window / Start-OTP window of this assignment (or DAILY day), by server time. */
+/**
+ * Keeps the worker job's Booking record in step with its assignment, so the admin Bookings cards (which count Booking
+ * statuses) show Accepted / In Progress while the job runs, not only Completed at the end. Best effort: it never blocks the
+ * worker's action, and it never moves a finished or cancelled booking.
+ */
+const syncBookingStatus = async (assignment, status) => {
+  try {
+    if (!assignment?.legacyBookingId) return;
+    await Booking.updateOne({ _id: assignment.legacyBookingId, status: { $nin: ['completed', 'cancelled', 'rejected'] } }, { $set: { status } });
+  } catch (e) { console.error('[syncBookingStatus]', e.message); }
+};
+
 const startWindowsFor = async (assignment, dayIdx) => {
   const { computeStartWindows } = require('../../services/workerScheduleService');
   const { getWorkerFinancialSettings } = require('../../services/workerFinancialService');
@@ -321,6 +333,7 @@ exports.startJourney = async (req, res) => {
       const again = await IndWorkerAssignment.findById(assignmentId);
       return res.json({ success: true, message: 'Journey already started.', data: again });
     }
+    await syncBookingStatus(assignment, 'journey_started');
 
     if (assignment.bookingType === 'DAILY') {
       const dayIdx = assignment.currentDayIndex || 1;
@@ -397,6 +410,7 @@ exports.markArrived = async (req, res) => {
     if (!assignment) {
       return res.json({ success: true, message: 'Already marked as arrived.', data: await IndWorkerAssignment.findById(assignmentId) });
     }
+    await syncBookingStatus(assignment, 'visited');
     if (assignment.bookingType === 'DAILY') {
       await IndWorkerAssignment.updateOne(
         { _id: assignmentId, 'dailyLogs.dayNumber': assignment.currentDayIndex || 1 },
@@ -523,6 +537,7 @@ exports.verifyVisitOtp = async (req, res) => {
     if (result.status !== 'verified') return sendOtpFailure(res, result, 'OTP');
 
     const verified = result.assignment;
+    await syncBookingStatus(verified, 'in_progress');
     await applyLatePenalty(verified, isDaily ? { dayIdx, startedAt: now } : { startedAt: verified.visitOtpVerifiedAt || now });
     await settlement.syncParentProgress(verified.parentRequestId);
 
@@ -604,6 +619,7 @@ exports.submitProof = async (req, res) => {
     if (!assignment) {
       return res.status(409).json({ success: false, message: 'Work can no longer be submitted for this assignment.' });
     }
+    await syncBookingStatus(assignment, 'work_done');
 
     // team THEKA: members who never came are taken off and the total is re-split among those who started
     if (teamParent) {
@@ -790,6 +806,7 @@ exports.verifyCompletionOtp = async (req, res) => {
             $push: { dailyLogs: nextDayLog(next), auditLog: audit('day_completed', 'worker', workerId, { day: after.workedDays }) }
           }
         );
+        await syncBookingStatus(after, 'confirmed'); // between days the job waits for the next day's journey
         // a cash booking is collected day by day: record this day's cash, commission and fee now (a miss is caught up at the final settlement)
         try { await settlement.settleCashDay(assignmentId, dayIdx); } catch (e) { console.error('[verifyCompletionOtp] cash day record failed:', e); }
 

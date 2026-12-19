@@ -153,6 +153,10 @@ const ADMIN_STATUS_GROUPS = {
   cancelled: ['cancelled', 'rejected']
 };
 
+// A worker request has no Booking record until workers have accepted and the farmer has paid, so while it is still looking
+// for workers (or waiting for the farmer to pick) it would be missing from the Bookings page. These are those requests.
+const OPEN_WORKER_REQUEST_STATUSES = ['pending', 'matching', 'awaiting_farmer_confirmation'];
+
 const getAllBookings = async (req, res) => {
   try {
     const {
@@ -240,6 +244,33 @@ const getAllBookings = async (req, res) => {
     ]);
     const statusCounts = Object.fromEntries(Object.keys(ADMIN_STATUS_GROUPS).map((k, i) => [k, statusRows[i]]));
 
+    // Open worker requests count as "awaiting" and are listed first. Only for filters that make sense for a request, and only
+    // for an admin with no area limit (a request's area is stored differently from a booking's).
+    let openRequests = [];
+    const requestsApply = Object.keys(scopeFilter).length === 0 && !vendorId && !workerId && !rental_type && !serviceCategory && !paymentStatus && !startDate && !endDate;
+    if (requestsApply) {
+      const wantsAwaiting = !status || String(status).split(',').some(x => ADMIN_STATUS_GROUPS.awaiting.includes(x.trim()));
+      const reqQuery = { status: { $in: OPEN_WORKER_REQUEST_STATUSES }, finalBookingId: null };
+      if (userId) reqQuery.farmerId = userId;
+      if (search && String(search).trim()) {
+        const rx = { $regex: escapeRegex(String(search).trim().replace(/^#/, '')), $options: 'i' };
+        const farmers = await User.find({ $or: [{ name: rx }, { phone: rx }] }).select('_id').lean();
+        reqQuery.$or = [{ bookingNumber: rx }, { workTitle: rx }, ...(farmers.length ? [{ farmerId: { $in: farmers.map(u => u._id) } }] : [])];
+      }
+      const found = await WorkerBookingRequest.find(reqQuery)
+        .select('bookingNumber status workTitle workCategory financialSnapshot paymentMethod createdAt farmerId')
+        .populate('farmerId', 'name phone email').sort({ createdAt: -1 }).limit(100).lean();
+      statusCounts.awaiting += found.length;
+      if (wantsAwaiting && parseInt(page) === 1) {
+        openRequests = found.map(r => ({
+          _id: r._id, bookingNumber: r.bookingNumber, status: r.status === 'awaiting_farmer_confirmation' ? 'awaiting_payment' : 'pending',
+          serviceName: r.workTitle || r.workCategory || 'Worker request', serviceCategory: r.workCategory || '',
+          finalAmount: r.financialSnapshot?.totalPayable || 0, totalAmount: r.financialSnapshot?.totalPayable || 0,
+          paymentMethod: r.paymentMethod || 'cash', paymentStatus: 'pending', createdAt: r.createdAt, userId: r.farmerId, isWorkerRequest: true
+        }));
+      }
+    }
+
     // Ensure finalAmount, totalAmount, and paymentMethod are always reliably populated
     const formattedBookings = bookings.map(b => {
       const computedAmount = b.finalAmount ?? b.agreedRate ?? b.basePrice ?? b.userPayableAmount ?? b.minRate ?? b.totalAmount ?? 0;
@@ -253,13 +284,13 @@ const getAllBookings = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: formattedBookings,
+      data: [...openRequests, ...formattedBookings],
       statusCounts,
       statusGroups: ADMIN_STATUS_GROUPS,
       pagination: {
         page: parseInt(page),
         limit: parseInt(limit),
-        total,
+        total: total + openRequests.length,
         pages: Math.ceil(total / parseInt(limit))
       }
     });
