@@ -405,6 +405,7 @@ const indWorkerAssignmentSchema = new mongoose.Schema(
       expiresAt: { type: Date, default: null },
       razorpayQrId: { type: String, default: null },        // Razorpay QR this payment is made against
       razorpayQrImageUrl: { type: String, default: null },
+      razorpayShortUrl: { type: String, default: null },       // payment-link page (only when the QR is a payment link), so one phone can open it
       razorpayPaymentId: { type: String, default: null },   // the payment Razorpay confirmed
       reviewReason: { type: String, default: null }         // set when a payment arrived that could not be applied automatically
     },

@@ -377,7 +377,7 @@ exports.generateAdminPaymentQr = async (req, res) => {
 
       qrSession = {
         refId, amount: payableAmount, adminUpiId: null, status: 'PENDING', generatedAt: new Date(), expiresAt,
-        razorpayQrId: created.qr.id, razorpayQrImageUrl: created.qr.image_url
+        razorpayQrId: created.qr.id, razorpayQrImageUrl: created.qr.image_url, razorpayShortUrl: created.qr.short_url || null
       };
       targetDoc.qrPayment = qrSession;
       await targetDoc.save();
@@ -410,6 +410,8 @@ exports.generateAdminPaymentQr = async (req, res) => {
         qrCodeDataUrl,
         // a payment-link QR (used when Razorpay has no QR Codes feature) is a web link: a phone camera opens it, a UPI app's scanner may not
         isPaymentLink: String(qrSession.razorpayQrId || '').startsWith('plink_'),
+        // the page behind a payment-link QR: lets a farmer with one phone pay without scanning their own screen
+        paymentUrl: qrSession.razorpayShortUrl || null,
         expiresAt,
         referenceNumber
       }
@@ -433,7 +435,7 @@ const sessionFields = (doc) => {
   return {
     refId: q.refId || null, amount: q.amount ?? null, adminUpiId: q.adminUpiId || null,
     generatedAt: q.generatedAt || null, expiresAt: q.expiresAt || null,
-    razorpayQrId: q.razorpayQrId || null, razorpayQrImageUrl: q.razorpayQrImageUrl || null
+    razorpayQrId: q.razorpayQrId || null, razorpayQrImageUrl: q.razorpayQrImageUrl || null, razorpayShortUrl: q.razorpayShortUrl || null
   };
 };
 

@@ -35,7 +35,9 @@ const CashCollectionModal = ({
   const [qrSuccess, setQrSuccess] = useState(false);
   const pollingTimerRef = useRef(null);
 
-  const bookingId = booking?._id || booking?.id || booking?.assignmentId;
+  // A worker job's `_id` is the old Booking record; the QR (amount, who may pay, settlement) lives on the assignment.
+  // Use the assignment when there is one, the same target the farmer's QR uses.
+  const bookingId = booking?.assignmentId || booking?._id || booking?.id;
 
   // Calculate base amount - For plan_benefit, base is ALWAYS 0 (covered by plan)
   const baseAmount = (() => {

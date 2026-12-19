@@ -224,6 +224,19 @@ const FarmerWorkerQrModal = ({
                       )}
                       </div>
 
+                      {/* One phone: open the payment page instead of scanning your own screen (payment-link QR) */}
+                      {qrData.paymentUrl && (
+                        <a
+                          href={qrData.paymentUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 active:scale-95 transition-all"
+                        >
+                          <span>Pay on this phone (open payment page)</span>
+                          <FiExternalLink size={13} />
+                        </a>
+                      )}
+
                       {/* Pay via UPI App deep link */}
                       {qrData.upiUri && (
                         <a
